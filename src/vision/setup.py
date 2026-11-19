@@ -24,6 +24,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'hsv_tuner = vision.hsv_tuner:main',
         ],
     },
 )
