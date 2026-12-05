@@ -24,7 +24,8 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'ik = execution.ik:main'
+            'ik = execution.ik:main',
+            'arm_executor = execution.arm_executor:main',
         ],
     },
 )
