@@ -1,0 +1,5 @@
+# Served by the vision node. Called by the planner once the table sweep is done.
+---
+# Everything is in the robot base_link frame, in meters. NaN means "not seen".
+CupPositions cups
+geometry_msgs/Vector3 shaker
