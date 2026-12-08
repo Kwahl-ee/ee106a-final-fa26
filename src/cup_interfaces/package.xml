@@ -3,7 +3,7 @@
 <package format="3">
   <name>cup_interfaces</name>
   <version>0.0.0</version>
-  <description>Messages and services shared by the vision, path_planning and execution packages</description>
+  <description>Actions served by the vision node</description>
   <maintainer email="135763974+Kwahl-ee@users.noreply.github.com">ee106a-afh</maintainer>
   <license>TODO: License declaration</license>
 

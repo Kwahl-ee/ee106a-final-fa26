@@ -1,0 +1,17 @@
+# Served by the vision node on /refine_cup.
+# The planner calls it each time the arm has stopped with the camera looking
+# straight down from above one of the places FindCups reported. Images keep
+# arriving on /sweep/image_raw on the way there and while the arm waits.
+
+# The rough position the camera is now above, as FindCups gave it.
+geometry_msgs/Point rough
+---
+# False if there turned out to be nothing there.
+bool found
+# What it is: a cup's color as written in recipes.yaml ("red", "blue", ...),
+# or "shaker".
+string label
+# The middle of its top. base_link frame, meters. Only x and y are used.
+geometry_msgs/Point position
+---
+# No feedback

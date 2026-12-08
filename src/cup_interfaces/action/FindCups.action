@@ -1,0 +1,11 @@
+# Served by the vision node on /find_cups.
+# The planner calls it once, when the sweep over the table is done. By then the
+# vision node has been given every image from the sweep on /sweep/image_raw.
+
+# Nothing to send: the request itself means "the sweep is over".
+---
+# Roughly where the middle of each thing on the table is, cups and shaker
+# alike, one entry per thing. base_link frame, meters. Only x and y are used.
+geometry_msgs/Point[] positions
+---
+# No feedback
