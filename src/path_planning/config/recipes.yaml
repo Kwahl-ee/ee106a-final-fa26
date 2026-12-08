@@ -1,0 +1,33 @@
+# Recipes the robot can make. Pick one at launch with `recipe:=<name>`.
+#
+# name:   what you pass on the command line
+# amount: how much of each cup to add, from 0 (none) to 1 (the whole cup)
+#
+# Color names must match the labels the vision node gives the cups
+# (see cup_interfaces/action/RefineCup.action).
+# These numbers are random placeholders.
+
+recipes:
+  - name: A
+    amount:
+      red: 0.56
+      green: 0.89
+      blue: 0.62
+      yellow: 0.18
+      purple: 0.19
+
+  - name: B
+    amount:
+      red: 0.56
+      green: 0.60
+      blue: 0.41
+      yellow: 0.09
+      purple: 0.74
+
+  - name: C
+    amount:
+      red: 0.77
+      green: 0.21
+      blue: 0.02
+      yellow: 0.91
+      purple: 0.30

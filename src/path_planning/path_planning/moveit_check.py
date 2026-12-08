@@ -1,0 +1,86 @@
+"""Ask MoveIt whether a move can be solved, without moving the arm.
+
+The planner uses this to decide how to hold a cup before it touches it.
+IK is the lab 5 call (/compute_ik) and the straight line is the lab 3 call
+(/compute_cartesian_path). Like lab 5's IKPlanner, this is its own node so
+its calls can block while the planner's callbacks wait.
+"""
+import rclpy
+from builtin_interfaces.msg import Duration
+from geometry_msgs.msg import Pose, PoseStamped
+from moveit_msgs.srv import GetCartesianPath, GetPositionIK
+from rclpy.node import Node
+
+GROUP_NAME = 'ur_manipulator'
+LINK_NAME = 'wrist_3_link'
+BASE_FRAME = 'base_link'
+
+CALL_TIMEOUT_SEC = 10.0
+LINE_MAX_STEP = 0.01  # MoveIt checks the straight line every this many meters
+# MoveIt cuts the line short where the joints would have to jump (an elbow or
+# wrist flip). Bigger is more lenient, and 0 turns the check off as lab 3 did.
+LINE_JUMP_THRESHOLD = 5.0
+
+
+def _pose(x, y, z, quat):
+    pose = Pose()
+    pose.position.x, pose.position.y, pose.position.z = float(x), float(y), float(z)
+    orientation = pose.orientation
+    orientation.x, orientation.y, orientation.z, orientation.w = quat
+    return pose
+
+
+class MoveItCheck(Node):
+    def __init__(self):
+        super().__init__('moveit_check')
+
+        self.ik_client = self.create_client(GetPositionIK, '/compute_ik')
+        self.line_client = self.create_client(GetCartesianPath, '/compute_cartesian_path')
+
+        for srv, name in [(self.ik_client, 'compute_ik'),
+                          (self.line_client, 'compute_cartesian_path')]:
+            while not srv.wait_for_service(timeout_sec=1.0):
+                self.get_logger().info(f'Waiting for /{name} service...')
+
+    def compute_ik(self, seed_joint_state, x, y, z, quat):
+        """Return the JointState that puts wrist_3_link at the pose, or None."""
+        req = GetPositionIK.Request()
+        req.ik_request.avoid_collisions = True
+        req.ik_request.timeout = Duration(sec=2)
+        req.ik_request.group_name = GROUP_NAME
+        req.ik_request.robot_state.joint_state = seed_joint_state
+        req.ik_request.ik_link_name = LINK_NAME
+        req.ik_request.pose_stamped = PoseStamped()
+        req.ik_request.pose_stamped.header.frame_id = BASE_FRAME
+        req.ik_request.pose_stamped.pose = _pose(x, y, z, quat)
+
+        result = self._call(self.ik_client, req)
+        if result is None or result.error_code.val != result.error_code.SUCCESS:
+            return None
+        return result.solution.joint_state
+
+    def straight_line_fraction(self, start_joint_state, points, quat):
+        """Return how much of a straight-line path MoveIt could solve, 0 to 1.
+
+        The path starts from start_joint_state and visits each (x, y, z) in
+        points in turn, holding the orientation `quat` the whole way.
+        """
+        req = GetCartesianPath.Request()
+        req.header.frame_id = BASE_FRAME
+        req.header.stamp = self.get_clock().now().to_msg()
+        req.start_state.joint_state = start_joint_state
+        req.start_state.is_diff = True
+        req.group_name = GROUP_NAME
+        req.link_name = LINK_NAME
+        req.waypoints = [_pose(x, y, z, quat) for x, y, z in points]
+        req.max_step = LINE_MAX_STEP
+        req.jump_threshold = LINE_JUMP_THRESHOLD
+        req.avoid_collisions = True
+
+        result = self._call(self.line_client, req)
+        return 0.0 if result is None else float(result.fraction)
+
+    def _call(self, client, request):
+        future = client.call_async(request)
+        rclpy.spin_until_future_complete(self, future, timeout_sec=CALL_TIMEOUT_SEC)
+        return future.result() if future.done() else None

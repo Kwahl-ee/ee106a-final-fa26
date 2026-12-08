@@ -1,0 +1,13 @@
+# Served by arm_executor on /bartender/goto_pose.
+
+# Where to put wrist_3_link, in the base_link frame.
+geometry_msgs/PoseStamped pose
+---
+# success is true once the arm has stopped with wrist_3_link within the
+# executor's arrive_tolerance (1 cm unless changed) of the pose.
+bool success
+string message
+# How far wrist_3_link ended up from the pose, in meters. NaN if it never moved.
+float64 distance
+---
+# No feedback

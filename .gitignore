@@ -1,0 +1,11 @@
+# Dot folders (.claude, .vscode, ...)
+.*/
+
+# colcon output
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.pyc
