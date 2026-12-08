@@ -78,8 +78,8 @@ def generate_launch_description():
     # Our nodes
     # -------------------------
     # TODO (vision): set `executable` to the real entry point once it exists.
-    # It must subscribe to /sweep/image_raw and serve /get_cup_positions. Every image on
-    # /sweep/image_raw is taken with the arm stopped and the camera looking straight down.
+    # It must subscribe to /sweep/image_raw and serve the /find_cups and /refine_cup
+    # actions, which are described in cup_interfaces/action.
     vision_node = Node(
         package='vision',
         executable='vision_node',
@@ -87,8 +87,7 @@ def generate_launch_description():
         output='screen',
     )
 
-    # Does the IK, the MoveIt planning and the moving. Lives on the nathan_dev branch
-    # until that is merged.
+    # Does the IK, the MoveIt planning and the moving.
     execution_node = Node(
         package='execution',
         executable='arm_executor',

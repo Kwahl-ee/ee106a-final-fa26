@@ -3,7 +3,8 @@
 # name:   what you pass on the command line
 # amount: how much of each cup to add, from 0 (none) to 1 (the whole cup)
 #
-# Color names must match the fields of cup_interfaces/msg/CupPositions.msg.
+# Color names must match the labels the vision node gives the cups
+# (see cup_interfaces/action/RefineCup.action).
 # These numbers are random placeholders.
 
 recipes:

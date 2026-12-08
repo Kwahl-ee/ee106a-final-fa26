@@ -1,17 +1,23 @@
 """Planner: sweep the table, find the cups and the shaker, then run a recipe.
 
 What happens, in order:
-  1. Sweep. The wrist camera stops over a grid of points covering the table,
-     looking straight down. At each stop its images go to the vision node.
-  2. Locate. We ask the vision node where every cup and the shaker are.
-  3. Recipe. For each color in the chosen recipe we pick that cup up by its
+  1. Sweep. The wrist camera makes one pass over the table from left to right,
+     looking straight down, high enough that the pass takes in the whole table.
+  2. Find. We ask the vision node roughly where everything on the table is.
+  3. Refine. The camera goes straight above each of those places in turn. Each
+     time it gets there we tell the vision node, which answers with what is
+     there (a cup of some color, or the shaker) and exactly where it is.
+  4. Recipe. For each color in the chosen recipe we pick that cup up by its
      lip, carry it in a straight line to the shaker, pour, and put it back.
+
+Camera images are passed on to the vision node all the way through 1 to 3.
 
 The tool points straight down the whole time. Pouring is the only exception.
 
 This node decides where the arm goes. The execution node (arm_executor) does
 the IK, the MoveIt planning and the moving: we send it one pose at a time and
-watch the arm until it gets there.
+it tells us when the arm has arrived. The vision node does all the looking:
+we only choose where the camera goes and pass its images on.
 
 Like lab 5, the node works through a queue of jobs one at a time.
 """
@@ -20,15 +26,15 @@ from dataclasses import dataclass
 
 import rclpy
 import yaml
-from cup_interfaces.msg import CupPositions
-from cup_interfaces.srv import GetCupPositions
-from geometry_msgs.msg import PoseStamped
+from bartender_interfaces.action import GoToPose
+from cup_interfaces.action import FindCups, RefineCup
+from rclpy.action import ActionClient
 from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from scipy.spatial.transform import Rotation
-from sensor_msgs.msg import Image, JointState
+from sensor_msgs.msg import CameraInfo, Image, JointState
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
@@ -36,6 +42,7 @@ from path_planning.moveit_check import MoveItCheck
 
 # ---------------------------------------------------------------------------
 # The table, in the base_link frame, in meters. Placeholders: measure these!
+# The sweep runs along x, from the low-x edge to the high-x edge.
 # ---------------------------------------------------------------------------
 TABLE_CENTER = (0.0, 0.55)  # (x, y) of the middle of the area to search
 TABLE_SIZE = (0.70, 0.40)   # (x length, y length) of the area to search
@@ -52,21 +59,16 @@ SHAKER_DIAMETER = 0.09   # across the top of the shaker
 SHAKER_HEIGHT = 0.18     # from the table to the top of the shaker
 
 # ---------------------------------------------------------------------------
-# The sweep
+# Looking at the table. How high the sweep runs and where it stops are worked
+# out from the table size and the camera's intrinsics, not set here.
 # ---------------------------------------------------------------------------
-SWEEP_HEIGHT = 0.50  # how high the camera is above the table while sweeping
-# Neighbouring images share a strip this much wider than the widest thing on
-# the table, so everything is whole in at least one image. It also covers the
-# arm stopping a couple of centimeters off.
+# Slack for the arm stopping up to a centimeter off and the camera mount being
+# a little out. The sweep takes in the table plus this much on every side, and
+# neighbouring images share a strip this much wider than the widest thing on
+# the table, so everything is whole in at least one image.
 SWEEP_MARGIN = 0.03
-SETTLE_SEC = 0.5     # wait this long after the arm stops before trusting the image
-LOOK_SEC = 1.0       # then pass images to the vision node for this long
-
-# RealSense D435i color camera field of view, from Intel's D400 datasheet.
-# (The depth camera is wider, 87 x 58, so the color camera sets the spacing.)
-COLOR_HFOV_DEG = 69.4    # across the long side of the image
-COLOR_VFOV_DEG = 42.5    # across the short side of the image
-FOV_TOLERANCE_DEG = 3.0  # Intel quotes +/- 3 degrees, so we plan for the narrow end
+LOOK_SEC = 1.0        # hold still this long at each sweep stop
+REFINE_HEIGHT = 0.40  # how high the camera is above the table for the closer look
 
 # ---------------------------------------------------------------------------
 # Picking up and carrying a cup. Placeholders: measure these!
@@ -82,31 +84,23 @@ FINGER_ANGLE_AT_ZERO_YAW = 0.0
 LINE_STEP = 0.05        # a straight line is sent to the executor as stops this far apart
 
 # ---------------------------------------------------------------------------
-# Knowing when a move is done. The execution node does not report back, so we
-# watch where the wrist is.
-# ---------------------------------------------------------------------------
-# The executor plans to within 0.01 rad per joint, which can add up to a
-# couple of centimeters at the wrist, so this cannot be much tighter.
-ARRIVE_TOLERANCE = 0.03   # meters from the target
-STOPPED_SPEED = 0.01      # rad/s, every joint slower than this means stopped
-MOVE_TIMEOUT_SEC = 30.0   # give up on a move after this long
-
-# ---------------------------------------------------------------------------
 # Names shared with the other nodes
 # ---------------------------------------------------------------------------
 BASE_FRAME = 'base_link'
 WRIST_FRAME = 'wrist_3_link'
 CAMERA_FRAME = 'camera_depth_optical_frame'  # broadcast by bringup.launch.py
 
-CAMERA_IMAGE_TOPIC = '/camera/camera/color/image_raw'  # from the RealSense driver
-SWEEP_IMAGE_TOPIC = '/sweep/image_raw'                 # to the vision node
-CUP_SERVICE = '/get_cup_positions'                     # served by the vision node
-GOTO_POSE_TOPIC = '/bartender/goto_pose'               # to the execution node
-OPEN_GRIPPER_SERVICE = '/bartender/open_gripper'       # served by the execution node
+CAMERA_IMAGE_TOPIC = '/camera/camera/color/image_raw'   # from the RealSense driver
+CAMERA_INFO_TOPIC = '/camera/camera/color/camera_info'  # its intrinsics
+SWEEP_IMAGE_TOPIC = '/sweep/image_raw'                  # to the vision node
+FIND_CUPS_ACTION = '/find_cups'                         # served by the vision node
+REFINE_CUP_ACTION = '/refine_cup'
+GOTO_POSE_ACTION = '/bartender/goto_pose'               # served by the execution node
+OPEN_GRIPPER_SERVICE = '/bartender/open_gripper'
 CLOSE_GRIPPER_SERVICE = '/bartender/close_gripper'
 
-# The cup colors are whatever fields CupPositions.msg has.
-COLORS = list(CupPositions.get_fields_and_field_types())
+# What the vision node calls the shaker. Any other label is a cup color.
+SHAKER_LABEL = 'shaker'
 
 
 # ---------------------------------------------------------------------------
@@ -126,12 +120,25 @@ class Move:
 
 @dataclass
 class Look:
-    """Hold still and pass camera images to the vision node."""
+    """Hold still for a moment so the vision node gets sharp images from here."""
 
 
 @dataclass
-class Locate:
-    """Ask the vision node where the cups and the shaker are."""
+class Find:
+    """Ask the vision node roughly where everything on the table is."""
+
+
+@dataclass
+class Refine:
+    """Tell the vision node the camera is now above (x, y) and get what is there."""
+
+    x: float
+    y: float
+
+
+@dataclass
+class StartRecipe:
+    """The looking is over: queue an Ingredient for each color in the recipe."""
 
 
 @dataclass
@@ -173,16 +180,9 @@ def load_recipe(path, name):
         raise ValueError(f'No recipe named {name!r} in {path}, choices are {sorted(recipes)}')
 
     for color, amount in recipes[name].items():
-        if color not in COLORS:
-            raise ValueError(f'Recipe {name!r} uses {color!r}, but the cup colors are {COLORS}')
         if not 0.0 <= amount <= 1.0:
             raise ValueError(f'Recipe {name!r} has {color}: {amount}, amounts must be 0 to 1')
     return recipes[name]
-
-
-def seen(position):
-    """Return whether the vision node found this object (NaN means it did not)."""
-    return not any(math.isnan(v) for v in (position.x, position.y, position.z))
 
 
 def tool_down_quat(yaw=0.0):
@@ -191,9 +191,6 @@ def tool_down_quat(yaw=0.0):
     With yaw = 0 this is (0, 1, 0, 0), the default from lab 5.
     """
     return (-math.sin(yaw / 2.0), math.cos(yaw / 2.0), 0.0, 0.0)
-
-
-TOOL_DOWN_ROTATION = Rotation.from_quat(tool_down_quat())
 
 
 def sweep_stops(length, seen_length, shared):
@@ -205,8 +202,8 @@ def sweep_stops(length, seen_length, shared):
     if length <= seen_length:
         return [length / 2.0]
     if seen_length <= shared:
-        raise ValueError(f'One image covers {seen_length:.2f} m but neighbours must share '
-                         f'{shared:.2f} m. Raise SWEEP_HEIGHT.')
+        raise ValueError(f'One image covers {seen_length:.2f} m along the sweep but '
+                         f'neighbours must share {shared:.2f} m')
     count = math.ceil((length - seen_length) / (seen_length - shared)) + 1
     step = (length - seen_length) / (count - 1)
     return [seen_length / 2.0 + i * step for i in range(count)]
@@ -230,36 +227,42 @@ class Planner(Node):
         self.get_logger().info(f'Making recipe {recipe_name}: {self.recipe}')
 
         self.joint_state = None
-        self.cups = {}      # color -> Vector3, only the cups that were seen
-        self.shaker = None  # Vector3
+        self.camera_info = None
+        self.cups = {}      # color -> Point, as the vision node refined them
+        self.shaker = None  # Point
 
-        # Read from the wrist -> camera transform once it shows up
-        self.camera_offset = None            # wrist to lens, in base_link, tool down
-        self.image_long_side_along_x = True  # how the image sits over the table
+        # Worked out from the camera's intrinsics and its mount, once both are known
+        self.sweep_yaw = 0.0       # tool turn that lays the image's long side across the sweep
+        self.camera_mount = None   # (x, y, z) of the lens in the wrist_3_link frame
+        self.tan_across = None     # tan of half the field of view across the sweep
+        self.tan_along = None      # and along it
+        self.sweep_end = None      # (x, y) of the camera at the last sweep stop
 
         self.job_queue = []
         self.started = False
-        self.current = None     # the Move or Look we are in the middle of
-        self.deadline = None    # when to give up on the current Move
-        self.look_from = None   # images are passed on between these two times
-        self.look_until = None
+        self.current = None     # the job we are in the middle of, if it needs remembering
+        self.look_until = None  # when the current Look is over
+        self.streaming = False  # True while camera images are passed on to the vision node
 
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
 
         self.create_subscription(JointState, '/joint_states', self.joint_state_callback, 1)
         self.create_subscription(
+            CameraInfo, CAMERA_INFO_TOPIC, self.camera_info_callback, qos_profile_sensor_data)
+        self.create_subscription(
             Image, CAMERA_IMAGE_TOPIC, self.image_callback, qos_profile_sensor_data)
         self.sweep_image_pub = self.create_publisher(Image, SWEEP_IMAGE_TOPIC, 10)
-        self.goto_pub = self.create_publisher(PoseStamped, GOTO_POSE_TOPIC, 1)
 
-        self.cup_cli = self.create_client(GetCupPositions, CUP_SERVICE)
+        self.goto_cli = ActionClient(self, GoToPose, GOTO_POSE_ACTION)
+        self.find_cli = ActionClient(self, FindCups, FIND_CUPS_ACTION)
+        self.refine_cli = ActionClient(self, RefineCup, REFINE_CUP_ACTION)
         self.open_cli = self.create_client(Trigger, OPEN_GRIPPER_SERVICE)
         self.close_cli = self.create_client(Trigger, CLOSE_GRIPPER_SERVICE)
 
         self.moveit = MoveItCheck()  # waits here until MoveIt is up
 
-        # starts us off, then checks on whichever Move or Look is in progress
+        # starts us off, then ends each Look when its time is up
         self.create_timer(0.1, self._tick)
 
     # -----------------------------------------------------------------------
@@ -268,12 +271,13 @@ class Planner(Node):
     def joint_state_callback(self, msg):
         self.joint_state = msg
 
+    def camera_info_callback(self, msg):
+        self.camera_info = msg
+
     def image_callback(self, msg):
         # The header is left alone, so the vision node can still look up where
         # the camera was when this image was taken.
-        if not isinstance(self.current, Look):
-            return
-        if self.look_from <= self.get_clock().now() <= self.look_until:
+        if self.streaming:
             self.sweep_image_pub.publish(msg)
 
     def _tick(self):
@@ -282,8 +286,6 @@ class Planner(Node):
                 self.started = True
                 self.queue_sweep()
                 self.execute_jobs()
-        elif isinstance(self.current, Move):
-            self._check_move()
         elif isinstance(self.current, Look):
             if self.get_clock().now() > self.look_until:
                 self._finish_current()
@@ -294,70 +296,106 @@ class Planner(Node):
     def _ready(self):
         if self.joint_state is None:
             waiting_for = '/joint_states'
-        elif self.goto_pub.get_subscription_count() == 0:
-            # a pose published before the executor is listening would be lost
+        elif not self.goto_cli.server_is_ready():
             waiting_for = 'the execution node'
-        elif not self._read_camera_mount():
+        elif self.camera_info is None:
+            waiting_for = CAMERA_INFO_TOPIC
+        elif not self._read_camera():
             waiting_for = f'the {WRIST_FRAME} -> {CAMERA_FRAME} transform'
         else:
             return True
         self.get_logger().info(f'Waiting for {waiting_for}...', throttle_duration_sec=2.0)
         return False
 
-    def _read_camera_mount(self):
-        """Work out where the camera sits when the tool points down. False if unknown."""
+    def _read_camera(self):
+        """Work out how the camera sees the table. False if its mount is not in TF yet."""
         try:
             tf = self.tf_buffer.lookup_transform(WRIST_FRAME, CAMERA_FRAME, Time())
         except TransformException:
             return False
-
         t, q = tf.transform.translation, tf.transform.rotation
-        self.camera_offset = TOOL_DOWN_ROTATION.apply([t.x, t.y, t.z])
 
-        # which way the long side of the image (the camera's x axis) runs over the table
+        # Half the field of view each way, as a tangent, from the intrinsics
+        # matrix K. The image center (cx, cy) is rarely dead center, so take
+        # the narrower half: what we plan for is then seen on both sides.
+        info = self.camera_info
+        fx, fy, cx, cy = info.k[0], info.k[4], info.k[2], info.k[5]
+        tan_x = min(cx, info.width - cx) / fx
+        tan_y = min(cy, info.height - cy) / fy
+
+        # Does the image's x axis run along the sweep when the tool is not turned?
         wrist_to_camera = Rotation.from_quat([q.x, q.y, q.z, q.w])
-        image_x = (TOOL_DOWN_ROTATION * wrist_to_camera).apply([1.0, 0.0, 0.0])
-        self.image_long_side_along_x = abs(image_x[0]) >= abs(image_x[1])
+        image_x = (Rotation.from_quat(tool_down_quat()) * wrist_to_camera).apply([1.0, 0.0, 0.0])
+        image_x_along_sweep = abs(image_x[0]) >= abs(image_x[1])
+
+        # The wider side of the image should lie across the sweep: the camera
+        # can then be lower and still take in the table. Turn the tool a
+        # quarter turn if it does not already.
+        wider_is_x = tan_x >= tan_y
+        self.sweep_yaw = math.pi / 2.0 if wider_is_x == image_x_along_sweep else 0.0
+        self.tan_across, self.tan_along = max(tan_x, tan_y), min(tan_x, tan_y)
+        self.camera_mount = (t.x, t.y, t.z)
         return True
 
     # -----------------------------------------------------------------------
     # Filling the job queue
     # -----------------------------------------------------------------------
     def queue_sweep(self):
-        """Queue a back-and-forth pass of camera stops that covers the table."""
-        # How much one image covers. This is measured at the tops of the tallest
-        # things on the table, not at the table: the tops are closer to the
-        # camera, so less of them fits in an image.
-        distance = SWEEP_HEIGHT - max(CUP_HEIGHT, SHAKER_HEIGHT)
-        long_side = 2.0 * distance * math.tan(
-            math.radians(COLOR_HFOV_DEG - FOV_TOLERANCE_DEG) / 2.0)
-        short_side = 2.0 * distance * math.tan(
-            math.radians(COLOR_VFOV_DEG - FOV_TOLERANCE_DEG) / 2.0)
-        if self.image_long_side_along_x:
-            seen_x, seen_y = long_side, short_side
-        else:
-            seen_x, seen_y = short_side, long_side
+        """Queue one pass of camera stops along x that takes in the whole table."""
+        # How far the lens has to be from the tops of the tallest things for
+        # one image to span the table from front to back. Measured at the
+        # tops, not at the table: they are closer to the camera, so less of
+        # them fits in an image.
+        distance = (TABLE_SIZE[1] + 2.0 * SWEEP_MARGIN) / (2.0 * self.tan_across)
+        camera_z = TABLE_Z + max(CUP_HEIGHT, SHAKER_HEIGHT) + distance
 
-        # Neighbouring images share a strip wider than anything on the table, so
-        # a cup cut off by the edge of one image is whole in the next.
+        # Where to stop along the way. Neighbouring images share a strip wider
+        # than anything on the table, so a cup cut off by the edge of one
+        # image is whole in the next.
+        seen = 2.0 * distance * self.tan_along
         shared = max(CUP_LIP_DIAMETER, SHAKER_DIAMETER) + SWEEP_MARGIN
-        x_edge = TABLE_CENTER[0] - TABLE_SIZE[0] / 2.0
-        y_edge = TABLE_CENTER[1] - TABLE_SIZE[1] / 2.0
-        xs = [x_edge + stop for stop in sweep_stops(TABLE_SIZE[0], seen_x, shared)]
-        ys = [y_edge + stop for stop in sweep_stops(TABLE_SIZE[1], seen_y, shared)]
-        self.get_logger().info(f'Sweeping the table in {len(xs) * len(ys)} stops')
+        length = TABLE_SIZE[0] + 2.0 * SWEEP_MARGIN
+        x_start = TABLE_CENTER[0] - length / 2.0
+        xs = [x_start + stop for stop in sweep_stops(length, seen, shared)]
+        y = TABLE_CENTER[1]
+        self.get_logger().info(
+            f'Sweeping in {len(xs)} stops with the camera {camera_z - TABLE_Z:.2f} m up')
 
-        # these are where the camera should be, so shift over to the wrist
-        wz = TABLE_Z + SWEEP_HEIGHT - self.camera_offset[2]
-        for row, y in enumerate(ys):
-            for x in (xs if row % 2 == 0 else reversed(xs)):  # turn around after each pass
-                wx = x - self.camera_offset[0]
-                wy = y - self.camera_offset[1]
-                # a stop out of reach just means a gap in what we saw, so keep going
-                self.job_queue.append(Move(wx, wy, wz, f'sweep stop ({x:.2f}, {y:.2f})',
-                                           optional=True))
-                self.job_queue.append(Look())
-        self.job_queue.append(Locate())
+        self.streaming = True
+        for x in xs:
+            # a stop out of reach just means a gap in what we saw, so keep going
+            self.job_queue.append(self._camera_move(
+                x, y, camera_z, self.sweep_yaw, f'sweep stop x = {x:.2f}'))
+            self.job_queue.append(Look())
+        self.job_queue.append(Find())
+        self.sweep_end = (xs[-1], y)
+
+    def queue_refine(self, positions):
+        """Queue a closer look at each rough (x, y), nearest first from where we are."""
+        # Where the camera sits from the wrist, seen from above, tool not turned
+        mount_x, mount_y, _ = Rotation.from_quat(tool_down_quat()).apply(self.camera_mount)
+        mount_angle = math.atan2(mount_y, mount_x)
+
+        here = self.sweep_end
+        left = list(positions)
+        while left:
+            here = min(left, key=lambda place: math.dist(place, here))
+            left.remove(here)
+            x, y = here
+            # Turn the tool so the camera is on the far side of the wrist from
+            # the robot. The arm then reaches less far to look at something
+            # than it will to pick it up.
+            yaw = math.atan2(y, x) - mount_angle
+            yaw = (yaw + math.pi) % (2.0 * math.pi) - math.pi
+            self.job_queue.append(self._camera_move(
+                x, y, TABLE_Z + REFINE_HEIGHT, yaw, f'above the thing at ({x:.2f}, {y:.2f})'))
+            self.job_queue.append(Refine(x, y))
+        self.job_queue.append(StartRecipe())
+
+    def _camera_move(self, x, y, z, yaw, label):
+        """Return the Move that puts the camera lens at (x, y, z), looking straight down."""
+        dx, dy, dz = Rotation.from_quat(tool_down_quat(yaw)).apply(self.camera_mount)
+        return Move(x - dx, y - dy, z - dz, label, yaw=yaw, optional=True)
 
     def queue_recipe(self):
         if self.shaker is None:
@@ -460,8 +498,12 @@ class Planner(Node):
             self._move(job)
         elif isinstance(job, Look):
             self._look(job)
-        elif isinstance(job, Locate):
-            self._locate()
+        elif isinstance(job, Find):
+            self._find()
+        elif isinstance(job, Refine):
+            self._refine(job)
+        elif isinstance(job, StartRecipe):
+            self._start_recipe()
         elif isinstance(job, Ingredient):
             self._start_ingredient(job)
         elif isinstance(job, Grip):
@@ -477,86 +519,113 @@ class Planner(Node):
         self.get_logger().error(f'{reason}, giving up')
         rclpy.shutdown()
 
+    def _send_goal(self, client, name, goal, on_done, on_refused):
+        """Send an action goal. Calls on_done(result) at the end, or on_refused()."""
+        if not client.wait_for_server(timeout_sec=5.0):
+            self._give_up(f'{name} is not available')
+            return
+
+        def accepted(future):
+            goal_handle = future.result()
+            if not goal_handle.accepted:
+                on_refused()
+                return
+            goal_handle.get_result_async().add_done_callback(
+                lambda result_future: on_done(result_future.result().result))
+
+        client.send_goal_async(goal).add_done_callback(accepted)
+
     # ---- Move --------------------------------------------------------------
     def _move(self, job):
         self.get_logger().info(f'Moving to {job.label}')
 
-        pose = PoseStamped()
-        pose.header.frame_id = BASE_FRAME
-        pose.header.stamp = self.get_clock().now().to_msg()
-        pose.pose.position.x = float(job.x)
-        pose.pose.position.y = float(job.y)
-        pose.pose.position.z = float(job.z)
-        quat = pose.pose.orientation
+        goal = GoToPose.Goal()
+        goal.pose.header.frame_id = BASE_FRAME
+        goal.pose.header.stamp = self.get_clock().now().to_msg()
+        position = goal.pose.pose.position
+        position.x, position.y, position.z = float(job.x), float(job.y), float(job.z)
+        quat = goal.pose.pose.orientation
         quat.x, quat.y, quat.z, quat.w = tool_down_quat(job.yaw)
-        self.goto_pub.publish(pose)
 
         self.current = job
-        self.deadline = self.get_clock().now() + Duration(seconds=MOVE_TIMEOUT_SEC)
-        # _tick calls _check_move from here on
+        self._send_goal(
+            self.goto_cli, GOTO_POSE_ACTION, goal, self._on_moved,
+            lambda: self._move_failed('the execution node turned the goal down'))
 
-    def _check_move(self):
-        job = self.current
-        if self._arm_stopped() and self._distance_to(job) < ARRIVE_TOLERANCE:
+    def _on_moved(self, result):
+        # the execution node only reports success once the wrist is within 1 cm
+        if result.success:
             self._finish_current()
-            return
-        if self.get_clock().now() < self.deadline:
-            return
+        else:
+            self._move_failed(result.message)
 
-        # Out of time. The executor found no IK solution or no path (see its log).
+    def _move_failed(self, why):
+        job = self.current
         if not job.optional:
-            self._give_up(f'Could not reach {job.label}')
+            self._give_up(f'Could not reach {job.label} ({why})')
             return
-        self.get_logger().warn(f'Could not reach {job.label}, skipping it')
-        # the Look that follows would only show the previous stop again
-        if self.job_queue and isinstance(self.job_queue[0], Look):
+        self.get_logger().warn(f'Could not reach {job.label} ({why}), skipping it')
+        # the Look or Refine that follows only makes sense from there
+        if self.job_queue and isinstance(self.job_queue[0], (Look, Refine)):
             self.job_queue.pop(0)
         self._finish_current()
 
-    def _arm_stopped(self):
-        return all(abs(v) < STOPPED_SPEED for v in self.joint_state.velocity)
-
-    def _distance_to(self, job):
-        """Return how far wrist_3_link is from the job's target right now."""
-        try:
-            tf = self.tf_buffer.lookup_transform(BASE_FRAME, WRIST_FRAME, Time())
-        except TransformException:
-            return math.inf
-        t = tf.transform.translation
-        return math.dist((t.x, t.y, t.z), (job.x, job.y, job.z))
-
     # ---- Look --------------------------------------------------------------
     def _look(self, job):
-        self.look_from = self.get_clock().now() + Duration(seconds=SETTLE_SEC)
-        self.look_until = self.look_from + Duration(seconds=LOOK_SEC)
         self.current = job
+        self.look_until = self.get_clock().now() + Duration(seconds=LOOK_SEC)
         # _tick moves on once look_until has passed
 
-    # ---- Locate ------------------------------------------------------------
-    def _locate(self):
-        if not self.cup_cli.wait_for_service(timeout_sec=5.0):
-            self._give_up(f'{CUP_SERVICE} is not available, is the vision node up?')
-            return
-        future = self.cup_cli.call_async(GetCupPositions.Request())
-        future.add_done_callback(self._on_located)
+    # ---- Find --------------------------------------------------------------
+    def _find(self):
+        self._send_goal(
+            self.find_cli, FIND_CUPS_ACTION, FindCups.Goal(), self._on_found,
+            lambda: self._give_up('The vision node turned down the find request'))
 
-    def _on_located(self, future):
-        response = future.result()
-
-        for color in COLORS:
-            position = getattr(response.cups, color)
-            if seen(position):
-                self.cups[color] = position
-                self.get_logger().info(f'{color} cup at ({position.x:.3f}, {position.y:.3f})')
+    def _on_found(self, result):
+        # the vision node may pick up things beside the table, which are not ours
+        x_reach = TABLE_SIZE[0] / 2.0 + SWEEP_MARGIN
+        y_reach = TABLE_SIZE[1] / 2.0 + SWEEP_MARGIN
+        on_table = []
+        for p in result.positions:
+            if abs(p.x - TABLE_CENTER[0]) <= x_reach and abs(p.y - TABLE_CENTER[1]) <= y_reach:
+                on_table.append((p.x, p.y))
             else:
-                self.get_logger().warn(f'{color} cup was not found')
+                self.get_logger().warn(f'Ignoring ({p.x:.2f}, {p.y:.2f}), it is off the table')
+        self.get_logger().info(f'{len(on_table)} things on the table to look at more closely')
 
-        if seen(response.shaker):
-            self.shaker = response.shaker
-            self.get_logger().info(f'Shaker at ({self.shaker.x:.3f}, {self.shaker.y:.3f})')
+        self.queue_refine(on_table)
+        self.execute_jobs()
+
+    # ---- Refine ------------------------------------------------------------
+    def _refine(self, job):
+        # the arm has just stopped with the camera straight above this place
+        goal = RefineCup.Goal()
+        goal.rough.x, goal.rough.y = float(job.x), float(job.y)
+
+        self.current = job
+        self._send_goal(
+            self.refine_cli, REFINE_CUP_ACTION, goal, self._on_refined,
+            lambda: self._give_up('The vision node turned down the refine request'))
+
+    def _on_refined(self, result):
+        job, p = self.current, result.position
+        if not result.found:
+            self.get_logger().warn(f'Nothing at ({job.x:.2f}, {job.y:.2f}) on the closer look')
+        elif result.label == SHAKER_LABEL:
+            self.shaker = p
+            self.get_logger().info(f'Shaker at ({p.x:.3f}, {p.y:.3f})')
+        elif result.label in self.cups:
+            self.get_logger().warn(
+                f'Another {result.label} cup at ({p.x:.3f}, {p.y:.3f}), keeping the first')
         else:
-            self.get_logger().warn('Shaker was not found')
+            self.cups[result.label] = p
+            self.get_logger().info(f'{result.label} cup at ({p.x:.3f}, {p.y:.3f})')
+        self._finish_current()
 
+    # ---- StartRecipe -------------------------------------------------------
+    def _start_recipe(self):
+        self.streaming = False  # the vision node has everything it needs
         self.queue_recipe()
         self.execute_jobs()
 
