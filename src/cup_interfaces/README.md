@@ -1,0 +1,168 @@
+# Planner and vision interface
+
+Everything the `planner` node (package `path_planning`) and the vision node
+share, and how each side is expected to use it.
+
+The planner decides where the camera goes. The vision node does all the
+looking: finding things in the images and working out where they are. The
+planner never looks at a pixel.
+
+## Summary
+
+| Name | Kind | Type | Direction |
+| --- | --- | --- | --- |
+| `/sweep/image_raw` | topic | `sensor_msgs/msg/Image` | planner publishes, vision subscribes |
+| `/find_cups` | action | `cup_interfaces/action/FindCups` | vision serves, planner calls |
+| `/refine_cup` | action | `cup_interfaces/action/RefineCup` | vision serves, planner calls |
+
+No services are shared. The vision node also needs two things that do not come
+from the planner:
+
+| Name | Kind | Type | From |
+| --- | --- | --- | --- |
+| `/camera/camera/color/camera_info` | topic | `sensor_msgs/msg/CameraInfo` | RealSense driver |
+| `base_link` to `camera_color_optical_frame` | TF | | arm driver, plus the static wrist-to-camera transform in `bringup.launch.py` |
+
+The launch file starts the vision node as executable `vision_node` in package
+`vision`.
+
+## Conventions
+
+- **Frame and units:** every position is in `base_link`, in meters.
+- **Position of a thing:** the middle of its top (the lip of a cup, the mouth
+  of the shaker). The planner uses only `x` and `y`. It takes heights from its
+  own measured constants, so `z` can be left at 0.
+- **Labels:** a cup's label is its color exactly as written in
+  `path_planning/config/recipes.yaml` (`red`, `green`, `blue`, `yellow`,
+  `purple`). The shaker's label is `shaker`.
+
+## How a run goes
+
+```
+planner                                   vision
+   |  starts passing images on               |
+   |---- /sweep/image_raw (continuous) ----->|  collects images
+   |  one pass over the table, stopping      |
+   |  about 1 s at each sweep stop           |
+   |                                         |
+   |---- FindCups goal --------------------->|  finds everything in the sweep images
+   |<--- result: rough positions ------------|
+   |                                         |
+   |  for each rough position, nearest first:|
+   |    moves the camera straight above it   |
+   |    (images still streaming)             |
+   |---- RefineCup goal (rough) ------------>|  looks at what is under the camera
+   |<--- result: found, label, position -----|
+   |                                         |
+   |  stops passing images on                |
+   |  runs the recipe                        |
+```
+
+The planner sends one goal at a time and waits for its result before doing
+anything else. There is no timeout, so every goal must end with a result.
+
+## `/sweep/image_raw`
+
+```
+sensor_msgs/msg/Image
+  std_msgs/Header header    # stamp and frame_id are the camera's own, unchanged
+  uint32 height
+  uint32 width
+  string encoding           # as the RealSense sends it, rgb8 unless reconfigured
+  uint8 is_bigendian
+  uint32 step
+  uint8[] data
+```
+
+- **What it is:** the RealSense color image from
+  `/camera/camera/color/image_raw`, passed on without changes.
+- **When:** from the start of the sweep until the last `RefineCup` result. Not
+  before, and not during the recipe.
+- **Where the camera was:** look up `base_link` to `header.frame_id` in TF at
+  `header.stamp`.
+- **The arm may be moving.** Images arrive during travel too, and between
+  stops the camera is not guaranteed to point straight down. It is stopped and
+  pointing straight down in two cases: for about 1 s at each sweep stop
+  (`LOOK_SEC` in `planner_node.py`), and from when a `RefineCup` goal is sent
+  until its result is returned.
+- **QoS:** published reliable, keep last 10. A default or sensor-data
+  subscription both work.
+
+## `/find_cups`
+
+```
+# cup_interfaces/action/FindCups
+# goal: empty
+---
+geometry_msgs/Point[] positions
+---
+# no feedback
+```
+
+- **When it is sent:** once, right after the last sweep stop. The arm is
+  stopped. The goal carries nothing: it means "the sweep is over".
+- **What the vision node does:** from the sweep images it has collected,
+  report where each thing on the table roughly is.
+- **`positions`:** one entry per thing, cups and the shaker alike, in any
+  order. No colors are needed yet. A few centimeters of error is fine, since
+  each one gets a closer look.
+- **What the planner does with it:** drops entries that are off the table,
+  then visits the rest nearest first. An empty list ends the run with "the
+  shaker was not found".
+
+During the sweep the camera is high enough for one pass to take in the whole
+table, about 0.5 m above it at 1280x720. The planner works the height out
+from the table size and `camera_info`.
+
+## `/refine_cup`
+
+```
+# cup_interfaces/action/RefineCup
+geometry_msgs/Point rough
+---
+bool found
+string label
+geometry_msgs/Point position
+---
+# no feedback
+```
+
+- **When it is sent:** each time the arm has stopped with the camera straight
+  above one rough position. The goal is the planner saying "I have arrived".
+- **`rough`:** the position from `FindCups` that the camera is now above.
+- **Where the camera is:** looking straight down, its lens within about 1 cm
+  of directly above `rough`, 0.40 m above the table (`REFINE_HEIGHT`). It can
+  be turned any amount about the vertical, so do not assume which way is up
+  in the image. The arm stays still until the result comes back.
+- **What the vision node does:** find the thing under the camera in the
+  images arriving now, and return what it is and exactly where.
+- **`found`:** false if nothing is there. The planner logs it and moves on;
+  `label` and `position` are then ignored.
+- **`label`:** the cup's color, or `shaker` (see Conventions).
+- **`position`:** the refined middle of its top. This is where the gripper
+  will go, so it should be good to a few millimeters.
+- **Repeats:** if two goals return the same color the planner keeps the first.
+
+## Trying it without the planner
+
+```bash
+ros2 topic hz /sweep/image_raw
+ros2 action send_goal /find_cups cup_interfaces/action/FindCups "{}"
+ros2 action send_goal /refine_cup cup_interfaces/action/RefineCup "{rough: {x: 0.1, y: 0.5, z: 0.0}}"
+```
+
+To feed the vision node images without the planner running, remap its
+subscription to the camera:
+
+```bash
+ros2 run vision vision_node --ros-args -r /sweep/image_raw:=/camera/camera/color/image_raw
+```
+
+## Notes for the vision node
+
+- **Use a multi-threaded executor.** An action's execute callback that waits
+  for new images needs the image callback to keep running meanwhile. Spin the
+  node with a `MultiThreadedExecutor` and put the callbacks in a
+  `ReentrantCallbackGroup`, as `arm_executor.py` does.
+- **Always return a result.** Call `goal_handle.succeed()` and return the
+  result even when nothing was found, with `found` false or `positions` empty.
