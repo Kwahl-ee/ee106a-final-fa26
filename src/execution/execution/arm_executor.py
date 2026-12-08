@@ -1,22 +1,27 @@
+import math
 import threading
 import time
 
 import rclpy
-from rclpy.action import ActionClient
+from bartender_interfaces.action import GoToPose
+from rclpy.action import ActionClient, ActionServer
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
+from rclpy.time import Time
 from control_msgs.action import FollowJointTrajectory
 from controller_manager_msgs.srv import SwitchController
-from geometry_msgs.msg import PoseStamped
 from sensor_msgs.msg import JointState
 from std_srvs.srv import Trigger
+from tf2_ros import Buffer, TransformException, TransformListener
 
 from execution.ik import IKPlanner
 
 BASE_FRAME = 'base_link'
+WRIST_FRAME = 'wrist_3_link'
 TRAJ_ACTION = '/scaled_joint_trajectory_controller/follow_joint_trajectory'
 GRIPPER_SETTLE_SEC = 1.0  # the toggle service returns before the fingers finish moving
+ARM_SETTLE_SEC = 2.0      # the controller can report done just before the arm stops
 
 
 class ArmExecutor(Node):
@@ -36,6 +41,10 @@ class ArmExecutor(Node):
         self.declare_parameter('gripper_open_at_start', True)
         self.gripper_open = self.get_parameter('gripper_open_at_start').value
 
+        # a /bartender/goto_pose goal succeeds once the wrist is this close, in meters
+        self.declare_parameter('arrive_tolerance', 0.01)
+        self.arrive_tolerance = self.get_parameter('arrive_tolerance').value
+
         self.joint_state = None
         self.busy = threading.Lock()  # one motion / gripper command at a time
 
@@ -50,13 +59,17 @@ class ArmExecutor(Node):
             SwitchController, '/controller_manager/switch_controller',
             callback_group=self.cb_group)
 
+        # tells us where the wrist really ended up after a move
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+
         self.ik_planner = IKPlanner()
 
         # after free driving, the trajectory controller might not be the active one anymore
         self._switch_to_trajectory_controller()
 
-        self.create_subscription(
-            PoseStamped, '/bartender/goto_pose', self._goto_pose_callback, 1,
+        self.goto_server = ActionServer(
+            self, GoToPose, '/bartender/goto_pose', self._goto_pose_callback,
             callback_group=self.cb_group)
         self.create_service(
             Trigger, '/bartender/open_gripper', self._open_gripper_callback,
@@ -157,13 +170,32 @@ class ArmExecutor(Node):
     def _joint_state_callback(self, msg: JointState):
         self.joint_state = msg
 
-    def _goto_pose_callback(self, msg: PoseStamped):
-        if msg.header.frame_id not in ('', BASE_FRAME):
-            self.get_logger().error(
-                f'Goal is in {msg.header.frame_id}, expected {BASE_FRAME}. Ignoring.')
-            return
-        p, q = msg.pose.position, msg.pose.orientation
-        self.move_to_pose(p.x, p.y, p.z, q.x, q.y, q.z, q.w)
+    def _goto_pose_callback(self, goal_handle):
+        result = GoToPose.Result()
+        result.success, result.distance, result.message = self._goto_pose(
+            goal_handle.request.pose)
+        if result.success:
+            goal_handle.succeed()
+        else:
+            self.get_logger().error(result.message)
+            goal_handle.abort()
+        return result
+
+    def _goto_pose(self, target):
+        """Move to a PoseStamped. Returns (arrived, meters from the pose, message)."""
+        if target.header.frame_id not in ('', BASE_FRAME):
+            return False, math.nan, f'Goal is in {target.header.frame_id}, expected {BASE_FRAME}'
+
+        p, q = target.pose.position, target.pose.orientation
+        if not self.move_to_pose(p.x, p.y, p.z, q.x, q.y, q.z, q.w):
+            return False, math.nan, 'Could not solve or run the move'
+
+        distance = self._settle((p.x, p.y, p.z))
+        if math.isnan(distance):
+            return False, distance, f'No {BASE_FRAME} -> {WRIST_FRAME} in TF to check arrival'
+        if distance > self.arrive_tolerance:
+            return False, distance, f'Stopped {distance * 100:.1f} cm from the goal'
+        return True, distance, 'Arrived'
 
     def _open_gripper_callback(self, request, response):
         response.success = self.open_gripper()
@@ -184,6 +216,26 @@ class ArmExecutor(Node):
                 return None
             time.sleep(0.01)
         return future.result() if future.done() else None
+
+    def _settle(self, target):
+        """Wait for wrist_3_link to be within arrive_tolerance of target (x, y, z).
+
+        Returns the last distance measured in meters, or NaN if TF never had the wrist.
+        """
+        distance = math.nan
+        start = time.monotonic()
+        while rclpy.ok() and time.monotonic() - start < ARM_SETTLE_SEC:
+            try:
+                tf = self.tf_buffer.lookup_transform(BASE_FRAME, WRIST_FRAME, Time())
+            except TransformException:
+                pass
+            else:
+                t = tf.transform.translation
+                distance = math.dist((t.x, t.y, t.z), target)
+                if distance <= self.arrive_tolerance:
+                    break
+            time.sleep(0.05)
+        return distance
 
     def _wait_for_joint_state(self, timeout_sec=5.0):
         start = time.monotonic()
