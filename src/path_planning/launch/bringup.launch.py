@@ -68,7 +68,7 @@ def generate_launch_description():
         arguments=[
             '--x', '-0.025', '--y', '0.13', '--z', '0.0',
             '--frame-id', 'wrist_3_link',
-            '--child-frame-id', 'camera_depth_optical_frame',
+            '--child-frame-id', 'camera_color_optical_frame',
         ],
     )
 

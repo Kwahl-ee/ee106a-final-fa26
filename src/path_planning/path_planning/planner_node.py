@@ -88,7 +88,7 @@ LINE_STEP = 0.05        # a straight line is sent to the executor as stops this 
 # ---------------------------------------------------------------------------
 BASE_FRAME = 'base_link'
 WRIST_FRAME = 'wrist_3_link'
-CAMERA_FRAME = 'camera_depth_optical_frame'  # broadcast by bringup.launch.py
+CAMERA_FRAME = 'camera_color_optical_frame'  # broadcast by bringup.launch.py
 
 CAMERA_IMAGE_TOPIC = '/camera/camera/color/image_raw'   # from the RealSense driver
 CAMERA_INFO_TOPIC = '/camera/camera/color/camera_info'  # its intrinsics
