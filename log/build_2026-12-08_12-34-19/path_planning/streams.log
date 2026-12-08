@@ -1,0 +1,20 @@
+[1.669s] Invoking command in '/home/cc/ee106a/fa26/class/ee106a-aap/ee106a-final-fa26/src/path_planning': PYTHONPATH=/home/cc/ee106a/fa26/class/ee106a-aap/ee106a-final-fa26/build/path_planning/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/cc/ee106a/fa26/class/ee106a-aap/ee106a-final-fa26/install/path_planning/lib/python3.10/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py egg_info --egg-base ../../build/path_planning build --build-base /home/cc/ee106a/fa26/class/ee106a-aap/ee106a-final-fa26/build/path_planning/build install --record /home/cc/ee106a/fa26/class/ee106a-aap/ee106a-final-fa26/build/path_planning/install.log --install-scripts $base/lib/path_planning --single-version-externally-managed install_data
+[1.880s] running egg_info
+[1.882s] writing ../../build/path_planning/path_planning.egg-info/PKG-INFO
+[1.885s] writing dependency_links to ../../build/path_planning/path_planning.egg-info/dependency_links.txt
+[1.888s] writing entry points to ../../build/path_planning/path_planning.egg-info/entry_points.txt
+[1.890s] writing requirements to ../../build/path_planning/path_planning.egg-info/requires.txt
+[1.893s] writing top-level names to ../../build/path_planning/path_planning.egg-info/top_level.txt
+[1.900s] reading manifest file '../../build/path_planning/path_planning.egg-info/SOURCES.txt'
+[1.904s] writing manifest file '../../build/path_planning/path_planning.egg-info/SOURCES.txt'
+[1.906s] running build
+[1.906s] running build_py
+[1.909s] running install
+[1.909s] running install_lib
+[1.914s] running install_data
+[1.916s] running install_egg_info
+[1.921s] removing '/home/cc/ee106a/fa26/class/ee106a-aap/ee106a-final-fa26/install/path_planning/lib/python3.10/site-packages/path_planning-0.0.0-py3.10.egg-info' (and everything under it)
+[1.930s] Copying ../../build/path_planning/path_planning.egg-info to /home/cc/ee106a/fa26/class/ee106a-aap/ee106a-final-fa26/install/path_planning/lib/python3.10/site-packages/path_planning-0.0.0-py3.10.egg-info
+[1.973s] running install_scripts
+[2.005s] writing list of installed files to '/home/cc/ee106a/fa26/class/ee106a-aap/ee106a-final-fa26/build/path_planning/install.log'
+[2.111s] Invoked command in '/home/cc/ee106a/fa26/class/ee106a-aap/ee106a-final-fa26/src/path_planning' returned '0': PYTHONPATH=/home/cc/ee106a/fa26/class/ee106a-aap/ee106a-final-fa26/build/path_planning/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/cc/ee106a/fa26/class/ee106a-aap/ee106a-final-fa26/install/path_planning/lib/python3.10/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py egg_info --egg-base ../../build/path_planning build --build-base /home/cc/ee106a/fa26/class/ee106a-aap/ee106a-final-fa26/build/path_planning/build install --record /home/cc/ee106a/fa26/class/ee106a-aap/ee106a-final-fa26/build/path_planning/install.log --install-scripts $base/lib/path_planning --single-version-externally-managed install_data
