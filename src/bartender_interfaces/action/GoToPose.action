@@ -10,6 +10,9 @@ geometry_msgs/PoseStamped pose
 # points straight down at both ends points straight down all the way. Planned
 # as for false if something is in the way.
 bool direct
+# Top speed of any joint during a direct move, in rad/s. 0 (the default) or
+# anything over the executor's max_joint_speed means the executor's own limit.
+float64 max_joint_speed
 ---
 # success is true once the arm has stopped with wrist_3_link within the
 # executor's arrive_tolerance (1 cm unless changed) of the pose.
