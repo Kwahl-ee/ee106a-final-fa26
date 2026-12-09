@@ -30,6 +30,7 @@ import rclpy
 import yaml
 from bartender_interfaces.action import GoToPose
 from cup_interfaces.action import FindCups, RefineCup
+from geometry_msgs.msg import Pose
 from rclpy.action import ActionClient
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
@@ -74,6 +75,13 @@ SHAKER_HEIGHT = 0.18     # from the table to the top of the shaker
 # Slack for the arm being up to a centimeter off and the camera mount being a
 # little out. The sweep takes in the table plus this much on every side.
 SWEEP_MARGIN = 0.03
+# The sweep runs this much higher than it needs to to take in the table, so a
+# thing on the edge of the table, or a table that is not quite where
+# TABLE_CENTER says, is still whole in the images. Each 10 cm up shows about
+# 7 cm more out from the base at each edge and 4 cm more round it. Things look
+# smaller from higher up, but the sweep only has to find them roughly. If the
+# arm cannot reach that high the sweep comes down 2 cm at a time until it can.
+SWEEP_EXTRA_HEIGHT = 0.10
 # Top speed of the base joint during the sweep, in rad/s. Slower gives the
 # vision node more and sharper images of each thing. The vision node only
 # uses sweep images taken slower than its sweep_max_speed and
@@ -118,18 +126,30 @@ POUR_TABLE = [(0.00, 45.0, 0.0),
               (0.75, 110.0, 2.0),
               (1.00, 130.0, 3.0)]
 POUR_STEP_DEG = 15.0    # the tilt is sent to the executor as stops this many degrees apart
-POUR_INSIDE = 0.02      # the lip the cup pours over is this far inside the shaker's rim
-POUR_ABOVE = 0.03       # and this far above the shaker's top
+# The lip the cup pours over is this far inside the shaker's rim, and this far
+# above its top. Further inside needs more height: the tipped cup's wall
+# passes over the rim on the way in.
+POUR_INSIDE = 0.035
+POUR_ABOVE = 0.045
 
 # ---------------------------------------------------------------------------
 # Mixing, after the last ingredient: hold the shaker by the point of its lip
-# nearest the robot, lift it a little, move it round small horizontal circles,
-# then put it back. Set MIX_TURNS to 0 to leave mixing out.
+# nearest the robot, lift it a little, swirl it round horizontal circles in
+# one move without stopping, then put it back. The circle goes through where
+# the shaker stands and bulges to the side with the most room, so the shaker
+# strays up to twice MIX_RADIUS that way. Set MIX_TURNS to 0 to leave mixing
+# out.
 # ---------------------------------------------------------------------------
-MIX_TURNS = 2
-MIX_RADIUS = 0.02         # of the circle traced by the shaker, in meters
-MIX_POINTS_PER_TURN = 8   # stops sent to the executor per circle
+MIX_TURNS = 4
+MIX_RADIUS = 0.04         # of the circle traced by the shaker, in meters
+MIX_POINTS_PER_TURN = 16  # poses per circle that the executor passes through
 MIX_LIFT = 0.05           # how far the shaker is lifted off the table to mix
+# How hard the swirl goes: the most any joint does, in rad/s and rad/s^2. On a
+# circle it is the acceleration that sets the pace: 3 gives about 1.6 s a turn
+# at this radius, with the shaker doing about 0.2 m/s. The executor cuts these
+# down to its joint_speed_limit and joint_accel_limit.
+MIX_SPEED = 1.0
+MIX_ACCEL = 3.0
 
 # ---------------------------------------------------------------------------
 # Safety
@@ -175,6 +195,10 @@ class Move:
     # straight line of the wrist. The tool stays pointing down on the way.
     direct: bool = False
     speed: float = 0.0      # top joint speed of a direct move in rad/s, 0 = the executor's own
+    accel: float = 0.0      # and its hardest speeding up in rad/s^2, 0 = the executor's own
+    # (x, y, z) points a direct move passes through on the way without
+    # stopping, with the same orientation as the end
+    via: tuple = ()
 
 
 @dataclass
@@ -562,7 +586,7 @@ class Planner(Node):
         # its furthest. Measured at the tops, not at the table: they are
         # closer to the camera, so less of them fits in an image.
         distance = (far - near) / (2.0 * self.tan_across)
-        camera_z = self.table_z + max(CUP_HEIGHT, SHAKER_HEIGHT) + distance
+        lowest_z = self.table_z + max(CUP_HEIGHT, SHAKER_HEIGHT) + distance
         radius = (near + far) / 2.0
 
         # The base need not turn all the way to the corners of the table: an
@@ -574,9 +598,6 @@ class Planner(Node):
         end = last[0] + math.asin(min(1.0, max(0.0, reach) / last[1]))
         if start < end:  # one image takes in the whole table
             start = end = (start + end) / 2.0
-        self.get_logger().info(
-            f'Sweeping the base {math.degrees(start - end):.0f} degrees with the camera '
-            f'{camera_z - self.table_z:.2f} m up and {radius:.2f} m out')
 
         def camera_at(angle, label, **kwargs):
             # the image's long side points along y when the camera is on the y axis
@@ -584,6 +605,26 @@ class Planner(Node):
             return self._camera_move(
                 radius * math.cos(angle), radius * math.sin(angle), camera_z,
                 self.sweep_yaw + angle - math.pi / 2.0, label, **kwargs)
+
+        # Go SWEEP_EXTRA_HEIGHT higher than that, to see past the edges of
+        # the table, or as much higher as the arm can reach
+        extra = SWEEP_EXTRA_HEIGHT
+        while True:
+            camera_z = lowest_z + extra
+            ends = [camera_at(angle, '') for angle in (start, (start + end) / 2.0, end)]
+            if extra <= 0.0 or all(
+                    self.moveit.compute_ik(self.joint_state, move.x, move.y, move.z,
+                                           tool_down_quat(move.yaw)) is not None
+                    for move in ends):
+                break
+            extra = max(0.0, extra - 0.02)
+        if extra < SWEEP_EXTRA_HEIGHT:
+            self.get_logger().warn(
+                f'The arm cannot reach {SWEEP_EXTRA_HEIGHT:.2f} m above the lowest sweep, '
+                f'sweeping {extra:.2f} m above it instead')
+        self.get_logger().info(
+            f'Sweeping the base {math.degrees(start - end):.0f} degrees with the camera '
+            f'{camera_z - self.table_z:.2f} m up and {radius:.2f} m out')
 
         self.streaming = True
         # Only the base joint differs between the two ends, so a direct move
@@ -749,7 +790,7 @@ class Planner(Node):
         The gripper holds the shaker like a cup, by the point of its lip
         nearest the robot, one finger inside and one outside. The shaker is
         lifted MIX_LIFT and its middle traces MIX_TURNS horizontal circles of
-        MIX_RADIUS, with the tool straight down the whole time.
+        MIX_RADIUS in one move, with the tool straight down the whole time.
 
         Raises NoPath if MoveIt cannot solve the moves. Nothing moves in here.
         """
@@ -771,13 +812,27 @@ class Planner(Node):
         above = (pick_x, pick_y, hover_z)
         hold = (pick_x, pick_y, grasp_z)
         lifted = (pick_x, pick_y, lift_z)
-        # Start each circle at `lifted`, so the shaker comes back to where it was
+        # The circle goes through `lifted`, so the shaker starts and ends where
+        # it stood, and its middle is MIX_RADIUS off to one side. Take the
+        # side that leaves the most room to the nearest cup.
+        def room(side):
+            middle = (shaker.x + MIX_RADIUS * math.cos(side),
+                      shaker.y + MIX_RADIUS * math.sin(side))
+            return min((math.dist(middle, (cup.x, cup.y)) for cup in self.cups.values()),
+                       default=math.inf)
+
+        side = max((2.0 * math.pi * i / 16 for i in range(16)), key=room)
+        needed = MIX_RADIUS + (SHAKER_DIAMETER + CUP_LIP_DIAMETER) / 2.0
+        if room(side) < needed and MIX_LIFT < CUP_HEIGHT:
+            self.get_logger().warn(
+                f'The swirl leaves {(room(side) - needed) * 100:.0f} cm between the shaker and '
+                'the nearest cup: they will touch. Move the cups apart, or lower MIX_RADIUS')
         steps = MIX_TURNS * MIX_POINTS_PER_TURN
         circle = []
         for i in range(1, steps + 1):
-            angle = 2.0 * math.pi * i / MIX_POINTS_PER_TURN
-            circle.append((pick_x + MIX_RADIUS * (math.cos(angle) - 1.0),
-                           pick_y + MIX_RADIUS * math.sin(angle), lift_z))
+            angle = side + math.pi + 2.0 * math.pi * i / MIX_POINTS_PER_TURN
+            circle.append((pick_x + MIX_RADIUS * (math.cos(side) + math.cos(angle)),
+                           pick_y + MIX_RADIUS * (math.sin(side) + math.sin(angle)), lift_z))
 
         start = self.moveit.compute_ik(self.joint_state, *above, quat)
         if start is None:
@@ -795,8 +850,10 @@ class Planner(Node):
             *line(above, hold, 'the lip of the shaker'),
             Grip(open=False),
             *line(hold, lifted, 'lift the shaker'),
-            *[Move(*point, f'mixing, {i + 1} of {steps}', yaw=yaw)
-              for i, point in enumerate(circle)],
+            # One move through every point of the circles, without stopping.
+            # If the executor cannot do it, carry on and put the shaker down.
+            Move(*lifted, 'swirl the shaker', yaw=yaw, optional=True, direct=True,
+                 speed=MIX_SPEED, accel=MIX_ACCEL, via=tuple(circle[:-1])),
             *line(lifted, hold, 'set the shaker down'),
             Grip(open=True),
             *line(hold, above, 'let go of the shaker'),
@@ -886,10 +943,18 @@ class Planner(Node):
         goal.pose.header.stamp = self.get_clock().now().to_msg()
         goal.direct = job.direct
         goal.max_joint_speed = float(job.speed)
+        goal.max_joint_accel = float(job.accel)
         position = goal.pose.pose.position
         position.x, position.y, position.z = float(job.x), float(job.y), float(job.z)
         quat = goal.pose.pose.orientation
         quat.x, quat.y, quat.z, quat.w = job.quat if job.quat else tool_down_quat(job.yaw)
+        for x, y, z in job.via:
+            pose = Pose()
+            pose.position.x, pose.position.y, pose.position.z = float(x), float(y), float(z)
+            orientation = pose.orientation
+            orientation.x, orientation.y, orientation.z, orientation.w = (
+                quat.x, quat.y, quat.z, quat.w)
+            goal.via.append(pose)
 
         self.current = job
         self.move_deadline = self.get_clock().now() + Duration(seconds=MOVE_TIMEOUT_SEC)
@@ -1102,7 +1167,8 @@ class Planner(Node):
             self.get_logger().error(f'{error}. Leaving the mixing out')
             jobs = []
         else:
-            self.get_logger().info(f'Mixing: {MIX_TURNS} circles of {MIX_RADIUS * 100:.0f} cm')
+            self.get_logger().info(
+                f'Mixing: {MIX_TURNS} circles of {MIX_RADIUS * 100:.0f} cm in one move')
         self.job_queue = jobs + self.job_queue
         self.execute_jobs()
 
