@@ -54,7 +54,10 @@ TABLE_SIZE = (0.70, 0.40)   # (x length, y length) of the area to search
 # Height of the table top. Only the first guess: the sweep runs at a height
 # worked out from it, and the vision node then measures the real height from
 # the depth images of the sweep. Everything after the sweep uses that.
-TABLE_Z = 0.0
+# -0.175 is what the vision node measured on the lab table. Keep it close: if
+# the table is lower than this says, the sweep is that much further from it,
+# and everything looks smaller and is found less often.
+TABLE_Z = -0.175
 TABLE_Z_TRUST = 0.30        # a measured height further than this from TABLE_Z is not believed
 
 # ---------------------------------------------------------------------------
@@ -89,6 +92,10 @@ SWEEP_EXTRA_HEIGHT = 0.10
 SWEEP_PAN_SPEED = 0.25
 LOOK_SEC = 1.0        # hold still this long at each end of the sweep
 REFINE_HEIGHT = 0.40  # how high the camera is above the table for the closer look
+# The sweep can take more than one place for the same thing (two "shakers",
+# say). The best seen gets the closer look. If that turns out not to be it, or
+# cannot be reached, this many of the others are tried, best seen first.
+REFINE_BACKUPS = 2
 
 # ---------------------------------------------------------------------------
 # Picking up and carrying a cup. Placeholders: measure these!
@@ -96,6 +103,10 @@ REFINE_HEIGHT = 0.40  # how high the camera is above the table for the closer lo
 GRIPPER_LENGTH = 0.14   # fingertips are this far below wrist_3_link (from lab 5)
 HOVER_CLEARANCE = 0.10  # fingertips stop this far above a lip before coming down
 GRASP_DEPTH = 0.02      # how far below the lip the fingertips go
+# The same for the shaker. Deeper than for a cup: at 0.02 the fingers closed
+# above its lip and missed it. If they still miss, raise this, or measure
+# SHAKER_HEIGHT again.
+SHAKER_GRASP_DEPTH = 0.04
 CARRY_LIFT = 0.15       # how far the cup is lifted for the carry: its lip must clear the shaker
 POUR_STANDOFF = 0.10    # the carry ends with the middle of the cup this far from the shaker's
 # Which way the fingers close when the tool points down and has not been
@@ -225,6 +236,7 @@ class Refine:
 
     x: float
     y: float
+    label: str = ''  # what the sweep took it for: a bead color or the shaker
 
 
 @dataclass
@@ -422,6 +434,7 @@ class Planner(Node):
         self.camera_info = None
         self.cups = {}      # color -> Point, as the vision node refined them
         self.shaker = None  # Point
+        self.backups = {}   # label -> [(x, y)]: other places the sweep took for it, best first
 
         # Worked out from the camera's intrinsics and its mount, once both are known
         # Tool turn that lays the image's long side along y, which is the way
@@ -638,29 +651,43 @@ class Planner(Node):
         ]
         self.sweep_end = (radius * math.cos(end), radius * math.sin(end))
 
-    def queue_refine(self, positions):
-        """Queue a closer look at each rough (x, y), nearest first from where we are."""
+    def queue_refine(self, places):
+        """Queue a closer look at each rough (x, y, label), nearest first from where we are."""
+        here = self.sweep_end
+        left = list(places)
+        while left:
+            nearest = min(left, key=lambda place: math.dist(place[:2], here))
+            left.remove(nearest)
+            here = nearest[:2]
+            self.job_queue += self._closer_look(*nearest)
+        self.job_queue.append(StartRecipe())
+
+    def _closer_look(self, x, y, label):
+        """Return the jobs that put the camera above (x, y) and ask what is there."""
         # Where the camera sits from the wrist, seen from above, tool not turned
         mount_x, mount_y, _ = Rotation.from_quat(tool_down_quat()).apply(self.camera_mount)
-        mount_angle = math.atan2(mount_y, mount_x)
+        # Turn the tool so the camera is on the far side of the wrist from the
+        # robot. The arm then reaches less far to look at something than it
+        # will to pick it up.
+        yaw = math.atan2(y, x) - math.atan2(mount_y, mount_x)
+        yaw = (yaw + math.pi) % (2.0 * math.pi) - math.pi
+        # A place out of reach is skipped, the rest still get their look. The
+        # tool points down at both ends, so go in one direct move: the camera
+        # then stays level on the way and the arm does not wander.
+        return [self._camera_move(x, y, self.table_z + REFINE_HEIGHT, yaw,
+                                  f'above the {label or "thing"} at ({x:.2f}, {y:.2f})',
+                                  optional=True, direct=True),
+                Refine(x, y, label)]
 
-        here = self.sweep_end
-        left = list(positions)
-        while left:
-            here = min(left, key=lambda place: math.dist(place, here))
-            left.remove(here)
-            x, y = here
-            # Turn the tool so the camera is on the far side of the wrist from
-            # the robot. The arm then reaches less far to look at something
-            # than it will to pick it up.
-            yaw = math.atan2(y, x) - mount_angle
-            yaw = (yaw + math.pi) % (2.0 * math.pi) - math.pi
-            # a place out of reach is skipped, the rest still get their look
-            self.job_queue.append(self._camera_move(
-                x, y, self.table_z + REFINE_HEIGHT, yaw,
-                f'above the thing at ({x:.2f}, {y:.2f})', optional=True))
-            self.job_queue.append(Refine(x, y))
-        self.job_queue.append(StartRecipe())
+    def _try_backup(self, label):
+        """Queue a closer look at the next place the sweep took for `label`, if we lack it."""
+        have = self.shaker is not None if label == SHAKER_LABEL else label in self.cups
+        if have or not self.backups.get(label):
+            return
+        x, y = self.backups[label].pop(0)
+        self.get_logger().info(
+            f'Still no {label}: looking at the next best place for it, ({x:.3f}, {y:.3f})')
+        self.job_queue = self._closer_look(x, y, label) + self.job_queue
 
     def _camera_move(self, x, y, z, yaw, label, optional=False, **kwargs):
         """Return the Move that puts the camera lens at (x, y, z), looking straight down."""
@@ -805,7 +832,7 @@ class Planner(Node):
 
         pick_x = shaker.x - SHAKER_DIAMETER / 2.0 * dx
         pick_y = shaker.y - SHAKER_DIAMETER / 2.0 * dy
-        grasp_z = self.table_z + SHAKER_HEIGHT - GRASP_DEPTH + GRIPPER_LENGTH
+        grasp_z = self.table_z + SHAKER_HEIGHT - SHAKER_GRASP_DEPTH + GRIPPER_LENGTH
         hover_z = self.table_z + SHAKER_HEIGHT + HOVER_CLEARANCE + GRIPPER_LENGTH
         lift_z = grasp_z + MIX_LIFT
 
@@ -977,7 +1004,9 @@ class Planner(Node):
         self.get_logger().warn(f'Could not reach {job.label} ({why}), skipping it')
         # the Look or Refine that follows only makes sense from there
         if self.job_queue and isinstance(self.job_queue[0], (Look, Refine)):
-            self.job_queue.pop(0)
+            skipped = self.job_queue.pop(0)
+            if isinstance(skipped, Refine):
+                self._try_backup(skipped.label)
         self._finish_current()
 
     # ---- Look --------------------------------------------------------------
@@ -1011,20 +1040,30 @@ class Planner(Node):
         # the vision node may pick up things beside the table, which are not ours
         x_reach = TABLE_SIZE[0] / 2.0 + SWEEP_MARGIN
         y_reach = TABLE_SIZE[1] / 2.0 + SWEEP_MARGIN
-        on_table = []
-        for p in result.positions:
-            if abs(p.x - TABLE_CENTER[0]) <= x_reach and abs(p.y - TABLE_CENTER[1]) <= y_reach:
-                on_table.append((p.x, p.y))
-            else:
+        # They come best seen first. There is one cup of each color and one
+        # shaker, so the first place with a label gets the closer look, and
+        # the next few with that label are kept in case it is not there.
+        first, self.backups = [], {}
+        labels = list(result.labels) + [''] * (len(result.positions) - len(result.labels))
+        for p, label in zip(result.positions, labels):
+            if abs(p.x - TABLE_CENTER[0]) > x_reach or abs(p.y - TABLE_CENTER[1]) > y_reach:
                 self.get_logger().warn(f'Ignoring ({p.x:.2f}, {p.y:.2f}), it is off the table')
-        self.get_logger().info(f'{len(on_table)} things on the table to look at more closely')
-        for x, y in on_table:
-            self.get_logger().info(f'  roughly at ({x:.3f}, {y:.3f})')
+            elif not label or label not in self.backups:
+                first.append((p.x, p.y, label))
+                self.backups.setdefault(label, [])
+            elif len(self.backups[label]) < REFINE_BACKUPS:
+                self.backups[label].append((p.x, p.y))
+        self.get_logger().info(f'{len(first)} things on the table to look at more closely')
+        for x, y, label in first:
+            others = len(self.backups.get(label, []))
+            self.get_logger().info(
+                f'  {label or "something"} roughly at ({x:.3f}, {y:.3f})'
+                + (f', and {others} more places it could be' if others else ''))
 
         if self.stop_after == 'sweep':
             self.streaming = False
         else:
-            self.queue_refine(on_table)
+            self.queue_refine(first)
         self.execute_jobs()
 
     # ---- Refine ------------------------------------------------------------
@@ -1056,6 +1095,8 @@ class Planner(Node):
         else:
             self.cups[result.label] = p
             self.get_logger().info(f'{result.label} cup at ({p.x:.3f}, {p.y:.3f})')
+        # if what the sweep saw here was not here after all, look where else it might be
+        self._try_backup(job.label)
         self._finish_current()
 
     # ---- StartRecipe -------------------------------------------------------

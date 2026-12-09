@@ -10,7 +10,7 @@ vision:
     # of the sweep (the plane most points lie on, by RANSAC) and reported to the
     # planner. Needs the camera launched with align_depth.enable:=true; without
     # depth images this number is used as it is.
-    table_z: 0.0
+    table_z: -0.175              # what was measured on the lab table
     estimate_table: true
     table_max_change: 0.30       # a flat surface further than this from table_z is not the table
     cup_height: 0.12             # table to the lip, same as the planner's CUP_HEIGHT
@@ -76,7 +76,8 @@ vision:
 
     # /find_cups. There is one cup of each color and one shaker, so of the
     # places seen as the same thing only the one seen in the most images is
-    # reported; the others are logged as "left out".
+    # the planner looks at; the others are second choices, looked at only if
+    # the first turns out not to be it.
     cluster_radius: 0.04         # detections closer than this are one thing
     min_observations: 3          # a thing must be seen in this many images
     response_delay_sec: 0.3      # wait for the last sweep images before answering

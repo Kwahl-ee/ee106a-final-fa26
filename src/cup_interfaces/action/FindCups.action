@@ -4,10 +4,14 @@
 
 # Nothing to send: the request itself means "the sweep is over".
 ---
-# Roughly where the middle of each thing on the table is: at most one entry
-# per bead color and one for the shaker, each the place seen as that in the
-# most sweep images. base_link frame, meters. Only x and y are used.
+# Roughly where the middle of each thing seen in the sweep is, best seen
+# first. base_link frame, meters. Only x and y are used.
 geometry_msgs/Point[] positions
+# What the sweep took each one for: a bead color, or "shaker". Same length as
+# positions. There is one cup of each color and one shaker, so the first
+# entry with a label is the place to look at; later entries with the same
+# label are only worth a look if the first turns out not to be it.
+string[] labels
 
 # Height of the table top in base_link, meters. If table_measured is true it
 # was measured from the depth images of the sweep, and the planner uses it in

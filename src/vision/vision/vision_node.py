@@ -4,8 +4,8 @@ Serves the two actions described in cup_interfaces/README.md:
 
   /find_cups   Sent once, when the planner's sweep over the table is over.
                Answers with the rough position of what was seen in the sweep
-               images: one place for each bead color and one for the shaker,
-               each the place best seen as that.
+               images, best seen first, and what each looked like: a bead
+               color or "shaker".
   /refine_cup  Sent each time the arm has stopped with the camera straight
                above one of those rough positions. Answers with what is there
                (a bead color, or "shaker") and exactly where.
@@ -555,7 +555,12 @@ class VisionNode(Node):
             detections, self.sweep = self.sweep, []
         positions, dropped = rough_positions(
             detections, self.cluster_radius, self.min_observations, self.table_box)
-        off_table = sum(1 for d in detections if not in_box(d[0], d[1], self.table_box))
+        # what the sweep saw outside the table area, to tell the user about
+        outside = [d for d in detections if not in_box(d[0], d[1], self.table_box)]
+        off_table = sum(rough_positions(outside, self.cluster_radius, self.min_observations), [])
+        # best seen first. The planner looks at the first of each label, and
+        # at the others only if that one turns out not to be it.
+        ranked = sorted(positions + dropped, key=lambda thing: (thing[5], thing[2]), reverse=True)
 
         # The planner takes the table height from this answer, so it must not
         # change afterwards. If it was not measured, go back to the parameter,
@@ -565,7 +570,8 @@ class VisionNode(Node):
             self.detector.table_z = self.table_param
 
         result = FindCups.Result()
-        result.positions = [Point(x=x, y=y, z=0.0) for x, y, *_ in positions]
+        result.positions = [Point(x=thing[0], y=thing[1], z=0.0) for thing in ranked]
+        result.labels = [thing[4] for thing in ranked]
         result.table_z = float(self.detector.table_z)
         result.table_measured = self.table_measured
         if self.table_measured:
@@ -575,7 +581,7 @@ class VisionNode(Node):
             self.get_logger().warn(f'Find: table height not measured, using table_z = '
                                    f'{result.table_z:.3f} m')
         self.get_logger().info(
-            f'Find: {len(detections)} detections in the sweep ({off_table} off the table), '
+            f'Find: {len(detections)} detections in the sweep ({len(outside)} off the table), '
             f'{len(positions)} things seen in at least {self.min_observations} images:')
         for x, y, seen, labels, label, places in positions:
             self.get_logger().info(
@@ -583,8 +589,14 @@ class VisionNode(Node):
                 f'{seen} images (all labels: {labels})')
         for x, y, seen, labels, label, places in dropped:
             self.get_logger().warn(
-                f'  left out: another {label} at ({x:.3f}, {y:.3f}), seen from only {places} '
-                f'camera positions in {seen} images (all labels: {labels})')
+                f'  second choice: another {label} at ({x:.3f}, {y:.3f}), seen from only '
+                f'{places} camera positions in {seen} images (all labels: {labels})')
+        for x, y, seen, labels, label, places in off_table:
+            box = self.table_box
+            self.get_logger().warn(
+                f'  off the table, not reported: {label} at ({x:.3f}, {y:.3f}) in {seen} '
+                f'images. The table area is x {box[0]:.2f} to {box[1]:.2f}, y {box[2]:.2f} to '
+                f'{box[3]:.2f}: if this is a cup, table_center and table_size are wrong')
         goal_handle.succeed()
         return result
 
