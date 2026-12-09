@@ -29,6 +29,7 @@ image and throw the positions off.
 Spun with a MultiThreadedExecutor and a ReentrantCallbackGroup, so the action
 callbacks can wait for new images while the image callback keeps running.
 """
+import array
 import collections
 import math
 import os
@@ -74,6 +75,25 @@ MOTION_CHECK_SEC = 0.1
 # and the middle half of them agree to within this many meters
 TABLE_MIN_IMAGES = 3
 TABLE_MAX_SPREAD = 0.01
+
+
+def bgr_to_msg(image, header):
+    """Return a sensor_msgs/Image holding a BGR uint8 OpenCV image.
+
+    Built by hand instead of with cv_bridge's cv2_to_imgmsg, which fails with
+    "KeyError: 16" when the Python cv2 is OpenCV 5: cv_bridge is built for
+    OpenCV 4, and the two number the image types differently.
+    """
+    msg = Image()
+    msg.header = header
+    msg.height, msg.width = image.shape[:2]
+    msg.encoding = 'bgr8'
+    msg.is_bigendian = 0
+    msg.step = msg.width * 3
+    # an array, not bytes: the message then takes it as it is, without
+    # checking every byte one at a time
+    msg.data = array.array('B', np.ascontiguousarray(image, dtype=np.uint8).tobytes())
+    return msg
 
 
 def camera_still(pose_now, pose_before, max_move, max_turn):
@@ -370,9 +390,8 @@ class VisionNode(Node):
                 self.sweep.extend(found)
 
         if debug is not None:
-            out = self.bridge.cv2_to_imgmsg(cv2.resize(debug, None, fx=0.5, fy=0.5), 'bgr8')
-            out.header = msg.header
-            self.debug_pub.publish(out)
+            self.debug_pub.publish(
+                bgr_to_msg(cv2.resize(debug, None, fx=0.5, fy=0.5), msg.header))
 
     def measure_table(self, depth, pose):
         """Take the table's height from one depth image and use the middle one so far."""
