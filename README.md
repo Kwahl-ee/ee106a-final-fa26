@@ -3,8 +3,8 @@
 A UR7e arm that mixes "drinks" out of colored beads. Cups of single-colored
 beads sit on a table. Given a recipe (an amount per color), the robot finds
 each cup and the shaker with its wrist camera, picks each cup up by the lip,
-pours the amount into the shaker, puts the cup back, and finally swirls the
-shaker to mix.
+pours the amount into the shaker, puts the cup back, and finally stirs the
+shaker with the spoon that stands in it.
 
 **Team:** Elise, Nathan, Kevin, Jonathan
 
@@ -95,11 +95,11 @@ flowchart LR
    and sends `/refine_cup`. The vision node answers with what is there (a bead
    color, or `shaker`) and exactly where.
 4. **Recipe.** For each color in the recipe: grasp the cup by its lip, lift,
-   carry it to the shaker in one move, tip it a little, bring its lip down
-   over the shaker's mouth, tip it the rest of the way to pour, carry it back
-   and let go. Each step is a `/bartender/goto_pose` goal.
-5. **Mix.** Grasp the shaker by its lip, lift it, swirl it round circles in
-   one move and put it back.
+   tip it until it is 30° above lying flat, carry it like that to the
+   shaker's mouth in one move, tip it the rest of the way to pour, and the
+   same back. Each step is a `/bartender/goto_pose` goal.
+5. **Mix.** Lay the open gripper level, sweep it across the top of the
+   shaker to catch the spoon standing in it, close, and stir in circles.
 
 ## Interfaces
 

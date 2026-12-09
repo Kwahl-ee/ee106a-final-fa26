@@ -46,15 +46,15 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
 - Move to a pose, then check with TF that the wrist is within 1 cm. The action
   result says whether it arrived and how far off it stopped.
 - Straight lines: a move of 25 cm or less (`straight_line_max`) is planned
-  with `/compute_cartesian_path` and run at 0.3 of MoveIt's speed
-  (`straight_line_speed`, with no joint over `max_joint_speed` 0.5 rad/s). If
+  with `/compute_cartesian_path` and run at 0.6 of MoveIt's speed
+  (`straight_line_speed`, with no joint over `max_joint_speed` 0.8 rad/s). If
   the line cannot be solved, or the move is longer, it is an RRTConnect plan
   in joint space.
 - Direct moves: a goal with `direct: true` is run as a straight line in joint
   space, with every joint turning steadily from where it is to where it has
   to be. It is one move however long it is: the speed ramps up, holds and
-  ramps down once. No joint goes over `max_joint_speed` (0.5 rad/s) or
-  `max_joint_accel` (1.0 rad/s²), and a tool that points straight down at
+  ramps down once. No joint goes over `max_joint_speed` (0.8 rad/s) or
+  `max_joint_accel` (2.0 rad/s²), and a tool that points straight down at
   both ends points straight down all the way.
   The wrist swings on a gentle curve, not a straight line: about 2 cm off the
   line on a 27 cm move. Before moving, every 0.05 rad of the line is checked
@@ -67,14 +67,14 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
   `joint_accel_limit` (4.0 rad/s²). The IK starts from the current joints
   with the base turned to face the goal, so a goal that is the current pose
   turned about the base turns the base joint alone. The planner uses direct
-  moves to carry a cup and to sweep the camera over the table.
+  moves to sweep the camera over the table and to get above each thing.
 - Via poses: a direct goal can list poses to pass through without stopping.
   Each is solved with IK starting from the one before, and the arm follows a
   smooth curve through all of them in joint space, slowed where it bends so
   no joint goes over the acceleration limit. If any pose has no IK, a joint
   would turn more than 0.5 rad between two of them, or something is in the
   way, the goal fails and the arm does not move. The planner uses this to
-  swirl the shaker.
+  stir the shaker, and to tip and carry a cup for pouring.
 - A `goto_pose` goal can be cancelled, which stops the arm.
 - Any orientation can be asked for, so the planner pours and mixes with plain
   `goto_pose` goals.

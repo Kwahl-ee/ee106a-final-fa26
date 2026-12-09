@@ -12,10 +12,10 @@ moving and the vision node does the looking. A run goes:
 3. **Refine.** The camera goes straight above each of those places. On arrival
    the planner tells the vision node, which answers with what is there (a cup
    color, or the shaker) and exactly where.
-4. **Recipe.** Each cup in the recipe is picked up by its lip, carried to the
-   shaker, tipped to pour and put back.
-5. **Mix.** The shaker is picked up by its lip, swirled round circles in one
-   move and put back.
+4. **Recipe.** Each cup in the recipe is picked up by its lip, tipped, carried
+   to the shaker, tipped further to pour and put back.
+5. **Mix.** The gripper catches the spoon standing in the shaker and stirs
+   with it.
 
 Camera images are passed to the vision node all through steps 1 to 3.
 
@@ -96,7 +96,7 @@ transform are up. Then `Sweeping the base N degrees with the camera H m up
 and R m out`, `Moving to the start of the sweep`, `Moving to the end of the
 sweep`, `N things on the table to look at more closely`, the position of each cup and the shaker as it is refined, then for
 each color in the recipe its moves and `Pouring 0.56 of red: tipping N degrees
-for S s`, then `Mixing: 4 circles of 4 cm in one move`. It ends with
+for S s`, then `Stirring: 4 circles of 2 cm with the spoon`. It ends with
 `No jobs left, shutting down.`
 
 ### Testing the looking only
@@ -175,7 +175,7 @@ list and hands it to that job's handler. When the handler is done it calls
 
 | Job | What it does | Handler |
 | --- | --- | --- |
-| `Move(x, y, z, label, yaw=0.0, optional=False, quat=None, direct=False, speed=0.0, accel=0.0, via=())` | put `wrist_3_link` there, tool pointing down (`quat` tilts it, for pouring only). `via` are points a direct move passes through without stopping, and `accel` its hardest joint acceleration. `direct` makes it one smooth move in joint space, with `speed` its top joint speed | `_move` |
+| `Move(x, y, z, label, yaw=0.0, optional=False, quat=None, direct=False, speed=0.0, accel=0.0, via=(), fallback=())` | put `wrist_3_link` there, tool pointing down (`quat` tilts it, for pouring only). `via` are points a direct move passes through without stopping (each may carry its own `quat`), `fallback` the jobs to do instead if the move fails, and `accel` its hardest joint acceleration. `direct` makes it one smooth move in joint space, with `speed` its top joint speed | `_move` |
 | `Look()` | hold still for a moment at each end of the sweep | `_look` |
 | `Wait(seconds, label)` | hold still for a time | `_wait` |
 | `Find()` | ask the vision node for the rough positions | `_find` |
@@ -184,7 +184,7 @@ list and hands it to that job's handler. When the handler is done it calls
 | `Ingredient(color, amount)` | expands into the jobs for one cup | `_start_ingredient` |
 | `Grip(open=True)` | open or close the gripper | `_grip` |
 | `Pour(color, amount, toward, wrist, yaw, pivot)` | expands into tilted `Move`s about the lip, a `Wait` and the way back | `_pour` |
-| `Mix()` | expands into the jobs that pick up, swirl and put back the shaker | `_mix` |
+| `Mix()` | expands into the jobs that catch the spoon in the shaker and stir with it | `_mix` |
 
 ### Queue a job that already exists
 
@@ -279,28 +279,38 @@ not part of that check.
   out to be something else, or cannot be reached, the next best place the
   sweep had for that thing is looked at (`REFINE_BACKUPS`, 2 per thing), with
   `Still no shaker: looking at the next best place for it`.
-- Lip grasp: pick up at the lip furthest from the shaker, carry to the
-  shaker, set the cup back. Falls back to the nearest lip, then skips the
+- Lip grasp: pick up at the lip furthest from the shaker with the fingertips
+  level with the lip (`GRASP_DEPTH` 0), carry to the shaker, set the cup back. Falls back to the nearest lip, then skips the
   color, if MoveIt cannot solve the path.
-- The carry to the shaker and back is one `direct` move each way: a straight
-  line in joint space, which does not stop on the way and keeps the cup
-  upright.
-- Pouring: at the end of the carry the cup is tipped 45° (the first tilt in
-  `POUR_TABLE`, at which nothing has come out) about the point of its lip
-  nearest the shaker. Tipped, that lip is the lowest point on the shaker's
-  side, so it is moved down and in until it is 3.5 cm inside the shaker's rim
-  (`POUR_INSIDE`), which is 1 cm from the shaker's middle, and 4.5 cm above
-  its top (`POUR_ABOVE`). The rest of the
-  tipping, in 15° steps, the hold and the tipping back happen there. Tilt and
-  hold time come from `POUR_TABLE`.
-- Mixing: the shaker is lifted 5 cm and swirled round four circles of 4 cm
-  radius in one `direct` move through 16 points a circle, without stopping.
-  In a model of the arm that takes about 6.5 s, with the shaker doing about
-  0.2 m/s. `MIX_ACCEL` (3 rad/s²) sets the pace, with `MIX_RADIUS` and
-  `MIX_TURNS`. The circle goes through where the shaker stands and bulges to
-  the side with the most room to the nearest cup; the planner warns if the
-  shaker would still touch one. If the executor cannot run the swirl, the
-  shaker is put straight back down.
+- Pouring is six moves: tip, carry, tip, and the same back. Right where it
+  was lifted the cup is tipped 60° (`CARRY_TILT_DEG`, which leaves it 30°
+  above lying flat) about the point of its lip nearest the shaker. Tipped,
+  that lip is its lowest point on the shaker's side, and the cup is carried
+  like that in a straight line until the lip is 3.5 cm inside the shaker's
+  rim (`POUR_INSIDE`), which is 1 cm from the shaker's middle, and 4.5 cm
+  above its top (`POUR_ABOVE`). The rest of the tipping, the hold and the
+  tipping back happen there. Tilt and hold time come from `POUR_TABLE`.
+- Each of those six is one `direct` move through via poses, so it does not
+  stop on the way: every 5° for a tipping (`POUR_VIA_DEG`), every 5 cm for a
+  carry (`CARRY_VIA_STEP`). If `arm_executor` cannot run one like that, the
+  planner logs `going in steps` and sends the same path as stops
+  (`Move.fallback`): 15° apart for a tipping, 20 cm for a carry.
+- The moves to above a cup's lip and above the shaker's lip are `direct`
+  too.
+- Mixing: a spoon stands in the shaker, leaning on the rim somewhere. The
+  open gripper is laid level, pointing away from the robot, fingers closing
+  sideways and the camera on top (the side is taken from the camera's TF),
+  with its middle 3 cm above the shaker's top (`STIR_ABOVE`). It sweeps
+  across the top from 3 cm short of the near rim until the fingertips are
+  2 cm past the far rim (`STIR_PAST`), so the fingers pass either side of the
+  handle wherever it is, and closes there. It pulls the handle back to the
+  middle (`STIR_BACK`) and moves it round four circles of 2 cm
+  (`MIX_TURNS`, `MIX_RADIUS`) in one `direct` move through 16 points a
+  circle, then lets go and goes straight up. In a model of the arm the
+  circles take about 9 s; `MIX_ACCEL` and `MIX_SPEED` set the pace. If the
+  executor cannot run the circles, the spoon is let go. The planner warns
+  if a cup stands between the robot and the shaker, where the arm comes in
+  low.
 - The table is added to the MoveIt planning scene at startup, and moved to
   the measured height after the sweep.
 - Every height after the sweep is worked out from the table height the vision
@@ -319,9 +329,8 @@ not part of that check.
   20 cm or less (`LINE_STEP`), and stops every 20 cm if longer.
   `arm_executor` runs each as a straight line; one MoveIt cannot solve as a
   line is planned in joint space and the tool may tilt on the way.
-- If something is in the way of a carry, `arm_executor` plans it in joint
-  space instead, and the cup may tilt on the way. The same goes for the
-  sweep: its images are then tilted and the vision node skips them, so the
+- If something is in the way of the sweep, `arm_executor` plans it in joint
+  space instead: its images are then tilted and the vision node skips them, so the
   sweep finds little or nothing.
 - The swing has to see the table from its nearest point to the base out to
   its far corners, which is more than the table is deep. With
@@ -331,13 +340,23 @@ not part of that check.
 - The sweep height is worked out from `TABLE_Z`, since the table is only
   measured during the sweep. If the real table is lower than `TABLE_Z` says,
   the camera is that much further from it.
-- The shaker is gripped `SHAKER_GRASP_DEPTH` (4 cm) below its lip, cups
-  `GRASP_DEPTH` (2 cm). If the fingers still close above the shaker's lip,
-  raise it or measure `SHAKER_HEIGHT` again.
-- The swirl has not been run on the robot. Whether the grip on the shaker's
-  lip holds at that pace is not known: lower `MIX_ACCEL` if it slips.
+- Cups are gripped with the fingertips level with the lip (`GRASP_DEPTH` 0, raised from 2 cm
+  where the fingers caught on the cup). That only grips if `CUP_HEIGHT` is a
+  little under the real height: the vision node's `cup_height` says 0.12,
+  `CUP_HEIGHT` 0.10. Measure the cup.
+- The stirring has not been run on the robot. The spoon's handle has to
+  stand more than 3 cm above the shaker's top and within the open fingers'
+  width (the rim is 8.5 cm across). A handle the fingers do not pass is
+  pushed along by the palm: `STIR_PAST` has to stay under the length of the
+  fingers, or the palm pushes the shaker over. The shaker is not held while
+  stirring: lower `MIX_RADIUS` or `MIX_ACCEL` if it is dragged about.
 - The sweep has not been run on the robot.
-- The pour position has only been checked in a model: with the constants as
-  they are the cup comes within 1.5 cm of the shaker's rim. `SHAKER_DIAMETER`,
+- Whether beads stay in a cup carried tipped 60° has not been tried: lower
+  `CARRY_TILT_DEG` if they spill on the way.
+- The pour has only been checked in a model: with the constants as they are
+  the cup comes within 2.8 cm of the shaker's rim, the tilt strays 0.05° on
+  a carry, and a pour takes about 11 s plus the hold. Tipping to 130° came
+  close to the executor's 0.5 rad limit between via poses (0.42); past it,
+  the tipping goes in steps. `SHAKER_DIAMETER`,
   `SHAKER_HEIGHT`, `CUP_HEIGHT` and `CUP_LIP_DIAMETER` have to be right for
   that to hold.
