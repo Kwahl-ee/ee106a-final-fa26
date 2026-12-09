@@ -260,12 +260,20 @@ not part of that check.
   closer look.
 - Find, then a closer look at each rough position, nearest first. Rough
   positions off the table are ignored, and places that turn out empty or
-  repeat a color are skipped with a warning.
-- Lip grasp: pick up at the lip furthest from the shaker, carry in a straight
-  line, set the cup back. Falls back to the nearest lip, then skips the color,
-  if MoveIt cannot solve the path.
-- Pouring: the cup is tipped about the point of its lip nearest the shaker in
-  15° steps, held, and tipped back. Tilt and hold time come from `POUR_TABLE`.
+  repeat a color are skipped with a warning. Only the first shaker is kept.
+- Lip grasp: pick up at the lip furthest from the shaker, carry to the
+  shaker, set the cup back. Falls back to the nearest lip, then skips the
+  color, if MoveIt cannot solve the path.
+- The carry to the shaker and back is one `direct` move each way: a straight
+  line in joint space, which does not stop on the way and keeps the cup
+  upright.
+- Pouring: at the end of the carry the cup is tipped 45° (the first tilt in
+  `POUR_TABLE`, at which nothing has come out) about the point of its lip
+  nearest the shaker. Tipped, that lip is the lowest point on the shaker's
+  side, so it is moved down and in until it is 2 cm inside the shaker's rim
+  (`POUR_INSIDE`) and 3 cm above its top (`POUR_ABOVE`). The rest of the
+  tipping, in 15° steps, the hold and the tipping back happen there. Tilt and
+  hold time come from `POUR_TABLE`.
 - Mixing: the shaker is lifted 5 cm and moved round two 2 cm circles.
 - The table is added to the MoveIt planning scene at startup, and moved to
   the measured height after the sweep.
@@ -281,6 +289,13 @@ not part of that check.
 - Pouring is open loop: nothing measures how much came out.
 - A cup whose color the vision node gets wrong is poured as that color. The
   planner keeps the first cup of each color it is told about.
-- Straight lines are sent as 5 cm stops. `arm_executor` runs each as a
-  straight line; a move over 25 cm, or one MoveIt cannot solve as a line, is
-  planned in joint space and the tool may tilt on the way.
+- A straight line (onto a lip, lifting, setting down) is one move if it is
+  20 cm or less (`LINE_STEP`), and stops every 20 cm if longer.
+  `arm_executor` runs each as a straight line; one MoveIt cannot solve as a
+  line is planned in joint space and the tool may tilt on the way.
+- If something is in the way of a carry, `arm_executor` plans it in joint
+  space instead, and the cup may tilt on the way.
+- The pour position has only been checked in a model: with the constants as
+  they are the cup comes within 1.2 cm of the shaker's rim. `SHAKER_DIAMETER`,
+  `SHAKER_HEIGHT`, `CUP_HEIGHT` and `CUP_LIP_DIAMETER` have to be right for
+  that to hold.

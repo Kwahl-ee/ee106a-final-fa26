@@ -87,15 +87,17 @@ flowchart LR
    intrinsics, one pass of the wrist camera over the table (left to right,
    looking straight down) that takes in the whole table. It passes the camera
    images on to the vision node as it goes.
-2. **Find.** The planner sends `/find_cups`. The vision node answers with the
-   rough position of everything it saw, and the height of the table, which it
-   measured from the sweep's depth images.
+2. **Find.** The planner sends `/find_cups`. The vision node answers with one
+   rough position for each bead color and one for the shaker (the place seen
+   as that in the most images), and the height of the table, which it measured
+   from the sweep's depth images.
 3. **Refine.** The planner puts the camera straight above each rough position
    and sends `/refine_cup`. The vision node answers with what is there (a bead
    color, or `shaker`) and exactly where.
 4. **Recipe.** For each color in the recipe: grasp the cup by its lip, lift,
-   carry it to the shaker, tip it about the lip to pour, carry it back and
-   let go. Each step is a `/bartender/goto_pose` goal.
+   carry it to the shaker in one move, tip it a little, bring its lip down
+   over the shaker's mouth, tip it the rest of the way to pour, carry it back
+   and let go. Each step is a `/bartender/goto_pose` goal.
 5. **Mix.** Grasp the shaker by its lip, lift it, move it round small circles
    and put it back.
 
@@ -106,7 +108,7 @@ flowchart LR
 | `/sweep/image_raw` | topic | `sensor_msgs/Image` | planner → vision: the camera images, unchanged, during steps 1 to 3 |
 | `/find_cups` | action | `cup_interfaces/FindCups` | planner → vision. Result: `Point[] positions`, `table_z`, `table_measured` |
 | `/refine_cup` | action | `cup_interfaces/RefineCup` | planner → vision. Goal: `Point rough`. Result: `found`, `label`, `position` |
-| `/bartender/goto_pose` | action | `bartender_interfaces/GoToPose` | planner → execution. Goal: `PoseStamped` for `wrist_3_link`. Succeeds within 1 cm |
+| `/bartender/goto_pose` | action | `bartender_interfaces/GoToPose` | planner → execution. Goal: `PoseStamped` for `wrist_3_link`, and `direct` for one smooth move in joint space. Succeeds within 1 cm |
 | `/bartender/open_gripper`, `/bartender/close_gripper` | service | `std_srvs/Trigger` | planner → execution |
 
 Every position is in `base_link`, in meters. Details, field by field:
@@ -141,7 +143,8 @@ what is complete and incomplete.
 ### `vision` ([README](src/vision/README.md))
 
 - A cup is found by the color of its beads: an HSV threshold per color, tuned
-  with `hsv_tuner`. The size of the bead disc gives how full the cup is.
+  with `hsv_tuner`. The size of the bead disc gives how full the cup is. A
+  blob wider than the inside of a cup's rim is not taken for beads.
 - The shaker is shiny and has no color of its own. Everything that is not the
   color of the table is a thing on it, and the thing with no beads of a known
   color in it is the shaker (`shaker_mode: leftover`). It can also be found in
@@ -152,6 +155,9 @@ what is complete and incomplete.
 - Positions come from the camera's pose in TF at each image's own time stamp.
   Only images taken with the camera still and pointing straight down are used.
 - Detections are grouped over several images before anything is reported.
+  There is one cup of each color and one shaker: of the places seen as the
+  same thing, only the one seen in the most images is reported, and anything
+  outside the table area is dropped.
 
 ### `planner` ([README](src/path_planning/README.md))
 
@@ -172,7 +178,8 @@ what is complete and incomplete.
 - One pose at a time: MoveIt IK and planning, then the trajectory on
   `scaled_joint_trajectory_controller`.
 - Moves of 25 cm or less run as straight lines; longer ones are planned in
-  joint space.
+  joint space. A goal marked `direct` runs as one straight line in joint
+  space, which keeps a tool that points down pointing down.
 - Reports success only once TF shows the wrist within 1 cm of the goal.
 - The gripper driver only toggles, so the node tracks open and closed itself.
 

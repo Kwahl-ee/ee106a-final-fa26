@@ -60,7 +60,7 @@ the [cup_interfaces README](../cup_interfaces/README.md).
 | `/camera/camera/color/camera_info` | topic | in | camera intrinsics |
 | `/camera/camera/aligned_depth_to_color/image_raw` | topic | in | depth, for the table height (and the shaker in `shaker_mode: depth`) |
 | TF `base_link` ← `camera_color_optical_frame` | tf | in | where the camera was when each image was taken |
-| `/find_cups` | action | serves | `cup_interfaces/FindCups`: rough position of everything seen in the sweep, and the measured table height |
+| `/find_cups` | action | serves | `cup_interfaces/FindCups`: one rough position per bead color and one for the shaker, and the measured table height |
 | `/refine_cup` | action | serves | `cup_interfaces/RefineCup`: label (a color, or `shaker`) and exact position of the thing under the camera |
 | `/vision/clear_detections` | service | serves | `std_srvs/Trigger`: forget the sweep so far, and the table height |
 | `/vision/save_snapshot` | service | serves | `std_srvs/Trigger`: save the next usable image, depth and camera pose to `snapshot_dir` (`/tmp`) as `.npz` |
@@ -80,6 +80,10 @@ its beads:
 
 1. Threshold the image in HSV, once per color.
 2. Join the speckles into one disc. Discs cut off by the image edge are ignored.
+   So is a blob whose circle is more than 15% (`bead_size_slack`) wider than
+   the inside of a cup's rim (`cup_inner_top_diameter`) would look at the
+   height of the lip: beads lie inside a cup, so nothing wider is beads. The
+   biggest blob that fits is the disc.
 3. The disc's size gives the bead height (the cup is a cone, so its width at
    the bead surface says how full it is).
 4. Cast the middle of the disc onto the bead surface to get (x, y) in `base_link`.
@@ -120,11 +124,17 @@ an untuned placeholder.
 
 **Answering.**
 
-- `/find_cups`: detections within 4 cm of each other are one thing. A thing
-  must be seen in at least 3 images. A sweep older than 10 s is forgotten.
+- `/find_cups`: detections outside the table area (`table_center`,
+  `table_size`, `table_margin`) are dropped. The rest are grouped: detections
+  within 4 cm of each other are one thing. A thing is a cup if beads of one
+  color were seen there in at least 30% of its images, and the shaker if not.
+  There is one cup of each color and one shaker, so of the things with the
+  same label only the one seen in the most images is reported, and it must be
+  seen in at least 3. The others are logged as `left out`. A sweep older than
+  10 s is forgotten.
 - `/refine_cup`: collects images for at least 1 s (and 3 images, 5 s at most),
   keeps detections within 8 cm of the rough position, and answers with the
-  label most of them agree on and the median position.
+  label (by the same 30% rule) and the median position.
 
 ## Tuning
 
@@ -213,8 +223,14 @@ gets, so it must match the color names in
 
 - **`shaker_mode: leftover` has not seen a real image.** Known limits, from
   the check:
-  - A cup whose bead color has no range (yellow, purple) is reported as
-    `shaker`. With two "shakers" the planner uses whichever it looked at last.
+  - A cup whose bead color has no range (yellow, purple) counts as a
+    `shaker`. Only the one seen in the most images is reported, and in the
+    check a yellow cup beat the real shaker 6 images to 5. Tune those colors
+    before putting such cups on the table.
+  - Anything on the table that is not its color and has no beads in it is a
+    shaker candidate too, and wins if it is in more images than the shaker.
+  - `table_center` and `table_size` are placeholders. Until they match the
+    real table, things beside it are not dropped.
   - A cup standing against the shaker makes one blob with it, and the shaker
     is not found. The same goes for a thing touching the edge of the table as
     the camera sees it.

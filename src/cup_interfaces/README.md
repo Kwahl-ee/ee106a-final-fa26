@@ -51,7 +51,7 @@ planner                                   vision
    |  one pass over the table, stopping      |
    |  about 1 s at each sweep stop           |
    |                                         |
-   |---- FindCups goal --------------------->|  finds everything in the sweep images
+   |---- FindCups goal --------------------->|  one place per color and one shaker
    |<--- result: rough positions, -----------|
    |             table height                |
    |                                         |
@@ -112,9 +112,11 @@ bool table_measured
   stopped. The goal carries nothing: it means "the sweep is over".
 - **What the vision node does:** from the sweep images it has collected,
   report where each thing on the table roughly is.
-- **`positions`:** one entry per thing, cups and the shaker alike, in any
-  order. No colors are needed yet. A few centimeters of error is fine, since
-  each one gets a closer look.
+- **`positions`:** at most one entry per bead color and one for the shaker,
+  in any order: of the places seen as the same thing, the one seen in the
+  most images. Places outside the table area are left out. The labels are
+  not sent. A few centimeters of error is fine, since each one gets a closer
+  look.
 - **`table_z`, `table_measured`:** the height of the table top. During the
   sweep the vision node fits a plane to each depth image with RANSAC and takes
   the middle of the heights. `table_measured` is true if at least 3 images
