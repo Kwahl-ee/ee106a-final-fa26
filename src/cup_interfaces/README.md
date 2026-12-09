@@ -15,16 +15,22 @@ planner never looks at a pixel.
 | `/find_cups` | action | `cup_interfaces/action/FindCups` | vision serves, planner calls |
 | `/refine_cup` | action | `cup_interfaces/action/RefineCup` | vision serves, planner calls |
 
-No services are shared. The vision node also needs two things that do not come
-from the planner:
+No services are shared. The vision node also needs three things that do not
+come from the planner:
 
 | Name | Kind | Type | From |
 | --- | --- | --- | --- |
 | `/camera/camera/color/camera_info` | topic | `sensor_msgs/msg/CameraInfo` | RealSense driver |
+| `/camera/camera/aligned_depth_to_color/image_raw` | topic | `sensor_msgs/msg/Image` | RealSense driver, launched with `align_depth.enable:=true`. Used to find the shaker |
 | `base_link` to `camera_color_optical_frame` | TF | | arm driver, plus the static wrist-to-camera transform in `bringup.launch.py` |
 
 The launch file starts the vision node as executable `vision_node` in package
-`vision`.
+`vision`. How it finds things, and its known gaps, are in the
+[vision README](../vision/README.md).
+
+`msg/CupPositions.msg` and `srv/GetCupPositions.srv` in this package are only
+for the older `cup_vision` and `bead_level` nodes. The planner does not use
+them.
 
 ## Conventions
 
