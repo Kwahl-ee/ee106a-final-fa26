@@ -5,6 +5,11 @@
 
 `recipe` is the name of an entry in config/recipes.yaml. `custom_recipe`, if
 given, is used instead.
+
+To test the looking without picking anything up:
+
+    ros2 launch path_planning bringup.launch.py stop_after:=sweep debug_image:=true
+    ros2 launch path_planning bringup.launch.py stop_after:=refine debug_image:=true
 """
 import os
 
@@ -35,6 +40,16 @@ def generate_launch_description():
     custom_recipe_arg = DeclareLaunchArgument(
         'custom_recipe', default_value='',
         description='A recipe given directly, e.g. "{red: 0.5, blue: 0.25}". Overrides recipe')
+    stop_after_arg = DeclareLaunchArgument(
+        'stop_after', default_value='',
+        description="'sweep' or 'refine': stop after that step instead of making the recipe")
+    debug_image_arg = DeclareLaunchArgument(
+        'debug_image', default_value='false',
+        description='Have the vision node publish /vision/debug_image')
+    use_latest_tf_arg = DeclareLaunchArgument(
+        'use_latest_tf', default_value='false',
+        description='Vision node: use the newest transform instead of the one at the '
+                    'image stamp (for when TF lookups fail with "extrapolation")')
     vision_params_arg = DeclareLaunchArgument(
         'vision_params',
         default_value=os.path.join(
@@ -104,7 +119,12 @@ def generate_launch_description():
         executable='vision_node',
         name='vision',
         output='screen',
-        parameters=[LaunchConfiguration('vision_params')],
+        # the two after the file are set from the command line and override it
+        parameters=[LaunchConfiguration('vision_params'), {
+            'debug_image': ParameterValue(LaunchConfiguration('debug_image'), value_type=bool),
+            'use_latest_tf': ParameterValue(
+                LaunchConfiguration('use_latest_tf'), value_type=bool),
+        }],
     )
 
     # Does the IK, the MoveIt planning and the moving.
@@ -125,6 +145,7 @@ def generate_launch_description():
             'recipe': ParameterValue(LaunchConfiguration('recipe'), value_type=str),
             'recipes_file': LaunchConfiguration('recipes_file'),
             'custom_recipe': ParameterValue(LaunchConfiguration('custom_recipe'), value_type=str),
+            'stop_after': ParameterValue(LaunchConfiguration('stop_after'), value_type=str),
         }],
     )
 
@@ -141,6 +162,9 @@ def generate_launch_description():
         recipe_arg,
         recipes_file_arg,
         custom_recipe_arg,
+        stop_after_arg,
+        debug_image_arg,
+        use_latest_tf_arg,
         vision_params_arg,
 
         realsense_launch,

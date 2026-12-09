@@ -332,6 +332,16 @@ class Planner(Node):
             recipe_name = self.get_parameter('recipe').value
             self.recipe = load_recipe(self.get_parameter('recipes_file').value, recipe_name)
         self.get_logger().info(f'Making recipe {recipe_name}: {self.recipe}')
+        # For testing the looking without picking anything up: 'sweep' stops
+        # once the vision node has said roughly where everything is, 'refine'
+        # once every closer look is done. '' runs the whole thing.
+        self.declare_parameter('stop_after', '')
+        self.stop_after = self.get_parameter('stop_after').value
+        if self.stop_after not in ('', 'sweep', 'refine'):
+            raise ValueError(f"stop_after must be '', 'sweep' or 'refine', not {self.stop_after}")
+        if self.stop_after:
+            step = 'sweep' if self.stop_after == 'sweep' else 'closer looks'
+            self.get_logger().info(f'Stopping after the {step}: nothing gets picked up')
 
         self.joint_state = None
         self.camera_info = None
@@ -853,8 +863,13 @@ class Planner(Node):
             else:
                 self.get_logger().warn(f'Ignoring ({p.x:.2f}, {p.y:.2f}), it is off the table')
         self.get_logger().info(f'{len(on_table)} things on the table to look at more closely')
+        for x, y in on_table:
+            self.get_logger().info(f'  roughly at ({x:.3f}, {y:.3f})')
 
-        self.queue_refine(on_table)
+        if self.stop_after == 'sweep':
+            self.streaming = False
+        else:
+            self.queue_refine(on_table)
         self.execute_jobs()
 
     # ---- Refine ------------------------------------------------------------
@@ -886,7 +901,14 @@ class Planner(Node):
     # ---- StartRecipe -------------------------------------------------------
     def _start_recipe(self):
         self.streaming = False  # the vision node has everything it needs
-        self.queue_recipe()
+        if self.stop_after == 'refine':
+            where = 'not found' if self.shaker is None \
+                else f'at ({self.shaker.x:.3f}, {self.shaker.y:.3f})'
+            self.get_logger().info(f'Closer looks done. Shaker {where}')
+            for color, p in self.cups.items():
+                self.get_logger().info(f'  {color} cup at ({p.x:.3f}, {p.y:.3f})')
+        else:
+            self.queue_recipe()
         self.execute_jobs()
 
     # ---- Ingredient --------------------------------------------------------
