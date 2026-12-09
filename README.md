@@ -141,10 +141,11 @@ what is complete and incomplete.
 
 - A cup is found by the color of its beads: an HSV threshold per color, tuned
   with `hsv_tuner`. The size of the bead disc gives how full the cup is.
-- The shaker is shiny and has no color of its own. It is found in the aligned
-  depth image as the round patch higher than any cup (`shaker_mode: depth`),
-  or without depth as the filled-in circle among the cups' rims
-  (`shaker_mode: fill`).
+- The shaker is shiny and has no color of its own. Everything that is not the
+  color of the table is a thing on it, and the thing with no beads of a known
+  color in it is the shaker (`shaker_mode: leftover`). It can also be found in
+  the aligned depth image, as the round patch higher than any cup
+  (`shaker_mode: depth`).
 - Positions come from the camera's pose in TF at each image's own time stamp.
   Only images taken with the camera still and pointing straight down are used.
 - Detections are grouped over several images before anything is reported.
@@ -180,7 +181,7 @@ what is complete and incomplete.
   placeholders, and the cup and shaker heights disagree between the planner
   and the vision parameters.
 - The pour table (amount to tilt and hold time) is not calibrated.
-- The launch file does not turn on aligned depth, which the default shaker
-  detection needs.
+- A cup of a color with no HSV range is taken for the shaker, and a cup
+  touching the shaker hides it.
 - The camera's place on the wrist is the labs' nominal transform, not a
   hand–eye calibration.

@@ -84,25 +84,36 @@ its beads:
    the bead surface says how full it is).
 4. Cast the middle of the disc onto the bead surface to get (x, y) in `base_link`.
 
-**Shaker** (`shaker_mode: depth`, the default). Color is not used:
+**Shaker** (`shaker_mode: leftover`, the default). No depth image is needed:
+
+1. Everything that is not the color of the table is a thing on it. The table
+   is H 0–31 with any S and V (the `things` entry, which is inverted).
+2. Each whole blob of at least `min_thing_area` (5000) pixels is a thing: a cup
+   or the shaker. Blobs touching the image edge are ignored, which also drops
+   whatever lies past the edge of the table.
+3. A thing with a bead disc of a known color inside it is that cup.
+4. A thing with no beads in it is reported as `shaker`, at the middle of its
+   circle.
+
+So during the sweep every thing on the table gets a rough position whatever
+is in it, and on the closer look it is a cup if beads of a known color show
+and the shaker if not.
+
+To change the table's range, add a `things` entry to the `hsv_ranges_file`:
+
+```yaml
+things:
+  h: [[0, 31]]
+  invert: true     # the range is the table; the things are everything else
+```
+
+**Shaker from depth** (`shaker_mode: depth`). Color is not used:
 
 1. Turn the aligned depth image into heights above the table.
 2. Keep points between halfway from cup lip to shaker top, and 4 cm above the
    shaker top, over the table area.
 3. The largest round patch of those points is the shaker's top. A patch must
    fill at least 30% of its enclosing circle.
-
-**Shaker without depth** (`shaker_mode: fill`). One HSV range (the `rims`
-entry: H 80–100, S ≥ 44, V ≥ 87 by default) catches the rim of every cup and
-the top of the shaker, but not the beads. A cup is then a ring and the shaker
-a filled-in circle. The shaker is the fullest circle that:
-
-- covers at least `shaker_min_fill` (0.8) of itself,
-- has no bead disc inside it (so a nearly empty cup, which shows a lot of
-  wall, is still a cup),
-- is over the table.
-
-To change the range, add a `rims` entry to the `hsv_ranges_file`.
 
 `shaker_mode: hsv` finds it as a bright, unsaturated blob instead. Its range is
 an untuned placeholder.
@@ -164,25 +175,29 @@ gets, so it must match the color names in
 - Both actions, matching what the planner sends. Both always answer.
 - Cup detection by bead color for red, green and blue, with ranges tuned on the
   real beads.
-- Shaker detection from depth, or from the rims mask (`shaker_mode: fill`).
+- Shaker detection as the thing with no beads in it (`leftover`), or from
+  depth.
 - Skipping of blurred or tilted images.
 - In the ROS-free check with the planner (three cups and a closed-top shaker,
   ideal images): everything found, right labels, positions within 1 mm, in
-  both `depth` and `fill` modes. `fill` also held with nearly empty cups and
-  with no shaker on the table.
+  both `leftover` and `depth` modes. `leftover` also held with nearly empty
+  cups, with an open-top shaker, and with no shaker on the table.
 
 ## Incomplete
 
-- **The launch file does not turn aligned depth on**, so with
-  `shaker_mode: depth` (still the default) the shaker is never found and the
-  planner stops with `The shaker was not found`. Either add
-  `'align_depth.enable': 'true'` to the RealSense `launch_arguments` in
-  [bringup.launch.py](../path_planning/launch/bringup.launch.py), or set
-  `shaker_mode: fill`.
-- **`shaker_mode: fill` has not seen a real image.** It needs the shaker's top
-  to come out filled in the mask: in the check an open-top shaker showing only
-  its rim was not found. A nearly empty cup of a color with no range (yellow,
-  purple) was labeled `shaker`.
+- **`shaker_mode: leftover` has not seen a real image.** Known limits, from
+  the check:
+  - A cup whose bead color has no range (yellow, purple) is reported as
+    `shaker`. With two "shakers" the planner uses whichever it looked at last.
+  - A cup standing against the shaker makes one blob with it, and the shaker
+    is not found. The same goes for a thing touching the edge of the table as
+    the camera sees it.
+  - The check had a plain table filling the whole image. The floor, cables or
+    the gripper in view were not part of it.
+- **`shaker_mode: depth` needs aligned depth, which the launch file does not
+  turn on.** To use it, add `'align_depth.enable': 'true'` to the RealSense
+  `launch_arguments` in
+  [bringup.launch.py](../path_planning/launch/bringup.launch.py).
 - **Yellow and purple have no range** (commented out in `DEFAULT_RANGES`), but
   the recipes use them. A yellow cup is not seen. A purple cup is labeled
   `red`, and can take the real red cup's place in the planner.

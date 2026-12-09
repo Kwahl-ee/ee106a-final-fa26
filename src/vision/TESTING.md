@@ -26,7 +26,8 @@ scripts/vision_test.sh find
 `goto_pose` command that puts the gripper above it. `LOOK_SEC=5` looks for
 longer; `HOVER_Z=0.405` sets the height of the printed move (default 0.36).
 
-The script starts the node with `shaker_mode:=fill` and `use_latest_tf:=true`.
+The script starts the node with `shaker_mode:=leftover` and
+`use_latest_tf:=true`.
 The second is for the warning `No base_link -> camera_color_optical_frame for
 this image: ... extrapolation ...`: it means the camera's clock and the arm's
 clock disagree, so TF has nothing at the image's time stamp. With
@@ -61,8 +62,9 @@ ros2 run vision vision_node --ros-args \
     -p debug_image:=true
 ```
 
-Add `-p shaker_mode:=fill` to step 5 to find the shaker without the depth
-image (see the [README](README.md)).
+The shaker is found without the depth image by default (`shaker_mode:
+leftover`, see the [README](README.md)). Add `-p shaker_mode:=depth` to use
+depth instead.
 
 ## Test
 
@@ -150,7 +152,8 @@ Read the vision node's status line, printed every few seconds:
 | --- | --- |
 | nothing, or `0 images in` | the camera (terminal 3) or the remap in terminal 5 |
 | `no tf` goes up | the arm (terminal 1), the camera transform (terminal 4), or the clocks: add `-p use_latest_tf:=true` |
-| `No depth image to go with this color image` | `shaker_mode` is `depth`: add `-p shaker_mode:=fill`, or check `align_depth.enable:=true` in terminal 3 |
+| `No depth image to go with this color image` | `shaker_mode` is `depth`: drop that option, or check `align_depth.enable:=true` in terminal 3 |
+| cups are found but not the shaker | look at the debug image: every thing gets a magenta circle marked `beads` or `no beads`. No circle on the shaker means the `things` range does not separate it from the table, or it touches a cup or the image edge |
 | `tilted` goes up | the camera is not within 8° of straight down |
 | `moving` goes up | the arm has not stopped |
 | images are used but nothing is found | the HSV ranges or the cup position in the image: look at the debug image |

@@ -99,12 +99,11 @@ for S s`, then `Mixing: 2 circles of 2 cm`. It ends with
 
 ### Before the first run
 
-- **Aligned depth:** by default the vision node finds the shaker in the
-  aligned depth image, which the launch file does not turn on. Until
-  `'align_depth.enable': 'true'` is added to the RealSense `launch_arguments`
-  in [bringup.launch.py](launch/bringup.launch.py), or `shaker_mode: fill` is
-  set in [vision_params.yaml](../vision/vision/vision_params.yaml), every run
-  ends with `The shaker was not found, nowhere to pour`.
+- **Shaker:** the vision node takes the shaker to be the thing on the table
+  with no beads of a known color in it. Keep the cups from touching the
+  shaker, each other and the table edge, and keep cups of unknown colors off
+  the table: each one is reported as a shaker. A run with no shaker ends with
+  `The shaker was not found, nowhere to pour`.
 - **Colors:** the vision node only knows red, green and blue. Yellow is
   skipped with `Recipe wants yellow but that cup was not found`. A purple cup
   is labeled red and can be poured in place of the red one, so keep it off the
