@@ -1,122 +1,186 @@
 # Robot Bartender — EECS C106A Fa26 Final Project
 
-A UR7e arm that mixes "drinks" out of colored beads. Cups of single-colored beads sit on a table; given a recipe (amount per color), the robot finds each cup, picks it up, pours the prescribed amount into a shaker, puts the cup back, and finally swirls the shaker to mix.
+A UR7e arm that mixes "drinks" out of colored beads. Cups of single-colored
+beads sit on a table. Given a recipe (an amount per color), the robot finds
+each cup and the shaker with its wrist camera, picks each cup up by the lip,
+pours the amount into the shaker, puts the cup back, and finally swirls the
+shaker to mix.
 
 **Team:** Elise, Nathan, Kevin, Jonathan
 
-## Goals
+## Quick start
 
-Identify cup colors, reach each cup anywhere on the table, pick without dropping, pour into the shaker in the right proportions, return the cup, gently swirl or place lid on top and shake
+On a lab computer, with the arm connected and the RealSense plugged in:
 
-## System Overview
+```bash
+colcon build && source install/setup.bash
+ros2 run ur7e_utils enable_comms                        # terminal 1
+ros2 launch path_planning bringup.launch.py recipe:=B   # terminal 2
+```
 
-Three ROS 2 Python packages under [src/](src/), one per stage of sense → plan → act:
+The full startup, what to expect in the logs and what to check before the
+first run are in the [planner README](src/path_planning/README.md).
+
+## System overview
+
+Three nodes, one per stage of sense → plan → act, and two packages of
+interface definitions. All under [src/](src/).
 
 | Package | Node | Role |
 | --- | --- | --- |
-| [vision](src/vision/) | `cup_detector` | Sensing: cup color + position, shaker position, table plane |
-| [path_planning](src/path_planning/) | `bartender_planner` | Planning: recipe → ordered pick/pour steps, tracks task state |
-| [execution](src/execution/) | `arm_executor` | Actuation: IK, trajectories, gripper |
+| [vision](src/vision/) | `vision` | Sensing: finds the cups (by bead color) and the shaker in the camera images, in the base frame |
+| [path_planning](src/path_planning/) | `planner` | Planning: where the camera looks, then every pick, carry, pour and mix move for the recipe |
+| [execution](src/execution/) | `arm_executor` | Actuation: IK, MoveIt plans, trajectories, gripper |
+| [cup_interfaces](src/cup_interfaces/) | | `FindCups` and `RefineCup` actions, between planner and vision |
+| [bartender_interfaces](src/bartender_interfaces/) | | `GoToPose` action, between planner and execution |
 
+The planner drives everything. It never looks at a pixel and never plans a
+trajectory: it asks the vision node what is where, and sends `arm_executor`
+one wrist pose at a time.
 
-### Node Graph
+### Node graph
 
-Ovals are nodes, boxes are topics, hexagons are actions, dashed lines are non-topic inputs.
+Ovals are nodes, boxes are topics, hexagons are actions, dashed lines are
+services and other inputs.
 
 ```mermaid
 flowchart LR
     cam([realsense2_camera])
-    vis([cup_detector])
-    plan([bartender_planner])
+    vis([vision])
+    plan([planner])
     exe([arm_executor])
+    moveit([MoveIt move_group])
     ur([ur_robot_driver])
     grip([gripper driver])
 
-    img["/camera/.../color/image_raw<br/>/camera/.../aligned_depth_to_color/image_raw<br/>/camera/.../camera_info"]
-    cups["/bartender/cups"]
-    shaker["/bartender/shaker"]
+    img["/camera/camera/color/image_raw<br/>/camera/camera/color/camera_info"]
+    depth["/camera/camera/aligned_depth_to_color/image_raw"]
+    sweep["/sweep/image_raw"]
     js["/joint_states"]
-    traj["/scaled_joint_trajectory_controller/joint_trajectory"]
     tf["/tf, /tf_static"]
 
-    act{{"/bartender/pour_cup<br/>/bartender/mix"}}
-    recipe[("recipes.yaml<br/>or CLI dict")]
+    look{{"/find_cups<br/>/refine_cup"}}
+    goto{{"/bartender/goto_pose"}}
+    traj{{"follow_joint_trajectory"}}
+    recipe[("recipes.yaml<br/>or custom_recipe")]
 
-    cam --> img --> vis
-    vis --> cups --> plan
-    vis --> shaker --> plan
+    cam --> img --> plan
+    plan --> sweep --> vis
+    cam --> depth --> vis
     recipe -.-> plan
-    plan -- goal --> act --> exe
-    exe -. feedback / result .-> plan
-    exe --> traj --> ur
+    plan -->|goal| look --> vis
+    plan -->|goal| goto --> exe
+    plan -.->|open / close gripper| exe
+    plan -.->|path checks, table| moveit
+    exe -.->|IK, plans| moveit
+    exe -->|goal| traj --> ur
+    exe -.->|/toggle_gripper| grip
     ur --> js --> exe
-    exe -- open / close --> grip
-    ur --> tf
-    tf --> vis
+    js --> plan
+    ur --> tf --> vis
+    tf --> plan
 ```
 
-### Run Sequence
+### Run sequence
 
-1. Arm visits a few preset camera poses; `cup_detector` publishes cup and shaker poses in the base frame.
-2. `bartender_planner` loads the recipe and matches each color to a detected cup.
-3. For each ingredient, the planner sends one `pour_cup` goal. `arm_executor` then runs: approach → grasp → lift → move over shaker → tilt to pour → untilt → return → release → home.
-4. After the last ingredient, the planner sends a `mix` goal and the arm picks up and swirls the shaker.
+1. **Sweep.** The planner works out, from the table size and the camera's
+   intrinsics, one pass of the wrist camera over the table (left to right,
+   looking straight down) that takes in the whole table. It passes the camera
+   images on to the vision node as it goes.
+2. **Find.** The planner sends `/find_cups`. The vision node answers with the
+   rough position of everything it saw.
+3. **Refine.** The planner puts the camera straight above each rough position
+   and sends `/refine_cup`. The vision node answers with what is there (a bead
+   color, or `shaker`) and exactly where.
+4. **Recipe.** For each color in the recipe: grasp the cup by its lip, lift,
+   carry it to the shaker, tip it about the lip to pour, carry it back and
+   let go. Each step is a `/bartender/goto_pose` goal.
+5. **Mix.** Grasp the shaker by its lip, lift it, move it round small circles
+   and put it back.
 
 ## Interfaces
 
-Custom types need a separate `ament_cmake` package (e.g. `bartender_interfaces`).
+| Name | Kind | Type | Between |
+| --- | --- | --- | --- |
+| `/sweep/image_raw` | topic | `sensor_msgs/Image` | planner → vision: the camera images, unchanged, during steps 1 to 3 |
+| `/find_cups` | action | `cup_interfaces/FindCups` | planner → vision. Result: `Point[] positions` |
+| `/refine_cup` | action | `cup_interfaces/RefineCup` | planner → vision. Goal: `Point rough`. Result: `found`, `label`, `position` |
+| `/bartender/goto_pose` | action | `bartender_interfaces/GoToPose` | planner → execution. Goal: `PoseStamped` for `wrist_3_link`. Succeeds within 1 cm |
+| `/bartender/open_gripper`, `/bartender/close_gripper` | service | `std_srvs/Trigger` | planner → execution |
 
-| Name | Kind | Contents |
-| --- | --- | --- |
-| `/bartender/cups` | topic | `Cup[]`: color, pose (base frame), confidence |
-| `/bartender/shaker` | topic | `PoseStamped` (base frame) |
-| `/bartender/pour_cup` | action | Goal: cup pose, shaker pose, amount. Feedback: stage. Result: success |
-| `/bartender/mix` | action | Goal: shaker pose, duration. Result: success |
+Every position is in `base_link`, in meters. Details, field by field:
+[planner and vision](src/cup_interfaces/README.md),
+[execution](src/execution/README.md).
 
 ## Recipes
+
+Amounts go from 0 (none) to 1 (the whole cup). Color names must be the labels
+the vision node gives the cups.
 
 ```yaml
 # src/path_planning/config/recipes.yaml
 recipes:
-  sunrise: {red: 2, orange: 1}
-  ocean: {blue: 3, green: 1}
+  - name: A
+    amount:
+      red: 0.56
+      green: 0.89
+      blue: 0.62
 ```
 
 ```bash
-ros2 run path_planning bartender_planner --ros-args -p recipe:=sunrise
-ros2 run path_planning bartender_planner --ros-args -p custom_recipe:="{red: 2, blue: 1}"
+ros2 launch path_planning bringup.launch.py recipe:=A
+ros2 launch path_planning bringup.launch.py custom_recipe:="{red: 0.5, blue: 0.25}"
 ```
 
-## Node Notes
+## Node notes
 
-### `cup_detector` (vision)
+Each package has its own README with how to run it alone, its parameters, and
+what is complete and incomplete.
 
-- HSV threshold per bead color in a config yaml
-- Deproject the centroid with aligned depth, transform to the base frame via TF (needs hand–eye calibration).
-- RANSAC table plane: reject off-table detections, give the executor a Z floor.
-- Shaker is metallic (bad depth, no hue): tag it, band it, or fix its position.
-- Average over several frames and camera poses before publishing.
+### `vision` ([README](src/vision/README.md))
 
-### `bartender_planner` (path_planning)
+- A cup is found by the color of its beads: an HSV threshold per color, tuned
+  with `hsv_tuner`. The size of the bead disc gives how full the cup is.
+- The shaker is shiny and has no color of its own. It is found in the aligned
+  depth image as the round patch higher than any cup (`shaker_mode: depth`),
+  or without depth as the filled-in circle among the cups' rims
+  (`shaker_mode: fill`).
+- Positions come from the camera's pose in TF at each image's own time stamp.
+  Only images taken with the camera still and pointing straight down are used.
+- Detections are grouped over several images before anything is reported.
 
-- `recipe` param picks a YAML preset; `custom_recipe` takes a dict string and overrides it.
-- Validate before moving: every color has a detected cup, shaker is found.
-- State machine: `WAIT_FOR_DETECTIONS → VALIDATE → POUR(i) → MIX → DONE`, one goal at a time, stop on abort.
-- Freeze cup poses at the start; don't re-detect mid-run.
+### `planner` ([README](src/path_planning/README.md))
 
-### `arm_executor` (execution)
+- Works through a queue of jobs (`Move`, `Look`, `Find`, `Refine`, `Grip`,
+  `Pour`, `Mix`, ...), one at a time.
+- `recipe` picks an entry of the YAML file; `custom_recipe` overrides it.
+- Cup and shaker positions are fixed after the closer looks. Nothing is
+  re-detected during the recipe.
+- A grasp is checked with MoveIt before the arm moves. If the far lip of a cup
+  cannot be reached it tries the near lip, then leaves that color out.
+- How much is poured is open loop: a table from amount to tilt angle and hold
+  time.
+- The table is added to MoveIt's planning scene, and a move that takes over
+  60 s is cancelled.
 
-- Analytic UR IK; pick the solution closest to the current joint state.
-- Each pour is a fixed Cartesian waypoint sequence, published as a `JointTrajectory` (Lab 3 style).
-- Keep the tool axis vertical while carrying a cup.
-- Grasp by the 3D-printed cup handle; handle orientation must be known.
-- Pour by rotating about the cup lip; amount is open-loop from a calibrated (tilt, dwell) lookup.
-- Mix: lift the shaker and trace a small horizontal circle.
-- Clamp Z above the table plane; return home between ingredients.
+### `arm_executor` ([README](src/execution/README.md))
 
-## Open Questions
+- One pose at a time: MoveIt IK and planning, then the trajectory on
+  `scaled_joint_trajectory_controller`.
+- Moves of 25 cm or less run as straight lines; longer ones are planned in
+  joint space.
+- Reports success only once TF shows the wrist within 1 cm of the goal.
+- The gripper driver only toggles, so the node tracks open and closed itself.
 
-- Amount units: grams, bead count, or scoops?
-- Camera mount: wrist (assumed) or fixed overhead?
-- Can the gripper hold the shaker, or does it need a handle too?
-- Handle orientation: fixed by convention or detected?
+## Open issues
+
+- Colors: only red, green and blue have tuned HSV ranges. The recipes also use
+  yellow and purple.
+- Measurements: table, cup, shaker and gripper sizes in the planner are
+  placeholders, and the cup and shaker heights disagree between the planner
+  and the vision parameters.
+- The pour table (amount to tilt and hold time) is not calibrated.
+- The launch file does not turn on aligned depth, which the default shaker
+  detection needs.
+- The camera's place on the wrist is the labs' nominal transform, not a
+  hand–eye calibration.
