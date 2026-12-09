@@ -161,16 +161,16 @@ class ArmExecutor(Node):
         self.straight_line_max = self.get_parameter('straight_line_max').value
         # Straight lines run at this fraction of the speed MoveIt timed them for,
         # and no joint faster than max_joint_speed (rad/s)
-        self.declare_parameter('straight_line_speed', 0.3)
+        self.declare_parameter('straight_line_speed', 0.6)
         self.straight_line_speed = self.get_parameter('straight_line_speed').value
-        self.declare_parameter('max_joint_speed', 0.5)
+        self.declare_parameter('max_joint_speed', 0.8)
         self.max_joint_speed = self.get_parameter('max_joint_speed').value
         # Direct moves (straight lines in joint space): no joint speeds up harder
         # than this (rad/s^2), and a move that would turn a joint other than the
         # base further than direct_max_turn (rad) is planned the usual way
         # instead, since that is the arm flipping over to another way of
         # reaching the pose. The base may turn up to half a turn.
-        self.declare_parameter('max_joint_accel', 1.0)
+        self.declare_parameter('max_joint_accel', 2.0)
         self.max_joint_accel = self.get_parameter('max_joint_accel').value
         self.declare_parameter('direct_max_turn', 2.0)
         self.direct_max_turn = self.get_parameter('direct_max_turn').value
