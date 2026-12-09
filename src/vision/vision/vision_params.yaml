@@ -6,13 +6,29 @@
 vision:
   ros__parameters:
     table_z: 0.0
-    cup_height: 0.10             # table to the lip, same as the planner's CUP_HEIGHT
-    shaker_height: 0.18          # same as the planner's SHAKER_HEIGHT
+    cup_height: 0.12             # table to the lip, same as the planner's CUP_HEIGHT
+    shaker_height: 0.165         # same as the planner's SHAKER_HEIGHT
+
+    # Shaker: 'depth' = the round patch of points standing higher than the cups
+    # (between halfway from cup lip to shaker top, and 4 cm above the shaker top),
+    # in the aligned depth image. Launch the camera with align_depth.enable:=true.
+    # 'hsv' = by color, which needs a 'shaker' entry in the HSV ranges.
+    shaker_mode: depth
+    shaker_diameter: 0.0         # top of the shaker in m, to reject other things (0 = any size)
+    depth_topic: /camera/camera/aligned_depth_to_color/image_raw
+    max_depth_lag_sec: 0.1       # depth must be this close in time to the color image
+    # The shaker is only looked for over this area (same as the planner's
+    # TABLE_CENTER / TABLE_SIZE) plus table_margin, so the floor past the table
+    # edge is never taken for it.
+    table_center: [0.0, 0.55]
+    table_size: [0.70, 0.40]
+    table_margin: 0.08
+    snapshot_dir: /tmp           # ros2 service call /vision/save_snapshot std_srvs/srv/Trigger
 
     # MEASURE THESE on your cup (inside dimensions). They turn the size of the
     # bead circle into a bead height, which places the cup more exactly.
     cup_inner_top_diameter: 0.085
-    cup_inner_bottom_diameter: 0.055
+    cup_inner_bottom_diameter: 0.05
     cup_floor_thickness: 0.01
     height_margin: 0.02
 
@@ -29,7 +45,7 @@ vision:
 
     # /find_cups
     cluster_radius: 0.04         # detections closer than this are one thing
-    min_observations: 1          # a thing must be seen in this many images
+    min_observations: 3          # a thing must be seen in this many images
     response_delay_sec: 0.3      # wait for the last sweep images before answering
 
     # /refine_cup

@@ -1,3 +1,4 @@
 [console_scripts]
-
+arm_executor = execution.arm_executor:main
+ik = execution.ik:main
 

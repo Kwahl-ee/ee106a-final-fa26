@@ -1,3 +1,6 @@
 [console_scripts]
+bead_level = vision.bead_level:main
+cup_vision = vision.cup_vision:main
 hsv_tuner = vision.hsv_tuner:main
+vision_node = vision.vision_node:main
 

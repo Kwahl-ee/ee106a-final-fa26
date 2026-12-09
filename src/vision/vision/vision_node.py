@@ -11,8 +11,10 @@ Serves the two actions described in cup_interfaces/README.md:
 
 Images come from the planner on /sweep/image_raw, unchanged from the RealSense.
 For each image we look up where the camera was in TF at the image's own stamp,
-then find every bead disc and the shaker in it (see detection.py) and cast
-their middles onto the right plane to get (x, y) in base_link.
+then find every bead disc in it (see detection.py) and cast their middles onto
+the right plane to get (x, y) in base_link. The shaker is found in the aligned
+depth image instead: it is the round patch of points standing higher than the
+cups (shaker_mode:=hsv goes back to finding it by color).
 
 Only images taken with the camera close to straight down and not moving are
 used: between stops the arm may be moving and tilted, which would blur the
@@ -21,7 +23,9 @@ image and throw the positions off.
 Spun with a MultiThreadedExecutor and a ReentrantCallbackGroup, so the action
 callbacks can wait for new images while the image callback keeps running.
 """
+import collections
 import math
+import os
 import threading
 import time
 
@@ -51,7 +55,11 @@ SWEEP_IMAGE_TOPIC = '/sweep/image_raw'
 FIND_CUPS_ACTION = '/find_cups'
 REFINE_CUP_ACTION = '/refine_cup'
 CLEAR_SERVICE = '/vision/clear_detections'
+SNAPSHOT_SERVICE = '/vision/save_snapshot'
 DEFAULT_CAMERA_INFO_TOPIC = '/camera/camera/color/camera_info'
+# Depth lined up pixel for pixel with the color image. Needs the camera
+# launched with align_depth.enable:=true
+DEFAULT_DEPTH_TOPIC = '/camera/camera/aligned_depth_to_color/image_raw'
 
 # How far back we look in TF to tell whether the camera was moving
 MOTION_CHECK_SEC = 0.1
@@ -73,16 +81,21 @@ def looking_down(rotation, max_tilt):
 def rough_positions(detections, radius, min_seen):
     """Merge sweep detections into one (x, y) per thing on the table.
 
-    `detections` is a list of (x, y, label). The labels are ignored: the planner
-    only wants to know where to look more closely, and a cup seen as two colors
-    in two images is still one thing.
+    `detections` is a list of (x, y, label). The labels do not split things: the
+    planner only wants to know where to look more closely, and a cup seen as two
+    colors in two images is still one thing. Returns [(x, y, n_seen, labels)],
+    where labels maps each label to how often it was seen there. Things seen in
+    fewer than min_seen images are left out as noise.
     """
     positions = []
     for group in cluster(detections, radius):
         if len(group) < min_seen:
             continue
+        labels = {}
+        for p in group:
+            labels[p[2]] = labels.get(p[2], 0) + 1
         positions.append((float(np.median([p[0] for p in group])),
-                          float(np.median([p[1] for p in group]))))
+                          float(np.median([p[1] for p in group])), len(group), labels))
     return positions
 
 
@@ -121,11 +134,11 @@ class VisionNode(Node):
 
         # Measurements, which must match the constants at the top of planner_node.py
         table_z = float(self.declare_parameter('table_z', 0.0).value)
-        cup_height = float(self.declare_parameter('cup_height', 0.10).value)
-        shaker_height = float(self.declare_parameter('shaker_height', 0.18).value)
+        cup_height = float(self.declare_parameter('cup_height', 0.12).value)
+        shaker_height = float(self.declare_parameter('shaker_height', 0.165).value)
         # Inside of the cup, for turning bead disc size into bead height. MEASURE THESE.
         d_top = float(self.declare_parameter('cup_inner_top_diameter', 0.085).value)
-        d_bottom = float(self.declare_parameter('cup_inner_bottom_diameter', 0.055).value)
+        d_bottom = float(self.declare_parameter('cup_inner_bottom_diameter', 0.05).value)
         floor_thickness = float(self.declare_parameter('cup_floor_thickness', 0.01).value)
         height_margin = float(self.declare_parameter('height_margin', 0.02).value)
 
@@ -138,6 +151,24 @@ class VisionNode(Node):
         camera_info_topic = self.declare_parameter(
             'camera_info_topic', DEFAULT_CAMERA_INFO_TOPIC).value
 
+        # Shaker: 'depth' finds it as the round patch of points higher than any
+        # cup; 'hsv' finds it by color like the beads
+        shaker_mode = str(self.declare_parameter('shaker_mode', 'depth').value)
+        # Shaker top diameter in meters to check the patch against (0 = any size)
+        shaker_diameter = float(self.declare_parameter('shaker_diameter', 0.0).value)
+        depth_topic = self.declare_parameter('depth_topic', DEFAULT_DEPTH_TOPIC).value
+        # A depth image must be this close in time to the color image to be used
+        self.max_depth_lag = float(self.declare_parameter('max_depth_lag_sec', 0.1).value)
+        # Where the shaker can be: the planner's search area (TABLE_CENTER,
+        # TABLE_SIZE) plus a margin. Depth points outside it are ignored.
+        center = [float(c) for c in self.declare_parameter('table_center', [0.0, 0.55]).value]
+        size = [float(c) for c in self.declare_parameter('table_size', [0.70, 0.40]).value]
+        margin = float(self.declare_parameter('table_margin', 0.08).value)
+        table_box = (center[0] - size[0] / 2 - margin, center[0] + size[0] / 2 + margin,
+                     center[1] - size[1] / 2 - margin, center[1] + size[1] / 2 + margin)
+        # /vision/save_snapshot writes the next usable image here
+        self.snapshot_dir = self.declare_parameter('snapshot_dir', '/tmp').value
+
         # Which images to use: only ones taken with the camera looking straight
         # down and holding still
         self.max_tilt = math.radians(float(self.declare_parameter('max_tilt_deg', 8.0).value))
@@ -147,7 +178,7 @@ class VisionNode(Node):
 
         # Find: detections closer than this are the same thing
         self.cluster_radius = float(self.declare_parameter('cluster_radius', 0.04).value)
-        self.min_observations = int(self.declare_parameter('min_observations', 1).value)
+        self.min_observations = int(self.declare_parameter('min_observations', 3).value)
         # The planner's last Look can end a moment before its last image arrives
         self.response_delay = float(self.declare_parameter('response_delay_sec', 0.3).value)
         # A sweep image this long after the last one means a new run: forget the old one
@@ -163,14 +194,17 @@ class VisionNode(Node):
         if ranges_file:
             with open(ranges_file, encoding='utf-8') as f:
                 ranges.update(yaml.safe_load(f) or {})
-        if SHAKER_LABEL not in ranges:
+        if shaker_mode == 'hsv' and SHAKER_LABEL not in ranges:
             self.get_logger().error('No HSV range for the shaker: it will never be found')
+        elif shaker_mode not in ('hsv', 'depth'):
+            self.get_logger().error(f'shaker_mode must be depth or hsv, not {shaker_mode}')
 
         self.detector = Detector(
             ranges, table_z=table_z, cup_height=cup_height, shaker_height=shaker_height,
             d_top=d_top, d_bottom=d_bottom, floor_thickness=floor_thickness,
             height_margin=height_margin, min_blob_area=min_blob_area,
-            bead_close_px=bead_close_px, bead_open_px=bead_open_px)
+            bead_close_px=bead_close_px, bead_open_px=bead_open_px,
+            shaker_mode=shaker_mode, shaker_diameter=shaker_diameter, table_box=table_box)
 
         self.bridge = CvBridge()
         self.lock = threading.Lock()
@@ -179,6 +213,8 @@ class VisionNode(Node):
         self.refine_images = 0     # usable images since the RefineCup goal started
         self.refine_since = None   # rclpy Time the RefineCup goal started
         self.intrinsics = None     # (fx, fy, cx, cy, width, height)
+        self.depths = collections.deque(maxlen=10)  # (stamp in s, depth image msg)
+        self.want_snapshot = False
         self.last_processed = 0.0
         self.last_sweep_image = None
         self.images_seen = 0
@@ -198,6 +234,10 @@ class VisionNode(Node):
                                  qos_profile_sensor_data, callback_group=group)
         self.create_subscription(Image, SWEEP_IMAGE_TOPIC, self.image_callback, 10,
                                  callback_group=group)
+        self.use_depth = shaker_mode == 'depth'
+        if self.use_depth:
+            self.create_subscription(Image, depth_topic, self.depth_callback,
+                                     qos_profile_sensor_data, callback_group=group)
         self.find_server = ActionServer(
             self, FindCups, FIND_CUPS_ACTION, self.find_callback, callback_group=group,
             goal_callback=lambda _: GoalResponse.ACCEPT,
@@ -207,6 +247,8 @@ class VisionNode(Node):
             goal_callback=lambda _: GoalResponse.ACCEPT,
             cancel_callback=lambda _: CancelResponse.REJECT)
         self.create_service(Trigger, CLEAR_SERVICE, self.clear_callback, callback_group=group)
+        self.create_service(Trigger, SNAPSHOT_SERVICE, self.snapshot_callback,
+                            callback_group=group)
 
         self.create_timer(5.0, self.status_callback, callback_group=group)
         self.get_logger().info(
@@ -217,6 +259,25 @@ class VisionNode(Node):
     # -----------------------------------------------------------------------
     def camera_info_callback(self, msg):
         self.intrinsics = (msg.k[0], msg.k[4], msg.k[2], msg.k[5], msg.width, msg.height)
+
+    def depth_callback(self, msg):
+        with self.lock:
+            self.depths.append((Time.from_msg(msg.header.stamp).nanoseconds * 1e-9, msg))
+
+    def depth_for(self, stamp):
+        """Depth image in meters closest in time to `stamp`, or None."""
+        when = stamp.nanoseconds * 1e-9
+        with self.lock:
+            best = min(self.depths, key=lambda d: abs(d[0] - when), default=None)
+        if best is None or abs(best[0] - when) > self.max_depth_lag:
+            self.get_logger().warn(
+                'No depth image to go with this color image, so no shaker. Is the camera '
+                'launched with align_depth.enable:=true?', throttle_duration_sec=5.0)
+            return None
+        depth = self.bridge.imgmsg_to_cv2(best[1], 'passthrough')
+        if depth.dtype == np.uint16:
+            return depth.astype(np.float32) * 0.001  # millimeters
+        return depth.astype(np.float32)
 
     def image_callback(self, msg):
         self.images_seen += 1
@@ -245,8 +306,12 @@ class VisionNode(Node):
 
         bgr = self.bridge.imgmsg_to_cv2(msg, 'bgr8')
         debug = bgr.copy() if self.debug_image else None
+        depth = self.depth_for(stamp) if self.use_depth else None
         found = [(x, y, label) for label, x, y, *_ in
-                 self.detector.detect(bgr, self.intrinsics, pose, debug)]
+                 self.detector.detect(bgr, self.intrinsics, pose, debug, depth=depth)]
+        if self.want_snapshot:
+            self.want_snapshot = False
+            self.save_snapshot(bgr, depth, pose, found)
 
         with self.lock:
             if self.refining is not None:
@@ -302,10 +367,12 @@ class VisionNode(Node):
         positions = rough_positions(detections, self.cluster_radius, self.min_observations)
 
         result = FindCups.Result()
-        result.positions = [Point(x=x, y=y, z=0.0) for x, y in positions]
+        result.positions = [Point(x=x, y=y, z=0.0) for x, y, _, _ in positions]
         self.get_logger().info(
-            f'Find: {len(detections)} detections in the sweep, {len(positions)} things: '
-            + ', '.join(f'({x:.3f}, {y:.3f})' for x, y in positions))
+            f'Find: {len(detections)} detections in the sweep, {len(positions)} things '
+            f'seen in at least {self.min_observations} images:')
+        for x, y, seen, labels in positions:
+            self.get_logger().info(f'  ({x:.3f}, {y:.3f}) seen {seen} times as {labels}')
         goal_handle.succeed()
         return result
 
@@ -346,6 +413,21 @@ class VisionNode(Node):
             self.get_logger().warn(f'Refine ({rough[0]:.3f}, {rough[1]:.3f}): nothing there')
         goal_handle.succeed()  # always end with a result, the planner has no timeout
         return result
+
+    def snapshot_callback(self, request, response):
+        """Save the next usable image, its depth and the camera pose, for offline tuning."""
+        self.want_snapshot = True
+        response.success = True
+        response.message = f'The next usable image will be saved in {self.snapshot_dir}'
+        return response
+
+    def save_snapshot(self, bgr, depth, pose, found):
+        name = os.path.join(self.snapshot_dir, time.strftime('vision_snapshot_%H%M%S.npz'))
+        np.savez_compressed(
+            name, bgr=bgr, depth=depth if depth is not None else np.zeros(0),
+            origin=pose[0], rotation=pose[1], intrinsics=np.array(self.intrinsics, float),
+            table_box=np.array(self.detector.table_box or (), float))
+        self.get_logger().info(f'Saved {name}; found {found}')
 
     def clear_callback(self, request, response):
         with self.lock:

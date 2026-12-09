@@ -14,4 +14,9 @@ test/test_flake8.py
 test/test_pep257.py
 vision/__init__.py
 vision/bead_level.py
+vision/cup_vision.py
+vision/cup_vision_params.yaml
+vision/detection.py
 vision/hsv_tuner.py
+vision/vision_node.py
+vision/vision_params.yaml

@@ -1,7 +1,11 @@
-# Tool for finding the HSV range of your tape:
-#   ros2 run perception hsv_tuner
-# Drag the sliders until only the tape is white in the mask. Press p to print the
-# ros2 param set commands for process_pointcloud, and q to quit.
+"""Tool for finding the HSV range of one bead color (or the shaker).
+
+    ros2 run vision hsv_tuner --ros-args -p name:=yellow
+
+Drag the sliders until only the beads are white in the mask. Press p to print
+an entry for the hsv_ranges.yaml file that vision_node reads through its
+hsv_ranges_file parameter, and q to quit.
+"""
 import cv2
 import numpy as np
 import rclpy
@@ -17,6 +21,7 @@ class HSVTuner(Node):
     def __init__(self):
         super().__init__('hsv_tuner')
         topic = self.declare_parameter('image_topic', '/camera/camera/color/image_raw').value
+        self.name = self.declare_parameter('name', 'color').value
         self.bridge = CvBridge()
         self.image = None
         self.create_subscription(Image, topic, self.on_image, 1)
@@ -43,10 +48,8 @@ def main(args=None):
             cv2.imshow(WINDOW, np.hstack([small, cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR)]))
         key = cv2.waitKey(10) & 0xFF
         if key == ord('p'):
-            print('\nros2 param set /process_pointcloud tape_h_min', h_min)
-            print('ros2 param set /process_pointcloud tape_h_max', h_max)
-            print('ros2 param set /process_pointcloud tape_s_min', s_min)
-            print('ros2 param set /process_pointcloud tape_v_min', v_min, flush=True)
+            print(f'\n{node.name}:\n  h: [[{h_min}, {h_max}]]\n'
+                  f'  s_min: {s_min}\n  v_min: {v_min}', flush=True)
         elif key == ord('q'):
             break
 

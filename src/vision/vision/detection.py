@@ -1,9 +1,12 @@
 """Image and geometry helpers shared by the vision nodes. No ROS in here.
 
 The cups all look the same from above (light blue), so each cup is found by
-the color of the beads inside it. The shaker is found as a bright, unsaturated
-blob. Everything here works on plain numpy arrays so it can be tested without
-a robot.
+the color of the beads inside it. The shaker is found in the depth image, as
+a circle of points higher up than any cup (see shaker_from_depth); it is shiny
+and has no color of its own, so color does not find it reliably. Finding it by
+color (a bright, unsaturated blob) is still there as shaker_mode 'hsv'.
+Everything here works on plain numpy arrays so it can be tested without a
+robot.
 """
 import math
 
@@ -167,6 +170,23 @@ def cluster(points, radius):
                 break
         else:
             groups.append([point])
+
+    # A group's mean moves as points join it, so two groups can end up on the
+    # same thing. Merge any two whose means are closer than `radius`.
+    def mean(group):
+        return (float(np.mean([p[0] for p in group])), float(np.mean([p[1] for p in group])))
+
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(groups)):
+            for j in range(i + 1, len(groups)):
+                if math.dist(mean(groups[i]), mean(groups[j])) < radius:
+                    groups[i] += groups.pop(j)
+                    merged = True
+                    break
+            if merged:
+                break
     groups.sort(key=len, reverse=True)
     return groups
 
@@ -187,6 +207,104 @@ def best_cluster(points, radius=0.04):
             float(np.median(heights)) if heights else float('nan'))
 
 
+def height_map(depth, intrinsics, pose, step, with_xy=False):
+    """Return the height in the base frame of every `step`-th pixel of a depth image.
+
+    `depth` is in meters along the optical axis (0 where there is no reading),
+    at the color image's resolution and in the color camera's frame (the
+    RealSense's aligned depth). Pixels with no reading get NaN. With with_xy,
+    return (x, y, z) arrays instead.
+    """
+    fx, fy, cx, cy, info_w, info_h = intrinsics
+    height, width = depth.shape[:2]
+    small = depth[::step, ::step].astype(np.float64)
+    vs, us = np.mgrid[0:height:step, 0:width:step]
+    us = us * info_w / width
+    vs = vs * info_h / height
+    origin, rotation = pose
+    # base-frame coordinates of the point at depth d along the ray through (u, v)
+    a, b = (us - cx) / fx, (vs - cy) / fy
+    missing = small <= 0.0
+
+    def axis(i):
+        row = rotation[i]
+        out = origin[i] + small * (row[0] * a + row[1] * b + row[2])
+        out[missing] = np.nan
+        return out
+    if with_xy:
+        return axis(0), axis(1), axis(2)
+    return axis(2)
+
+
+def shaker_from_depth(depth, intrinsics, pose, low_z, high_z, top_z, diameter=0.0,
+                      tolerance=0.5, step=4, min_points=30, box=None, min_fill=0.3,
+                      debug=None):
+    """Return (u, v, diameter_px, area) of the shaker in the depth image, or None.
+
+    The shaker is the tallest thing on the table, so it is where points lie
+    between low_z and high_z (above the cups, below the gripper). Seen from
+    above, its rim makes a ring of such points (or a disc, if its top is
+    closed); some points are missing because it is shiny. The points are
+    joined, and the smallest circle around them is the shaker's top. Blobs cut
+    off by the image edge are ignored. If `diameter` (meters) is given, the
+    circle, measured at the height top_z, must be within `tolerance` (a
+    fraction) of it.
+
+    Only points over the table count: box = (x_min, x_max, y_min, y_max) in
+    the base frame, so the floor and cables past the table edge, whose depth
+    is noisy, are never taken for it. The patch must fill at least min_fill of
+    its circle, so scattered noise is not taken for it either.
+
+    If `debug` is an image (full size), the points in the height band are
+    painted magenta on it and points with no depth reading dark gray.
+
+    u, v and diameter_px are in pixels of the full-size image.
+    """
+    x, y, z = height_map(depth, intrinsics, pose, step, with_xy=True)
+    with np.errstate(invalid='ignore'):
+        keep = (z >= low_z) & (z <= high_z)
+        if box is not None:
+            keep &= (x >= box[0]) & (x <= box[1]) & (y >= box[2]) & (y <= box[3])
+    mask = keep.astype(np.uint8) * 255
+    if debug is not None:
+        full = (debug.shape[1], debug.shape[0])
+        nodata = cv2.resize(np.isnan(z).astype(np.uint8), full,
+                            interpolation=cv2.INTER_NEAREST) > 0
+        debug[nodata] = (debug[nodata] * 0.3).astype(debug.dtype)
+        band = cv2.resize(mask, full, interpolation=cv2.INTER_NEAREST) > 0
+        debug[band] = (255, 0, 255)
+    if int(np.count_nonzero(mask)) < min_points:
+        return None
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+
+    rows, cols = mask.shape
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    fx = intrinsics[0] * depth.shape[1] / intrinsics[4]  # focal length in this image's pixels
+    best = None
+    for i in range(1, count):
+        x, y, w, h, area = stats[i]
+        if area < min_points or touches_edge(x, y, w, h, cols, rows):
+            continue
+        points = np.column_stack(np.nonzero(labels == i))[:, ::-1].astype(np.float32)
+        (cu, cv_), radius = cv2.minEnclosingCircle(points)
+        u, v, radius_px = cu * step, cv_ * step, radius * step
+        if area < min_fill * math.pi * max(radius, 1.0) ** 2:
+            continue  # scattered points, not a round top
+        if diameter > 0.0:
+            # how big the circle is in meters, at the height of the top
+            origin, direction = ray(u, v, intrinsics, depth.shape[1], depth.shape[0], pose)
+            if direction[2] >= -1e-6:
+                continue
+            along_axis = (top_z - origin[2]) / direction[2]  # camera to the top, meters
+            meters = 2.0 * radius_px * along_axis / fx
+            if abs(meters - diameter) > tolerance * diameter:
+                continue
+        if best is None or area > best[3]:
+            best = (float(u), float(v), float(2.0 * radius_px), float(area * step * step))
+    return best
+
+
 class Detector:
     """Finds every cup (by bead color) and the shaker in one image.
 
@@ -194,13 +312,20 @@ class Detector:
         table_z, cup_height (table to lip), shaker_height (table to top),
         d_top, d_bottom (inside diameters of the cup at the rim and floor),
         floor_thickness (table to the inside floor of the cup),
-        height_margin (reject bead heights this far outside the cup).
+        height_margin (reject bead heights this far outside the cup),
+        shaker_diameter (across the top of the shaker; 0 to not check its size).
+    shaker_mode is 'depth' (find the shaker as the tallest thing, in the depth
+    image passed to detect) or 'hsv' (by color, with the 'shaker' range).
     """
 
-    def __init__(self, ranges, table_z=0.0, cup_height=0.10, shaker_height=0.18,
-                 d_top=0.085, d_bottom=0.055, floor_thickness=0.01, height_margin=0.02,
-                 min_blob_area=1500, bead_close_px=21, bead_open_px=9):
+    def __init__(self, ranges, table_z=0.0, cup_height=0.12, shaker_height=0.165,
+                 d_top=0.085, d_bottom=0.05, floor_thickness=0.01, height_margin=0.02,
+                 min_blob_area=1500, bead_close_px=21, bead_open_px=9,
+                 shaker_mode='depth', shaker_diameter=0.0, table_box=None):
         self.ranges = ranges
+        self.table_box = table_box  # (x_min, x_max, y_min, y_max): where the shaker can be
+        self.shaker_mode = shaker_mode
+        self.shaker_diameter = shaker_diameter
         self.table_z = table_z
         self.cup_height = cup_height
         self.shaker_height = shaker_height
@@ -217,18 +342,45 @@ class Detector:
         """Height of the middle of the top of a thing: the lip of a cup or the shaker's mouth."""
         return self.table_z + (self.shaker_height if label == SHAKER_LABEL else self.cup_height)
 
-    def detect(self, bgr, intrinsics, pose, debug=None):
+    def shaker_heights(self):
+        """(low, high) heights in the base frame between which a point is on the shaker's top.
+
+        Halfway between the cups' lips and the shaker's top, so the cups are
+        never taken for it, up to 4 cm above its top, so the gripper is not.
+        """
+        low = self.table_z + (self.cup_height + self.shaker_height) / 2.0
+        return low, self.table_z + self.shaker_height + 0.04
+
+    def detect(self, bgr, intrinsics, pose, debug=None, depth=None):
         """Return [(label, x, y, area, bead_height, u, v)] for everything seen in the image.
 
         bead_height is NaN for the shaker and when it cannot be estimated.
-        If `debug` is an image, each detection is drawn on it.
+        `depth` is the aligned depth image in meters (0 = no reading), needed to
+        find the shaker in shaker_mode 'depth'. If `debug` is an image, each
+        detection is drawn on it.
         """
         hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
         height, width = hsv.shape[:2]
         found = []
-        for label, rng in self.ranges.items():
-            mask = raw_mask(hsv, rng)
-            if label == SHAKER_LABEL:
+        items = [(label, rng) for label, rng in self.ranges.items()
+                 if label != SHAKER_LABEL or self.shaker_mode == 'hsv']
+        if self.shaker_mode == 'depth' and depth is not None:
+            items.append((SHAKER_LABEL, None))
+        for label, rng in items:
+            if label == SHAKER_LABEL and rng is None:
+                if depth.shape[:2] != (height, width):
+                    depth = cv2.resize(depth, (width, height), interpolation=cv2.INTER_NEAREST)
+                low, high = self.shaker_heights()
+                circle = shaker_from_depth(depth, intrinsics, pose, low, high,
+                                           self.top_z(label), self.shaker_diameter,
+                                           box=self.table_box, debug=debug)
+                if circle is None:
+                    continue
+                u, v, diameter, area = circle
+                bead_height = float('nan')
+                plane_z = self.top_z(label)
+            elif label == SHAKER_LABEL:
+                mask = raw_mask(hsv, rng)
                 # a solid object: its top is at the shaker's height
                 blob = largest_whole_blob(clean_mask(mask), self.min_blob_area)
                 if blob is None:
@@ -238,6 +390,7 @@ class Detector:
                 bead_height = float('nan')
                 plane_z = self.top_z(label)
             else:
+                mask = raw_mask(hsv, rng)
                 disc = bead_disc(mask, self.bead_close_px, self.bead_open_px, self.min_blob_area)
                 if disc is None:
                     continue
@@ -257,6 +410,8 @@ class Detector:
                 cv2.circle(debug, (int(u), int(v)), int(diameter / 2), (0, 255, 255), 4)
                 cv2.putText(debug, label, (int(u) - 40, int(v)), cv2.FONT_HERSHEY_SIMPLEX,
                             1.5, (0, 255, 255), 3)
+                cv2.putText(debug, f'({point[0]:.3f}, {point[1]:.3f})', (int(u) - 90, int(v) + 45),
+                            cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 255, 255), 2)
         return found
 
     def bead_height(self, u, v, diameter_px, intrinsics, width, height, pose):
