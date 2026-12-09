@@ -58,13 +58,21 @@ vision:
 
     # true: use the newest transform instead of the one at the image's time stamp.
     # For when TF lookups fail with "extrapolation" because the camera's clock and
-    # the arm's clock disagree. Only right while the arm is still.
+    # the arm's clock disagree. Exact only while the arm is still: sweep images
+    # are taken on the move, and with this their positions are off by how far
+    # the camera went while the image was on its way (about 1 cm).
     use_latest_tf: false
 
     # Only images with the camera this close to straight down and this still are used
     max_tilt_deg: 8.0
     max_speed: 0.03              # m/s
     max_turn_rate_deg: 10.0      # deg/s
+    # Those two are for the closer looks. The sweep swings the camera over the
+    # table without stopping, so its images are used up to these speeds. With
+    # the planner's SWEEP_PAN_SPEED of 0.25 rad/s the camera does about 0.15 m/s
+    # and 14 deg/s.
+    sweep_max_speed: 0.30        # m/s
+    sweep_max_turn_rate_deg: 30.0
 
     # /find_cups. There is one cup of each color and one shaker, so of the
     # places seen as the same thing only the one seen in the most images is

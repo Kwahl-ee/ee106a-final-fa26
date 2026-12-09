@@ -5,7 +5,7 @@ Serves the two actions described in cup_interfaces/README.md:
   /find_cups   Sent once, when the planner's sweep over the table is over.
                Answers with the rough position of what was seen in the sweep
                images: one place for each bead color and one for the shaker,
-               each the place seen as that in the most images.
+               each the place best seen as that.
   /refine_cup  Sent each time the arm has stopped with the camera straight
                above one of those rough positions. Answers with what is there
                (a bead color, or "shaker") and exactly where.
@@ -23,9 +23,11 @@ cups. shaker_mode:=leftover needs no depth: everything that is not the color
 of the table is a thing, and a thing with no beads of a known color in it is
 the shaker. shaker_mode:=hsv finds the shaker by a color range of its own.
 
-Only images taken with the camera close to straight down and not moving are
-used: between stops the arm may be moving and tilted, which would blur the
-image and throw the positions off.
+Only images taken with the camera close to straight down are used. During a
+closer look it must also be still. During the sweep the planner swings the
+camera over the table without stopping, so there it only has to be slower
+than sweep_max_speed: the rough positions that come out are good enough to
+tell the planner where to look more closely.
 
 Spun with a MultiThreadedExecutor and a ReentrantCallbackGroup, so the action
 callbacks can wait for new images while the image callback keeps running.
@@ -80,6 +82,12 @@ TABLE_MAX_SPREAD = 0.01
 # A place is a cup if beads of one color were seen there in at least this
 # share of the images it was seen in. Otherwise it is the shaker.
 BEADS_SHARE = 0.3
+
+# The sweep starts and stops slowly, so things near its ends are in many more
+# images than things in the middle. To compare how well two places were seen,
+# count the camera positions they were seen from instead: positions closer
+# than this, in meters, count once.
+VIEW_STEP = 0.03
 
 
 def bgr_to_msg(image, header):
@@ -136,21 +144,35 @@ def in_box(x, y, box):
     return box is None or (box[0] <= x <= box[1] and box[2] <= y <= box[3])
 
 
+def views(detections):
+    """Return from how many camera positions the detections were made.
+
+    Each detection is (x, y, label, camera_x, camera_y). Camera positions
+    within VIEW_STEP of each other count once. Detections with no camera
+    position all count as one.
+    """
+    return len({(round(d[3] / VIEW_STEP), round(d[4] / VIEW_STEP)) if len(d) >= 5 else None
+                for d in detections})
+
+
 def rough_positions(detections, radius, min_seen, box=None):
     """Turn the sweep detections into one place for each color and one for the shaker.
 
-    `detections` is a list of (x, y, label). Detections outside `box`
-    (x_min, x_max, y_min, y_max) are off the table and are dropped first.
-    The rest are grouped by position whatever their labels, and each group
-    gets one label (see thing_label). There is one cup of each color and one
-    shaker, so of the groups with the same label only the one seen with that
-    label in the most images is kept: a second "shaker" is a reflection, the
+    `detections` is a list of (x, y, label, camera_x, camera_y). Detections
+    outside `box` (x_min, x_max, y_min, y_max) are off the table and are
+    dropped first. The rest are grouped by position whatever their labels,
+    and each group gets one label (see thing_label). There is one cup of each
+    color and one shaker, so of the groups with the same label only the one
+    seen best with that label is kept: a second "shaker" is a reflection, the
     edge of the table, or a cup whose beads were missed in a few images.
+    Seen best means from the most camera positions (see views), and in the
+    most images if that is a tie.
 
-    Returns (kept, dropped), each a list of (x, y, n_seen, labels, label):
-    n_seen is how often the group was seen as `label`, and labels maps every
-    label seen there to how often. Groups seen in fewer than min_seen images
-    are left out of both as noise.
+    Returns (kept, dropped), each a list of (x, y, n_seen, labels, label,
+    n_views): n_seen is in how many images the group was seen as `label`,
+    n_views from how many camera positions, and labels maps every label seen
+    there to how often. Groups seen in fewer than min_seen images are left
+    out of both as noise.
     """
     things = []
     for group in cluster([d for d in detections if in_box(d[0], d[1], box)], radius):
@@ -162,9 +184,10 @@ def rough_positions(detections, radius, min_seen, box=None):
         if len(agreed) < min_seen:
             continue
         things.append((float(np.median([p[0] for p in agreed])),
-                       float(np.median([p[1] for p in agreed])), len(agreed), labels, label))
+                       float(np.median([p[1] for p in agreed])), len(agreed), labels, label,
+                       views(agreed)))
 
-    things.sort(key=lambda thing: thing[2], reverse=True)  # most seen first
+    things.sort(key=lambda thing: (thing[5], thing[2]), reverse=True)  # best seen first
     kept, dropped = [], []
     for thing in things:
         taken = any(other[4] == thing[4] for other in kept)
@@ -175,7 +198,7 @@ def rough_positions(detections, radius, min_seen, box=None):
 def refine_answer(detections, rough, search_radius, cluster_radius, detector):
     """Pick the thing under the camera from the detections made since arriving.
 
-    `detections` is a list of (x, y, label). Returns (found, label, (x, y, z)).
+    `detections` is a list of (x, y, label, ...). Returns (found, label, (x, y, z)).
     The thing is the group of detections nearest `rough` among the groups seen
     at least half as often as the most-seen one (so a one-off false detection
     does not win just by being near). Its label comes from thing_label, and
@@ -273,6 +296,12 @@ class VisionNode(Node):
         self.use_latest_tf = bool(self.declare_parameter('use_latest_tf', False).value)
         self.max_turn_rate = math.radians(
             float(self.declare_parameter('max_turn_rate_deg', 10.0).value))  # deg/s
+        # The sweep does not stop, so its images are taken on the move. They
+        # are used if the camera was slower than this. The limits above are
+        # for the closer looks, where the arm has stopped.
+        self.sweep_max_speed = float(self.declare_parameter('sweep_max_speed', 0.30).value)
+        self.sweep_max_turn_rate = math.radians(
+            float(self.declare_parameter('sweep_max_turn_rate_deg', 30.0).value))
 
         # Find: detections closer than this are the same thing
         self.cluster_radius = float(self.declare_parameter('cluster_radius', 0.04).value)
@@ -308,8 +337,9 @@ class VisionNode(Node):
 
         self.bridge = CvBridge()
         self.lock = threading.Lock()
-        self.sweep = []            # (x, y, label) from every usable image since the last find
-        self.refining = None       # while a RefineCup goal runs: (x, y, label) since it started
+        # (x, y, label, camera_x, camera_y) from every usable image since the last find
+        self.sweep = []
+        self.refining = None       # while a RefineCup goal runs: the same, since it started
         self.refine_images = 0     # usable images since the RefineCup goal started
         self.refine_since = None   # rclpy Time the RefineCup goal started
         self.intrinsics = None     # (fx, fy, cx, cy, width, height)
@@ -401,9 +431,12 @@ class VisionNode(Node):
         if when.nanoseconds > MOTION_CHECK_SEC * 1e9:  # 0 if every transform is static
             before = self.camera_pose(msg.header.frame_id,
                                       when - Duration(seconds=MOTION_CHECK_SEC), quiet=True)
+        # a closer look needs the camera still, the sweep only needs it not too fast
+        closer_look = self.refining is not None
+        max_speed = self.max_speed if closer_look else self.sweep_max_speed
+        max_turn_rate = self.max_turn_rate if closer_look else self.sweep_max_turn_rate
         if before is not None and not camera_still(
-                pose, before, self.max_speed * MOTION_CHECK_SEC,
-                self.max_turn_rate * MOTION_CHECK_SEC):
+                pose, before, max_speed * MOTION_CHECK_SEC, max_turn_rate * MOTION_CHECK_SEC):
             self.skipped['moving'] += 1
             return
         self.last_processed = time.monotonic()
@@ -415,7 +448,9 @@ class VisionNode(Node):
         depth = self.depth_for(stamp) if self.use_depth or measuring else None
         if measuring and depth is not None:
             self.measure_table(depth, pose)  # before detect, which casts onto the table
-        found = [(x, y, label) for label, x, y, *_ in
+        # with where the camera was, to count the positions a thing was seen from
+        camera_x, camera_y = float(pose[0][0]), float(pose[0][1])
+        found = [(x, y, label, camera_x, camera_y) for label, x, y, *_ in
                  self.detector.detect(bgr, self.intrinsics, pose, debug, depth=depth)]
         if self.want_snapshot:
             self.want_snapshot = False
@@ -542,13 +577,14 @@ class VisionNode(Node):
         self.get_logger().info(
             f'Find: {len(detections)} detections in the sweep ({off_table} off the table), '
             f'{len(positions)} things seen in at least {self.min_observations} images:')
-        for x, y, seen, labels, label in positions:
+        for x, y, seen, labels, label, places in positions:
             self.get_logger().info(
-                f'  {label} at ({x:.3f}, {y:.3f}), seen {seen} times (all labels: {labels})')
-        for x, y, seen, labels, label in dropped:
+                f'  {label} at ({x:.3f}, {y:.3f}), seen from {places} camera positions in '
+                f'{seen} images (all labels: {labels})')
+        for x, y, seen, labels, label, places in dropped:
             self.get_logger().warn(
-                f'  left out: another {label} at ({x:.3f}, {y:.3f}), seen only {seen} times '
-                f'(all labels: {labels})')
+                f'  left out: another {label} at ({x:.3f}, {y:.3f}), seen from only {places} '
+                f'camera positions in {seen} images (all labels: {labels})')
         goal_handle.succeed()
         return result
 
