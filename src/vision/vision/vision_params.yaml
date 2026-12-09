@@ -1,0 +1,41 @@
+# Parameters for vision_node, which bringup.launch.py loads. Run it on its own with:
+#   ros2 run vision vision_node --ros-args --params-file vision_params.yaml
+#
+# table_z / cup_height / shaker_height must match the constants at the top of
+# path_planning/planner_node.py (TABLE_Z, CUP_HEIGHT, SHAKER_HEIGHT).
+vision:
+  ros__parameters:
+    table_z: 0.0
+    cup_height: 0.10             # table to the lip, same as the planner's CUP_HEIGHT
+    shaker_height: 0.18          # same as the planner's SHAKER_HEIGHT
+
+    # MEASURE THESE on your cup (inside dimensions). They turn the size of the
+    # bead circle into a bead height, which places the cup more exactly.
+    cup_inner_top_diameter: 0.085
+    cup_inner_bottom_diameter: 0.055
+    cup_floor_thickness: 0.01
+    height_margin: 0.02
+
+    min_blob_area: 1500          # pixels
+    bead_close_px: 21            # joins the speckles of shiny beads into one disc
+    bead_open_px: 9              # removes stray pixels
+    max_rate_hz: 5.0             # images processed per second at most
+    hsv_ranges_file: ''          # path to an hsv_ranges.yaml (see cup_vision_params.yaml)
+
+    # Only images with the camera this close to straight down and this still are used
+    max_tilt_deg: 8.0
+    max_speed: 0.03              # m/s
+    max_turn_rate_deg: 10.0      # deg/s
+
+    # /find_cups
+    cluster_radius: 0.04         # detections closer than this are one thing
+    min_observations: 1          # a thing must be seen in this many images
+    response_delay_sec: 0.3      # wait for the last sweep images before answering
+
+    # /refine_cup
+    refine_sec: 1.0              # look at least this long ...
+    refine_min_images: 3         # ... and at this many usable images
+    refine_timeout_sec: 5.0      # but answer by then whatever happens
+    search_radius: 0.08          # only things this close to the rough position count
+
+    debug_image: false           # true: publish /vision/debug_image

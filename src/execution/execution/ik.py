@@ -1,11 +1,13 @@
 import rclpy
 from rclpy.node import Node
-from moveit_msgs.srv import GetPositionIK, GetMotionPlan
+from moveit_msgs.srv import GetCartesianPath, GetPositionIK, GetMotionPlan
 from moveit_msgs.msg import PositionIKRequest, Constraints, JointConstraint
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import Pose, PoseStamped
 from sensor_msgs.msg import JointState
 from builtin_interfaces.msg import Duration
 import sys
+
+CALL_TIMEOUT_SEC = 15.0  # give up on a MoveIt call that has not answered by then
 
 
 # Example usage:
@@ -35,9 +37,11 @@ class IKPlanner(Node):
         # ---- Clients ----
         self.ik_client = self.create_client(GetPositionIK, '/compute_ik')
         self.plan_client = self.create_client(GetMotionPlan, '/plan_kinematic_path')
+        self.line_client = self.create_client(GetCartesianPath, '/compute_cartesian_path')
 
         for srv, name in [(self.ik_client, 'compute_ik'),
-                          (self.plan_client, 'plan_kinematic_path')]:
+                          (self.plan_client, 'plan_kinematic_path'),
+                          (self.line_client, 'compute_cartesian_path')]:
             while not srv.wait_for_service(timeout_sec=1.0):
                 self.get_logger().info(f'Waiting for /{name} service...')
 
@@ -64,9 +68,9 @@ class IKPlanner(Node):
         ik_req.ik_request.ik_link_name = "wrist_3_link"
 
         future = self.ik_client.call_async(ik_req)
-        rclpy.spin_until_future_complete(self, future)
+        rclpy.spin_until_future_complete(self, future, timeout_sec=CALL_TIMEOUT_SEC)
 
-        if future.result() is None:
+        if not future.done() or future.result() is None:
             self.get_logger().error('IK service failed.')
             return None
 
@@ -102,9 +106,9 @@ class IKPlanner(Node):
 
         req.motion_plan_request.goal_constraints.append(goal_constraints)
         future = self.plan_client.call_async(req)
-        rclpy.spin_until_future_complete(self, future)
+        rclpy.spin_until_future_complete(self, future, timeout_sec=CALL_TIMEOUT_SEC)
 
-        if future.result() is None:
+        if not future.done() or future.result() is None:
             self.get_logger().error('Planning service failed.')
             return None
 
@@ -115,6 +119,42 @@ class IKPlanner(Node):
 
         self.get_logger().info('Motion plan computed successfully.')
         return result.motion_plan_response.trajectory
+
+    # -----------------------------------------------------------
+    # Plan a straight line of wrist_3_link (lab 3's compute_cartesian_path)
+    # -----------------------------------------------------------
+    def plan_straight_line(self, current_joint_state, x, y, z,
+                           qx=0.0, qy=1.0, qz=0.0, qw=0.0, max_step=0.005):
+        """Return (RobotTrajectory, fraction) for a straight line to the pose.
+
+        The orientation is turned evenly along the way, so a tool that starts
+        and ends pointing down points down the whole way. fraction is how much
+        of the line MoveIt could solve, 0 to 1; the trajectory is None if the
+        call failed.
+        """
+        req = GetCartesianPath.Request()
+        req.header.frame_id = 'base_link'
+        req.header.stamp = self.get_clock().now().to_msg()
+        req.start_state.joint_state = current_joint_state
+        req.start_state.is_diff = True
+        req.group_name = 'ur_manipulator'
+        req.link_name = 'wrist_3_link'
+        goal = Pose()
+        goal.position.x, goal.position.y, goal.position.z = float(x), float(y), float(z)
+        goal.orientation.x, goal.orientation.y = float(qx), float(qy)
+        goal.orientation.z, goal.orientation.w = float(qz), float(qw)
+        req.waypoints = [goal]
+        req.max_step = max_step
+        req.jump_threshold = 5.0  # cut the line where the joints would jump (a flip)
+        req.avoid_collisions = True
+
+        future = self.line_client.call_async(req)
+        rclpy.spin_until_future_complete(self, future, timeout_sec=CALL_TIMEOUT_SEC)
+        if not future.done() or future.result() is None:
+            self.get_logger().error('Cartesian path service failed.')
+            return None, 0.0
+        result = future.result()
+        return result.solution, float(result.fraction)
 
 
 def main(args=None):

@@ -1,0 +1,373 @@
+"""vision_node: finds the cups and the shaker for the planner.
+
+Serves the two actions described in cup_interfaces/README.md:
+
+  /find_cups   Sent once, when the planner's sweep over the table is over.
+               Answers with the rough position of everything seen in the sweep
+               images, cups and shaker alike.
+  /refine_cup  Sent each time the arm has stopped with the camera straight
+               above one of those rough positions. Answers with what is there
+               (a bead color, or "shaker") and exactly where.
+
+Images come from the planner on /sweep/image_raw, unchanged from the RealSense.
+For each image we look up where the camera was in TF at the image's own stamp,
+then find every bead disc and the shaker in it (see detection.py) and cast
+their middles onto the right plane to get (x, y) in base_link.
+
+Only images taken with the camera close to straight down and not moving are
+used: between stops the arm may be moving and tilted, which would blur the
+image and throw the positions off.
+
+Spun with a MultiThreadedExecutor and a ReentrantCallbackGroup, so the action
+callbacks can wait for new images while the image callback keeps running.
+"""
+import math
+import threading
+import time
+
+import cv2
+import numpy as np
+import rclpy
+import yaml
+from cup_interfaces.action import FindCups, RefineCup
+from cv_bridge import CvBridge
+from geometry_msgs.msg import Point
+from rclpy.action import ActionServer, CancelResponse, GoalResponse
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.duration import Duration
+from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from rclpy.time import Time
+from scipy.spatial.transform import Rotation
+from sensor_msgs.msg import CameraInfo, Image
+from std_srvs.srv import Trigger
+from tf2_ros import Buffer, TransformException, TransformListener
+
+from vision.detection import DEFAULT_RANGES, SHAKER_LABEL, Detector, cluster
+
+BASE_FRAME = 'base_link'
+SWEEP_IMAGE_TOPIC = '/sweep/image_raw'
+FIND_CUPS_ACTION = '/find_cups'
+REFINE_CUP_ACTION = '/refine_cup'
+CLEAR_SERVICE = '/vision/clear_detections'
+DEFAULT_CAMERA_INFO_TOPIC = '/camera/camera/color/camera_info'
+
+# How far back we look in TF to tell whether the camera was moving
+MOTION_CHECK_SEC = 0.1
+
+
+def camera_still(pose_now, pose_before, max_move, max_turn):
+    """True if the camera moved less than max_move meters and max_turn radians."""
+    (origin_now, rot_now), (origin_before, rot_before) = pose_now, pose_before
+    moved = float(np.linalg.norm(origin_now - origin_before))
+    turned = Rotation.from_matrix(rot_before.T @ rot_now).magnitude()
+    return moved <= max_move and turned <= max_turn
+
+
+def looking_down(rotation, max_tilt):
+    """True if the optical axis (z of the optical frame) is within max_tilt of straight down."""
+    return rotation[2, 2] <= -math.cos(max_tilt)
+
+
+def rough_positions(detections, radius, min_seen):
+    """Merge sweep detections into one (x, y) per thing on the table.
+
+    `detections` is a list of (x, y, label). The labels are ignored: the planner
+    only wants to know where to look more closely, and a cup seen as two colors
+    in two images is still one thing.
+    """
+    positions = []
+    for group in cluster(detections, radius):
+        if len(group) < min_seen:
+            continue
+        positions.append((float(np.median([p[0] for p in group])),
+                          float(np.median([p[1] for p in group]))))
+    return positions
+
+
+def refine_answer(detections, rough, search_radius, cluster_radius, detector):
+    """Pick the thing under the camera from the detections made since arriving.
+
+    `detections` is a list of (x, y, label). Returns (found, label, (x, y, z)).
+    The thing is the group of detections nearest `rough` among the groups seen
+    at least half as often as the most-seen one (so a one-off false detection
+    does not win just by being near). Its label is the one most of its
+    detections agree on, and its position is the median of those.
+    """
+    near = [d for d in detections if math.hypot(d[0] - rough[0], d[1] - rough[1]) <= search_radius]
+    if not near:
+        return False, '', (0.0, 0.0, 0.0)
+    groups = cluster(near, cluster_radius)
+    most = len(groups[0])
+    candidates = [g for g in groups if len(g) * 2 >= most]
+
+    def distance(group):
+        return math.hypot(float(np.median([p[0] for p in group])) - rough[0],
+                          float(np.median([p[1] for p in group])) - rough[1])
+
+    group = min(candidates, key=distance)
+    labels = [p[2] for p in group]
+    label = max(set(labels), key=labels.count)
+    agreed = [p for p in group if p[2] == label]
+    x = float(np.median([p[0] for p in agreed]))
+    y = float(np.median([p[1] for p in agreed]))
+    return True, label, (x, y, detector.top_z(label))
+
+
+class VisionNode(Node):
+    def __init__(self):
+        super().__init__('vision')
+
+        # Measurements, which must match the constants at the top of planner_node.py
+        table_z = float(self.declare_parameter('table_z', 0.0).value)
+        cup_height = float(self.declare_parameter('cup_height', 0.10).value)
+        shaker_height = float(self.declare_parameter('shaker_height', 0.18).value)
+        # Inside of the cup, for turning bead disc size into bead height. MEASURE THESE.
+        d_top = float(self.declare_parameter('cup_inner_top_diameter', 0.085).value)
+        d_bottom = float(self.declare_parameter('cup_inner_bottom_diameter', 0.055).value)
+        floor_thickness = float(self.declare_parameter('cup_floor_thickness', 0.01).value)
+        height_margin = float(self.declare_parameter('height_margin', 0.02).value)
+
+        # Image processing
+        min_blob_area = int(self.declare_parameter('min_blob_area', 1500).value)
+        bead_close_px = int(self.declare_parameter('bead_close_px', 21).value)
+        bead_open_px = int(self.declare_parameter('bead_open_px', 9).value)
+        self.max_rate_hz = float(self.declare_parameter('max_rate_hz', 5.0).value)
+        ranges_file = self.declare_parameter('hsv_ranges_file', '').value
+        camera_info_topic = self.declare_parameter(
+            'camera_info_topic', DEFAULT_CAMERA_INFO_TOPIC).value
+
+        # Which images to use: only ones taken with the camera looking straight
+        # down and holding still
+        self.max_tilt = math.radians(float(self.declare_parameter('max_tilt_deg', 8.0).value))
+        self.max_speed = float(self.declare_parameter('max_speed', 0.03).value)  # m/s
+        self.max_turn_rate = math.radians(
+            float(self.declare_parameter('max_turn_rate_deg', 10.0).value))  # deg/s
+
+        # Find: detections closer than this are the same thing
+        self.cluster_radius = float(self.declare_parameter('cluster_radius', 0.04).value)
+        self.min_observations = int(self.declare_parameter('min_observations', 1).value)
+        # The planner's last Look can end a moment before its last image arrives
+        self.response_delay = float(self.declare_parameter('response_delay_sec', 0.3).value)
+        # A sweep image this long after the last one means a new run: forget the old one
+        self.stale_after = float(self.declare_parameter('stale_after_sec', 10.0).value)
+
+        # Refine: how long to look, and how far from the rough position to search
+        self.refine_sec = float(self.declare_parameter('refine_sec', 1.0).value)
+        self.refine_min_images = int(self.declare_parameter('refine_min_images', 3).value)
+        self.refine_timeout = float(self.declare_parameter('refine_timeout_sec', 5.0).value)
+        self.search_radius = float(self.declare_parameter('search_radius', 0.08).value)
+
+        ranges = dict(DEFAULT_RANGES)
+        if ranges_file:
+            with open(ranges_file, encoding='utf-8') as f:
+                ranges.update(yaml.safe_load(f) or {})
+        if SHAKER_LABEL not in ranges:
+            self.get_logger().error('No HSV range for the shaker: it will never be found')
+
+        self.detector = Detector(
+            ranges, table_z=table_z, cup_height=cup_height, shaker_height=shaker_height,
+            d_top=d_top, d_bottom=d_bottom, floor_thickness=floor_thickness,
+            height_margin=height_margin, min_blob_area=min_blob_area,
+            bead_close_px=bead_close_px, bead_open_px=bead_open_px)
+
+        self.bridge = CvBridge()
+        self.lock = threading.Lock()
+        self.sweep = []            # (x, y, label) from every usable image since the last find
+        self.refining = None       # while a RefineCup goal runs: (x, y, label) since it started
+        self.refine_images = 0     # usable images since the RefineCup goal started
+        self.refine_since = None   # rclpy Time the RefineCup goal started
+        self.intrinsics = None     # (fx, fy, cx, cy, width, height)
+        self.last_processed = 0.0
+        self.last_sweep_image = None
+        self.images_seen = 0
+        self.images_used = 0
+        self.skipped = {'tilted': 0, 'moving': 0, 'no tf': 0}
+
+        # Publish /vision/debug_image with every detection drawn on it (view it in
+        # rqt_image_view). Turn on with: --ros-args -p debug_image:=true
+        self.debug_image = bool(self.declare_parameter('debug_image', False).value)
+        self.debug_pub = self.create_publisher(Image, '/vision/debug_image', 1)
+
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+
+        group = ReentrantCallbackGroup()
+        self.create_subscription(CameraInfo, camera_info_topic, self.camera_info_callback,
+                                 qos_profile_sensor_data, callback_group=group)
+        self.create_subscription(Image, SWEEP_IMAGE_TOPIC, self.image_callback, 10,
+                                 callback_group=group)
+        self.find_server = ActionServer(
+            self, FindCups, FIND_CUPS_ACTION, self.find_callback, callback_group=group,
+            goal_callback=lambda _: GoalResponse.ACCEPT,
+            cancel_callback=lambda _: CancelResponse.REJECT)
+        self.refine_server = ActionServer(
+            self, RefineCup, REFINE_CUP_ACTION, self.refine_callback, callback_group=group,
+            goal_callback=lambda _: GoalResponse.ACCEPT,
+            cancel_callback=lambda _: CancelResponse.REJECT)
+        self.create_service(Trigger, CLEAR_SERVICE, self.clear_callback, callback_group=group)
+
+        self.create_timer(5.0, self.status_callback, callback_group=group)
+        self.get_logger().info(
+            f'Looking for {sorted(ranges)}, serving {FIND_CUPS_ACTION} and {REFINE_CUP_ACTION}')
+
+    # -----------------------------------------------------------------------
+    # Images in
+    # -----------------------------------------------------------------------
+    def camera_info_callback(self, msg):
+        self.intrinsics = (msg.k[0], msg.k[4], msg.k[2], msg.k[5], msg.width, msg.height)
+
+    def image_callback(self, msg):
+        self.images_seen += 1
+        if time.monotonic() - self.last_processed < 1.0 / self.max_rate_hz:
+            return
+        if self.intrinsics is None:
+            self.get_logger().warn('No camera_info yet, skipping image', throttle_duration_sec=2.0)
+            return
+        stamp = Time.from_msg(msg.header.stamp)
+        pose = self.camera_pose(msg.header.frame_id, stamp)
+        if pose is None:
+            self.skipped['no tf'] += 1
+            return
+        if not looking_down(pose[1], self.max_tilt):
+            self.skipped['tilted'] += 1
+            return
+        before = self.camera_pose(msg.header.frame_id,
+                                  stamp - Duration(seconds=MOTION_CHECK_SEC), quiet=True)
+        if before is not None and not camera_still(
+                pose, before, self.max_speed * MOTION_CHECK_SEC,
+                self.max_turn_rate * MOTION_CHECK_SEC):
+            self.skipped['moving'] += 1
+            return
+        self.last_processed = time.monotonic()
+        self.images_used += 1
+
+        bgr = self.bridge.imgmsg_to_cv2(msg, 'bgr8')
+        debug = bgr.copy() if self.debug_image else None
+        found = [(x, y, label) for label, x, y, *_ in
+                 self.detector.detect(bgr, self.intrinsics, pose, debug)]
+
+        with self.lock:
+            if self.refining is not None:
+                if stamp >= self.refine_since:  # taken after the arm stopped
+                    self.refining.extend(found)
+                    self.refine_images += 1
+            else:
+                now = time.monotonic()
+                if (self.last_sweep_image is not None
+                        and now - self.last_sweep_image > self.stale_after and self.sweep):
+                    self.get_logger().info('New sweep, forgetting the old one')
+                    self.sweep = []
+                self.last_sweep_image = now
+                self.sweep.extend(found)
+
+        if debug is not None:
+            out = self.bridge.cv2_to_imgmsg(cv2.resize(debug, None, fx=0.5, fy=0.5), 'bgr8')
+            out.header = msg.header
+            self.debug_pub.publish(out)
+
+    def camera_pose(self, frame, when, quiet=False):
+        """Return (origin, rotation matrix) of `frame` in base_link at `when`, or None."""
+        try:
+            tf = self.tf_buffer.lookup_transform(
+                BASE_FRAME, frame, when, timeout=Duration(seconds=0.05))
+        except TransformException as error:
+            if not quiet:
+                self.get_logger().warn(f'No {BASE_FRAME} -> {frame} for this image: {error}',
+                                       throttle_duration_sec=2.0)
+            return None
+        t, q = tf.transform.translation, tf.transform.rotation
+        return (np.array([t.x, t.y, t.z]),
+                Rotation.from_quat([q.x, q.y, q.z, q.w]).as_matrix())
+
+    def status_callback(self):
+        if self.intrinsics is None:
+            self.get_logger().warn('Still waiting for camera_info')
+        if self.images_seen == 0:
+            return  # images only come during the sweep and the closer looks
+        with self.lock:
+            in_sweep = len(self.sweep)
+        self.get_logger().info(
+            f'{self.images_seen} images in, {self.images_used} used, skipped {self.skipped}. '
+            f'{in_sweep} sweep detections waiting', throttle_duration_sec=30.0)
+
+    # -----------------------------------------------------------------------
+    # Actions
+    # -----------------------------------------------------------------------
+    def find_callback(self, goal_handle):
+        time.sleep(self.response_delay)  # let the last images of the sweep get processed
+        with self.lock:
+            detections, self.sweep = self.sweep, []
+        positions = rough_positions(detections, self.cluster_radius, self.min_observations)
+
+        result = FindCups.Result()
+        result.positions = [Point(x=x, y=y, z=0.0) for x, y in positions]
+        self.get_logger().info(
+            f'Find: {len(detections)} detections in the sweep, {len(positions)} things: '
+            + ', '.join(f'({x:.3f}, {y:.3f})' for x, y in positions))
+        goal_handle.succeed()
+        return result
+
+    def refine_callback(self, goal_handle):
+        rough = (goal_handle.request.rough.x, goal_handle.request.rough.y)
+        start = time.monotonic()
+        with self.lock:
+            self.refining = []
+            self.refine_images = 0
+            self.refine_since = self.get_clock().now()
+        try:
+            while rclpy.ok():
+                elapsed = time.monotonic() - start
+                with self.lock:
+                    images = self.refine_images
+                if elapsed >= self.refine_sec and images >= self.refine_min_images:
+                    break
+                if elapsed >= self.refine_timeout:
+                    self.get_logger().warn(
+                        f'Only {images} usable images in {self.refine_timeout:.0f} s above '
+                        f'({rough[0]:.3f}, {rough[1]:.3f})')
+                    break
+                time.sleep(0.05)
+        finally:
+            with self.lock:
+                detections, self.refining = self.refining, None
+
+        found, label, (x, y, z) = refine_answer(
+            detections, rough, self.search_radius, self.cluster_radius, self.detector)
+        result = RefineCup.Result()
+        result.found = found
+        result.label = label
+        result.position = Point(x=x, y=y, z=z)
+        if found:
+            self.get_logger().info(f'Refine ({rough[0]:.3f}, {rough[1]:.3f}): {label} '
+                                   f'at ({x:.3f}, {y:.3f})')
+        else:
+            self.get_logger().warn(f'Refine ({rough[0]:.3f}, {rough[1]:.3f}): nothing there')
+        goal_handle.succeed()  # always end with a result, the planner has no timeout
+        return result
+
+    def clear_callback(self, request, response):
+        with self.lock:
+            self.sweep = []
+        response.success = True
+        response.message = 'Cleared all sweep detections'
+        return response
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = VisionNode()
+    executor = MultiThreadedExecutor()
+    executor.add_node(node)
+    try:
+        executor.spin()
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()

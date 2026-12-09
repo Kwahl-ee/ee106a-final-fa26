@@ -30,6 +30,7 @@ from bartender_interfaces.action import GoToPose
 from cup_interfaces.action import FindCups, RefineCup
 from rclpy.action import ActionClient
 from rclpy.duration import Duration
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
@@ -84,6 +85,37 @@ FINGER_ANGLE_AT_ZERO_YAW = 0.0
 LINE_STEP = 0.05        # a straight line is sent to the executor as stops this far apart
 
 # ---------------------------------------------------------------------------
+# Pouring. The cup is turned about the point of its lip nearest the shaker,
+# so that lip stays put while the rest tips over it toward the shaker.
+# How much comes out is open loop: a recipe amount (0 to 1) is turned into
+# how far to tip and how long to hold it there by interpolating this table.
+# Placeholders: calibrate them on the real beads!
+# ---------------------------------------------------------------------------
+#             (amount, tilt in degrees, hold in seconds)
+POUR_TABLE = [(0.00, 45.0, 0.0),
+              (0.25, 80.0, 1.0),
+              (0.50, 95.0, 1.5),
+              (0.75, 110.0, 2.0),
+              (1.00, 130.0, 3.0)]
+POUR_STEP_DEG = 15.0    # the tilt is sent to the executor as stops this many degrees apart
+
+# ---------------------------------------------------------------------------
+# Mixing, after the last ingredient: hold the shaker by the point of its lip
+# nearest the robot, lift it a little, move it round small horizontal circles,
+# then put it back. Set MIX_TURNS to 0 to leave mixing out.
+# ---------------------------------------------------------------------------
+MIX_TURNS = 2
+MIX_RADIUS = 0.02         # of the circle traced by the shaker, in meters
+MIX_POINTS_PER_TURN = 8   # stops sent to the executor per circle
+MIX_LIFT = 0.05           # how far the shaker is lifted off the table to mix
+
+# ---------------------------------------------------------------------------
+# Safety
+# ---------------------------------------------------------------------------
+MOVE_TIMEOUT_SEC = 60.0   # give up if the executor has not finished a move by then
+TABLE_THICKNESS = 0.05    # of the box put in the MoveIt planning scene for the table
+
+# ---------------------------------------------------------------------------
 # Names shared with the other nodes
 # ---------------------------------------------------------------------------
 BASE_FRAME = 'base_link'
@@ -116,11 +148,20 @@ class Move:
     label: str
     yaw: float = 0.0        # turn about vertical, the tool still points straight down
     optional: bool = False  # True: if we can't get there, skip it and carry on
+    quat: tuple = None      # (x, y, z, w) to use instead of straight down; only for pouring
 
 
 @dataclass
 class Look:
     """Hold still for a moment so the vision node gets sharp images from here."""
+
+
+@dataclass
+class Wait:
+    """Hold still for a time, e.g. while a tipped cup empties."""
+
+    seconds: float
+    label: str
 
 
 @dataclass
@@ -158,11 +199,22 @@ class Grip:
 
 @dataclass
 class Pour:
-    """Tip the held cup over the shaker. The only job that tilts the tool."""
+    """Tip the held cup toward the shaker and back. The only job that tilts the tool.
+
+    Expands into tilted Moves and a Wait when its turn comes.
+    """
 
     color: str
     amount: float
     toward: float  # direction from the cup to the shaker, radians in base_link
+    wrist: tuple   # (x, y, z) of wrist_3_link when the tipping starts
+    yaw: float     # tool turn about vertical when the tipping starts
+    pivot: tuple   # (x, y, z) of the point of the lip the cup is turned about
+
+
+@dataclass
+class Mix:
+    """Swirl the shaker. Expands into the jobs that pick it up, swirl it and put it back."""
 
 
 class NoPath(Exception):
@@ -172,17 +224,43 @@ class NoPath(Exception):
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+def check_recipe(name, recipe):
+    """Raise ValueError unless recipe is {color: amount} with every amount 0 to 1."""
+    if not isinstance(recipe, dict) or not recipe:
+        raise ValueError(f'Recipe {name!r} must be a non-empty {{color: amount}} map')
+    for color, amount in recipe.items():
+        if isinstance(amount, bool) or not isinstance(amount, (int, float)) \
+                or not 0.0 <= amount <= 1.0:
+            raise ValueError(f'Recipe {name!r} has {color}: {amount}, amounts must be 0 to 1')
+    return {str(color): float(amount) for color, amount in recipe.items()}
+
+
 def load_recipe(path, name):
     """Return {color: amount} for the recipe called `name` in the YAML file."""
     with open(path, encoding='utf-8') as f:
         recipes = {str(r['name']): r['amount'] for r in yaml.safe_load(f)['recipes']}
     if name not in recipes:
         raise ValueError(f'No recipe named {name!r} in {path}, choices are {sorted(recipes)}')
+    return check_recipe(name, recipes[name])
 
-    for color, amount in recipes[name].items():
-        if not 0.0 <= amount <= 1.0:
-            raise ValueError(f'Recipe {name!r} has {color}: {amount}, amounts must be 0 to 1')
-    return recipes[name]
+
+def parse_recipe(text):
+    """Return {color: amount} from a string like "{red: 0.5, blue: 0.25}"."""
+    try:
+        recipe = yaml.safe_load(text)
+    except yaml.YAMLError as error:
+        raise ValueError(f'custom_recipe {text!r} is not a {{color: amount}} map: {error}')
+    return check_recipe('custom_recipe', recipe)
+
+
+def pour_settings(amount):
+    """Return (tilt in radians, hold in seconds) for a recipe amount, from POUR_TABLE."""
+    amount = min(max(amount, POUR_TABLE[0][0]), POUR_TABLE[-1][0])
+    for (a0, t0, h0), (a1, t1, h1) in zip(POUR_TABLE, POUR_TABLE[1:]):
+        if amount <= a1:
+            f = 0.0 if a1 == a0 else (amount - a0) / (a1 - a0)
+            return math.radians(t0 + f * (t1 - t0)), h0 + f * (h1 - h0)
+    return math.radians(POUR_TABLE[-1][1]), POUR_TABLE[-1][2]
 
 
 def tool_down_quat(yaw=0.0):
@@ -191,6 +269,24 @@ def tool_down_quat(yaw=0.0):
     With yaw = 0 this is (0, 1, 0, 0), the default from lab 5.
     """
     return (-math.sin(yaw / 2.0), math.cos(yaw / 2.0), 0.0, 0.0)
+
+
+def tilted_pose(wrist, yaw, pivot, toward, angle):
+    """Return ((x, y, z), quat) of wrist_3_link with the held cup tipped by `angle`.
+
+    The tool starts pointing straight down, turned by `yaw`, with wrist_3_link
+    at `wrist`. The whole tool and cup turn rigidly about the horizontal line
+    through `pivot` that is square to the direction `toward` (radians in
+    base_link), so the top of the cup tips toward that direction.
+    """
+    toward_vec = (math.cos(toward), math.sin(toward), 0.0)
+    # z cross toward: turning about it by a small angle moves straight up toward `toward`
+    axis = (-toward_vec[1], toward_vec[0], 0.0)
+    turn = Rotation.from_rotvec([a * angle for a in axis])
+    offset = [w - p for w, p in zip(wrist, pivot)]
+    position = tuple(p + o for p, o in zip(pivot, turn.apply(offset)))
+    quat = tuple(float(v) for v in (turn * Rotation.from_quat(tool_down_quat(yaw))).as_quat())
+    return position, quat
 
 
 def sweep_stops(length, seen_length, shared):
@@ -222,8 +318,15 @@ class Planner(Node):
 
         self.declare_parameter('recipe', 'A')
         self.declare_parameter('recipes_file', '')
-        recipe_name = self.get_parameter('recipe').value
-        self.recipe = load_recipe(self.get_parameter('recipes_file').value, recipe_name)
+        # e.g. "{red: 0.5, blue: 0.25}". If set, used instead of `recipe`.
+        self.declare_parameter('custom_recipe', '')
+        custom = self.get_parameter('custom_recipe').value
+        if custom:
+            recipe_name = 'custom'
+            self.recipe = parse_recipe(custom)
+        else:
+            recipe_name = self.get_parameter('recipe').value
+            self.recipe = load_recipe(self.get_parameter('recipes_file').value, recipe_name)
         self.get_logger().info(f'Making recipe {recipe_name}: {self.recipe}')
 
         self.joint_state = None
@@ -241,7 +344,11 @@ class Planner(Node):
         self.job_queue = []
         self.started = False
         self.current = None     # the job we are in the middle of, if it needs remembering
-        self.look_until = None  # when the current Look is over
+        self.look_until = None  # when the current Look or Wait is over
+        self.move_deadline = None  # when the current Move has taken too long
+        self.goal_handle = None    # of the last action goal sent, to cancel a stuck move
+        self.done = False          # set once we shut down, so late callbacks do nothing
+        self.stopping = False      # set when a stuck move is being cancelled
         self.streaming = False  # True while camera images are passed on to the vision node
 
         self.tf_buffer = Buffer()
@@ -262,6 +369,16 @@ class Planner(Node):
 
         self.moveit = MoveItCheck()  # waits here until MoveIt is up
 
+        # Put the table in MoveIt's planning scene so no plan goes through it.
+        # The box covers the search area and its margin; its top is TABLE_Z.
+        if not self.moveit.add_box(
+                'table',
+                (TABLE_CENTER[0], TABLE_CENTER[1], TABLE_Z - TABLE_THICKNESS / 2.0),
+                (TABLE_SIZE[0] + 2.0 * SWEEP_MARGIN, TABLE_SIZE[1] + 2.0 * SWEEP_MARGIN,
+                 TABLE_THICKNESS)):
+            self.get_logger().warn('Could not add the table to the MoveIt planning scene, '
+                                   'plans may go through it')
+
         # starts us off, then ends each Look when its time is up
         self.create_timer(0.1, self._tick)
 
@@ -281,14 +398,28 @@ class Planner(Node):
             self.sweep_image_pub.publish(msg)
 
     def _tick(self):
+        if self.done:
+            return
         if not self.started:
             if self._ready():
                 self.started = True
                 self.queue_sweep()
                 self.execute_jobs()
-        elif isinstance(self.current, Look):
+        elif isinstance(self.current, (Look, Wait)):
             if self.get_clock().now() > self.look_until:
                 self._finish_current()
+        elif isinstance(self.current, Move) and self.move_deadline is not None:
+            if self.get_clock().now() > self.move_deadline:
+                self.move_deadline = None
+                reason = f'Moving to {self.current.label} took over {MOVE_TIMEOUT_SEC:.0f} s'
+                if self.goal_handle is None:
+                    self._give_up(reason)
+                    return
+                # stop the arm first, then shut down once the executor has answered
+                self.stopping = True
+                self.get_logger().error(f'{reason}, asking the execution node to stop')
+                self.goal_handle.cancel_goal_async().add_done_callback(
+                    lambda _: self._give_up(reason))
 
     # -----------------------------------------------------------------------
     # Starting up
@@ -408,6 +539,8 @@ class Planner(Node):
                 self.get_logger().warn(f'Recipe wants {color} but that cup was not found')
                 continue
             self.job_queue.append(Ingredient(color, amount))
+        if MIX_TURNS > 0:
+            self.job_queue.append(Mix())
 
     def plan_ingredient(self, color, amount, far):
         """Return the jobs that add one color, holding the cup by its far or near lip.
@@ -454,6 +587,14 @@ class Planner(Node):
         lifted = (pick_x, pick_y, carry_z)     # cup off the table
         at_shaker = (pour_x, pour_y, carry_z)
 
+        # The cup is tipped about the point of its lip nearest the shaker. Its
+        # middle is POUR_STANDOFF from the shaker's, and its lip is CARRY_LIFT
+        # above where it stood.
+        lip_out = POUR_STANDOFF - CUP_LIP_DIAMETER / 2.0
+        pivot = (shaker.x + lip_out * dx, shaker.y + lip_out * dy,
+                 TABLE_Z + CUP_HEIGHT + CARRY_LIFT)
+        toward = ray_angle + math.pi  # from the cup to the shaker
+
         # Can MoveIt get above the lip, and from there follow straight lines
         # down, up and across to the shaker with the tool vertical all the way?
         start = self.moveit.compute_ik(self.joint_state, *above, quat)
@@ -463,6 +604,13 @@ class Planner(Node):
         if solved < 0.999:
             raise NoPath(f'Only {solved:.0%} of the straight-line carry of {name} '
                          f'by its {side} lip can be solved')
+
+        # Can the arm tip the cup as far as this amount needs?
+        tilt, _ = pour_settings(amount)
+        tipped, tipped_quat = tilted_pose(at_shaker, yaw, pivot, toward, tilt)
+        if self.moveit.compute_ik(self.joint_state, *tipped, tipped_quat) is None:
+            raise NoPath(f'Cannot tip {name} {math.degrees(tilt):.0f} degrees '
+                         f'when holding it by its {side} lip')
 
         def line(start, end, label):
             return [Move(*point, label, yaw=yaw) for point in line_points(start, end)]
@@ -476,7 +624,7 @@ class Planner(Node):
             *line(hold, lifted, f'lift {name}'),
             # carry it along the ray to the shaker and pour
             *line(lifted, at_shaker, f'carry {name} to the shaker'),
-            Pour(color, amount, toward=ray_angle + math.pi),
+            Pour(color, amount, toward=toward, wrist=at_shaker, yaw=yaw, pivot=pivot),
             # put it back where it was
             *line(at_shaker, lifted, f'carry {name} back'),
             *line(lifted, hold, f'set {name} down'),
@@ -484,13 +632,75 @@ class Planner(Node):
             *line(hold, above, f'let go of {name}'),
         ]
 
+    def plan_mix(self):
+        """Return the jobs that pick the shaker up, swirl it and put it back.
+
+        The gripper holds the shaker like a cup, by the point of its lip
+        nearest the robot, one finger inside and one outside. The shaker is
+        lifted MIX_LIFT and its middle traces MIX_TURNS horizontal circles of
+        MIX_RADIUS, with the tool straight down the whole time.
+
+        Raises NoPath if MoveIt cannot solve the moves. Nothing moves in here.
+        """
+        shaker = self.shaker
+        reach = math.hypot(shaker.x, shaker.y)
+        if reach == 0.0:
+            raise NoPath('The shaker is at the robot base')
+        dx, dy = shaker.x / reach, shaker.y / reach  # from the robot out to the shaker
+        out = math.atan2(dy, dx)
+        yaw = (out - FINGER_ANGLE_AT_ZERO_YAW + math.pi / 2.0) % math.pi - math.pi / 2.0
+        quat = tool_down_quat(yaw)
+
+        pick_x = shaker.x - SHAKER_DIAMETER / 2.0 * dx
+        pick_y = shaker.y - SHAKER_DIAMETER / 2.0 * dy
+        grasp_z = TABLE_Z + SHAKER_HEIGHT - GRASP_DEPTH + GRIPPER_LENGTH
+        hover_z = TABLE_Z + SHAKER_HEIGHT + HOVER_CLEARANCE + GRIPPER_LENGTH
+        lift_z = grasp_z + MIX_LIFT
+
+        above = (pick_x, pick_y, hover_z)
+        hold = (pick_x, pick_y, grasp_z)
+        lifted = (pick_x, pick_y, lift_z)
+        # Start each circle at `lifted`, so the shaker comes back to where it was
+        steps = MIX_TURNS * MIX_POINTS_PER_TURN
+        circle = []
+        for i in range(1, steps + 1):
+            angle = 2.0 * math.pi * i / MIX_POINTS_PER_TURN
+            circle.append((pick_x + MIX_RADIUS * (math.cos(angle) - 1.0),
+                           pick_y + MIX_RADIUS * math.sin(angle), lift_z))
+
+        start = self.moveit.compute_ik(self.joint_state, *above, quat)
+        if start is None:
+            raise NoPath('Cannot reach above the lip of the shaker')
+        solved = self.moveit.straight_line_fraction(start, [hold, lifted, *circle], quat)
+        if solved < 0.999:
+            raise NoPath(f'Only {solved:.0%} of the mixing path can be solved')
+
+        def line(start, end, label):
+            return [Move(*point, label, yaw=yaw) for point in line_points(start, end)]
+
+        return [
+            Grip(open=True),
+            Move(*above, 'above the lip of the shaker', yaw=yaw),
+            *line(above, hold, 'the lip of the shaker'),
+            Grip(open=False),
+            *line(hold, lifted, 'lift the shaker'),
+            *[Move(*point, f'mixing, {i + 1} of {steps}', yaw=yaw)
+              for i, point in enumerate(circle)],
+            *line(lifted, hold, 'set the shaker down'),
+            Grip(open=True),
+            *line(hold, above, 'let go of the shaker'),
+        ]
+
     # -----------------------------------------------------------------------
     # Working through the job queue
     # -----------------------------------------------------------------------
     def execute_jobs(self):
+        if self.done:
+            return
         if not self.job_queue:
             self.get_logger().info('No jobs left, shutting down.')
-            rclpy.shutdown()
+            self.done = True
+            rclpy.try_shutdown()
             return
 
         job = self.job_queue.pop(0)
@@ -510,14 +720,24 @@ class Planner(Node):
             self._grip(job)
         elif isinstance(job, Pour):
             self._pour(job)
+        elif isinstance(job, Wait):
+            self._wait(job)
+        elif isinstance(job, Mix):
+            self._mix()
+        else:
+            self._give_up(f'Do not know how to do {job}')
 
     def _finish_current(self):
         self.current = None
+        self.move_deadline = None
         self.execute_jobs()
 
     def _give_up(self, reason):
+        if self.done:
+            return
+        self.done = True
         self.get_logger().error(f'{reason}, giving up')
-        rclpy.shutdown()
+        rclpy.try_shutdown()
 
     def _send_goal(self, client, name, goal, on_done, on_refused):
         """Send an action goal. Calls on_done(result) at the end, or on_refused()."""
@@ -525,13 +745,24 @@ class Planner(Node):
             self._give_up(f'{name} is not available')
             return
 
+        def finished(result_future):
+            if self.done or self.stopping:
+                return
+            response = result_future.result()
+            if response is None:
+                self._give_up(f'{name} sent back no result')
+                return
+            on_done(response.result)
+
         def accepted(future):
+            if self.done:
+                return
             goal_handle = future.result()
-            if not goal_handle.accepted:
+            if goal_handle is None or not goal_handle.accepted:
                 on_refused()
                 return
-            goal_handle.get_result_async().add_done_callback(
-                lambda result_future: on_done(result_future.result().result))
+            self.goal_handle = goal_handle
+            goal_handle.get_result_async().add_done_callback(finished)
 
         client.send_goal_async(goal).add_done_callback(accepted)
 
@@ -545,9 +776,10 @@ class Planner(Node):
         position = goal.pose.pose.position
         position.x, position.y, position.z = float(job.x), float(job.y), float(job.z)
         quat = goal.pose.pose.orientation
-        quat.x, quat.y, quat.z, quat.w = tool_down_quat(job.yaw)
+        quat.x, quat.y, quat.z, quat.w = job.quat if job.quat else tool_down_quat(job.yaw)
 
         self.current = job
+        self.move_deadline = self.get_clock().now() + Duration(seconds=MOVE_TIMEOUT_SEC)
         self._send_goal(
             self.goto_cli, GOTO_POSE_ACTION, goal, self._on_moved,
             lambda: self._move_failed('the execution node turned the goal down'))
@@ -655,27 +887,75 @@ class Planner(Node):
         client.call_async(Trigger.Request()).add_done_callback(self._on_gripped)
 
     def _on_gripped(self, future):
-        if not future.result().success:
+        if self.done:
+            return
+        response = future.result()
+        if response is None or not response.success:
             self._give_up('The gripper did not respond')
             return
         self.execute_jobs()
 
     # ---- Pour --------------------------------------------------------------
     def _pour(self, job):
-        # TODO: tilt the cup toward the shaker (the direction job.toward), hold
-        # it there for a time that depends on job.amount, then bring the tool
-        # back to vertical before the next Move. This is the only place the
-        # tool leaves vertical.
-        self.get_logger().warn(
-            f'Pouring is not written yet, skipping {job.amount:.2f} of {job.color}')
+        """Tip the cup about its lip toward the shaker, hold it, and tip it back.
+
+        Runs as Moves in POUR_STEP_DEG steps, so the cup turns about the lip
+        rather than swinging through whatever joint-space path MoveIt picks.
+        """
+        tilt, hold = pour_settings(job.amount)
+        self.get_logger().info(
+            f'Pouring {job.amount:.2f} of {job.color}: tipping {math.degrees(tilt):.0f} degrees '
+            f'for {hold:.1f} s')
+
+        count = max(1, math.ceil(math.degrees(tilt) / POUR_STEP_DEG))
+        angles = [tilt * i / count for i in range(1, count + 1)]
+
+        def tipped(angle, label):
+            position, quat = tilted_pose(job.wrist, job.yaw, job.pivot, job.toward, angle)
+            return Move(*position, label, yaw=job.yaw, quat=quat)
+
+        jobs = [tipped(a, f'tip the {job.color} cup {math.degrees(a):.0f} degrees')
+                for a in angles]
+        jobs.append(Wait(hold, f'let the {job.color} beads pour'))
+        # back the way it came, ending straight down at the start
+        jobs += [tipped(a, f'tip the {job.color} cup back to {math.degrees(a):.0f} degrees')
+                 for a in reversed(angles[:-1])]
+        jobs.append(Move(*job.wrist, f'the {job.color} cup upright', yaw=job.yaw))
+
+        self.job_queue = jobs + self.job_queue
+        self.execute_jobs()
+
+    # ---- Wait --------------------------------------------------------------
+    def _wait(self, job):
+        self.get_logger().info(f'Waiting {job.seconds:.1f} s to {job.label}')
+        self.current = job
+        self.look_until = self.get_clock().now() + Duration(seconds=job.seconds)
+        # _tick moves on once look_until has passed
+
+    # ---- Mix ---------------------------------------------------------------
+    def _mix(self):
+        try:
+            jobs = self.plan_mix()
+        except NoPath as error:
+            self.get_logger().error(f'{error}. Leaving the mixing out')
+            jobs = []
+        else:
+            self.get_logger().info(f'Mixing: {MIX_TURNS} circles of {MIX_RADIUS * 100:.0f} cm')
+        self.job_queue = jobs + self.job_queue
         self.execute_jobs()
 
 
 def main(args=None):
     rclpy.init(args=args)
     node = Planner()
-    rclpy.spin(node)
-    node.destroy_node()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        node.moveit.destroy_node()
+        node.destroy_node()
+        rclpy.try_shutdown()
 
 
 if __name__ == '__main__':

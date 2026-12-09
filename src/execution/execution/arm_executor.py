@@ -1,12 +1,23 @@
+"""arm_executor: moves the UR7e's wrist_3_link to poses and opens or closes the gripper.
+
+Serves /bartender/goto_pose (bartender_interfaces/GoToPose) and the
+/bartender/open_gripper and /bartender/close_gripper services. See README.md.
+
+A short move is planned as a straight line of the wrist (MoveIt's
+compute_cartesian_path), which keeps a tool that starts and ends pointing down
+pointing down the whole way, and turns a tilted cup evenly about its lip. A
+long move, or one the straight line cannot be solved for, is planned in joint
+space with RRTConnect.
+"""
 import math
 import threading
 import time
 
 import rclpy
 from bartender_interfaces.action import GoToPose
-from rclpy.action import ActionClient, ActionServer
+from rclpy.action import ActionClient, ActionServer, CancelResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
-from rclpy.executors import MultiThreadedExecutor
+from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.time import Time
 from control_msgs.action import FollowJointTrajectory
@@ -22,6 +33,62 @@ WRIST_FRAME = 'wrist_3_link'
 TRAJ_ACTION = '/scaled_joint_trajectory_controller/follow_joint_trajectory'
 GRIPPER_SETTLE_SEC = 1.0  # the toggle service returns before the fingers finish moving
 ARM_SETTLE_SEC = 2.0      # the controller can report done just before the arm stops
+
+
+def _seconds(duration):
+    return duration.sec + duration.nanosec * 1e-9
+
+
+def _set_seconds(duration, seconds):
+    duration.sec = int(seconds)
+    duration.nanosec = int(round((seconds - int(seconds)) * 1e9))
+    if duration.nanosec >= 1000000000:
+        duration.sec, duration.nanosec = duration.sec + 1, duration.nanosec - 1000000000
+
+
+def slow_down(joint_traj, scale, max_joint_speed):
+    """Retime a JointTrajectory in place so it runs slower, and return it.
+
+    If MoveIt timed it (the last point has a time), the whole trajectory is
+    stretched by one factor: at least 1 / scale, and more if some joint would
+    otherwise move faster than max_joint_speed (rad/s) between two points.
+    Velocities and accelerations are shrunk to match, so it stays smooth.
+    If it was not timed, each step gets the time its biggest joint change
+    needs at max_joint_speed, and only positions are kept.
+    """
+    points = joint_traj.points
+    if not points:
+        return joint_traj
+    changes = [0.0] + [max((abs(a - b) for a, b in zip(p.positions, q.positions)), default=0.0)
+                       for q, p in zip(points, points[1:])]
+
+    if _seconds(points[-1].time_from_start) > 0.0:
+        times = [_seconds(p.time_from_start) for p in points]
+        factor = 1.0 / scale
+        for i in range(1, len(points)):
+            dt = times[i] - times[i - 1]
+            if changes[i] > 0.0:
+                needed = changes[i] / max_joint_speed
+                factor = max(factor, needed / dt if dt > 0.0 else math.inf)
+        if math.isinf(factor):  # two points at the same time: fall back to untimed
+            return slow_down_untimed(points, changes, max_joint_speed, joint_traj)
+        for point, t in zip(points, times):
+            _set_seconds(point.time_from_start, t * factor)
+            point.velocities = [v / factor for v in point.velocities]
+            point.accelerations = [a / factor / factor for a in point.accelerations]
+        return joint_traj
+    return slow_down_untimed(points, changes, max_joint_speed, joint_traj)
+
+
+def slow_down_untimed(points, changes, max_joint_speed, joint_traj):
+    elapsed = 0.0
+    for point, change in zip(points, changes):
+        elapsed += change / max_joint_speed
+        _set_seconds(point.time_from_start, elapsed)
+        point.velocities, point.accelerations = [], []
+    if elapsed == 0.0:  # nothing to do, but the controller needs a time
+        _set_seconds(points[-1].time_from_start, 0.1)
+    return joint_traj
 
 
 class ArmExecutor(Node):
@@ -44,6 +111,18 @@ class ArmExecutor(Node):
         # a /bartender/goto_pose goal succeeds once the wrist is this close, in meters
         self.declare_parameter('arrive_tolerance', 0.01)
         self.arrive_tolerance = self.get_parameter('arrive_tolerance').value
+
+        # Moves no longer than this (in meters) are tried as a straight line first
+        self.declare_parameter('straight_line_max', 0.25)
+        self.straight_line_max = self.get_parameter('straight_line_max').value
+        # Straight lines run at this fraction of the speed MoveIt timed them for,
+        # and no joint faster than max_joint_speed (rad/s)
+        self.declare_parameter('straight_line_speed', 0.3)
+        self.straight_line_speed = self.get_parameter('straight_line_speed').value
+        self.declare_parameter('max_joint_speed', 0.5)
+        self.max_joint_speed = self.get_parameter('max_joint_speed').value
+
+        self.active_goal = None  # the GoToPose goal being run, so it can be cancelled
 
         self.joint_state = None
         self.busy = threading.Lock()  # one motion / gripper command at a time
@@ -70,6 +149,7 @@ class ArmExecutor(Node):
 
         self.goto_server = ActionServer(
             self, GoToPose, '/bartender/goto_pose', self._goto_pose_callback,
+            cancel_callback=lambda _: CancelResponse.ACCEPT,
             callback_group=self.cb_group)
         self.create_service(
             Trigger, '/bartender/open_gripper', self._open_gripper_callback,
@@ -88,6 +168,17 @@ class ArmExecutor(Node):
         with self.busy:
             if not self._wait_for_joint_state():
                 return False
+            start = self._wrist_position()
+            if start is not None and math.dist(start, (x, y, z)) <= self.straight_line_max:
+                traj, fraction = self.ik_planner.plan_straight_line(
+                    self.joint_state, x, y, z, qx, qy, qz, qw)
+                if traj is not None and fraction >= 0.999:
+                    self.get_logger().info('Moving in a straight line')
+                    return self._execute_joint_trajectory(slow_down(
+                        traj.joint_trajectory, self.straight_line_speed, self.max_joint_speed))
+                self.get_logger().info(
+                    f'Only {fraction:.0%} of the straight line solved, planning in joint space')
+
             target = self.ik_planner.compute_ik(self.joint_state, x, y, z, qx, qy, qz, qw)
             if target is None:
                 self.get_logger().error(f'No IK solution for ({x:.3f}, {y:.3f}, {z:.3f})')
@@ -120,7 +211,14 @@ class ArmExecutor(Node):
             return False
 
         self.get_logger().info('Executing...')
-        wrapped = self._wait(goal_handle.get_result_async())
+        result_future = goal_handle.get_result_async()
+        while rclpy.ok() and not result_future.done():
+            if self.active_goal is not None and self.active_goal.is_cancel_requested:
+                self.get_logger().warn('Cancelled, stopping the arm')
+                self._wait(goal_handle.cancel_goal_async(), timeout_sec=5.0)
+                return False
+            time.sleep(0.01)
+        wrapped = result_future.result() if result_future.done() else None
         if wrapped is None:
             self.get_logger().error('No result from the trajectory controller')
             return False
@@ -172,9 +270,16 @@ class ArmExecutor(Node):
 
     def _goto_pose_callback(self, goal_handle):
         result = GoToPose.Result()
-        result.success, result.distance, result.message = self._goto_pose(
-            goal_handle.request.pose)
-        if result.success:
+        self.active_goal = goal_handle
+        try:
+            result.success, result.distance, result.message = self._goto_pose(
+                goal_handle.request.pose)
+        finally:
+            self.active_goal = None
+        if goal_handle.is_cancel_requested:
+            result.success, result.message = False, 'Cancelled'
+            goal_handle.canceled()
+        elif result.success:
             goal_handle.succeed()
         else:
             self.get_logger().error(result.message)
@@ -216,6 +321,15 @@ class ArmExecutor(Node):
                 return None
             time.sleep(0.01)
         return future.result() if future.done() else None
+
+    def _wrist_position(self):
+        """Return (x, y, z) of wrist_3_link in base_link now, or None if TF does not have it."""
+        try:
+            tf = self.tf_buffer.lookup_transform(BASE_FRAME, WRIST_FRAME, Time())
+        except TransformException:
+            return None
+        t = tf.transform.translation
+        return (t.x, t.y, t.z)
 
     def _settle(self, target):
         """Wait for wrist_3_link to be within arrive_tolerance of target (x, y, z).
@@ -271,7 +385,7 @@ def main(args=None):
     executor.add_node(node)
     try:
         executor.spin()
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         node.ik_planner.destroy_node()

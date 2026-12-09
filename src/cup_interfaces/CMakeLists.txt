@@ -12,6 +12,9 @@ find_package(rosidl_default_generators REQUIRED)
 rosidl_generate_interfaces(${PROJECT_NAME}
   "action/FindCups.action"
   "action/RefineCup.action"
+  # Only used by the older cup_vision and bead_level nodes, not by the planner
+  "msg/CupPositions.msg"
+  "srv/GetCupPositions.srv"
   DEPENDENCIES geometry_msgs
 )
 

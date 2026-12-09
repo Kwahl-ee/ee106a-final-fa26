@@ -1,8 +1,10 @@
 """Bring up the whole system and make one recipe.
 
     ros2 launch path_planning bringup.launch.py recipe:=B
+    ros2 launch path_planning bringup.launch.py custom_recipe:="{red: 0.5, blue: 0.25}"
 
-`recipe` is the name of an entry in config/recipes.yaml.
+`recipe` is the name of an entry in config/recipes.yaml. `custom_recipe`, if
+given, is used instead.
 """
 import os
 
@@ -30,6 +32,14 @@ def generate_launch_description():
         default_value=os.path.join(
             get_package_share_directory('path_planning'), 'config', 'recipes.yaml'),
         description='YAML file holding the recipes')
+    custom_recipe_arg = DeclareLaunchArgument(
+        'custom_recipe', default_value='',
+        description='A recipe given directly, e.g. "{red: 0.5, blue: 0.25}". Overrides recipe')
+    vision_params_arg = DeclareLaunchArgument(
+        'vision_params',
+        default_value=os.path.join(
+            get_package_share_directory('vision'), 'config', 'vision_params.yaml'),
+        description='Parameter file for the vision node')
 
     ur_type = LaunchConfiguration('ur_type', default='ur7e')
     launch_rviz = LaunchConfiguration('launch_rviz', default='true')
@@ -43,7 +53,14 @@ def generate_launch_description():
             os.path.join(
                 get_package_share_directory('realsense2_camera'), 'launch', 'rs_launch.py')
         ),
-        # TODO (vision): turn on what the detector needs, e.g. 'align_depth.enable': 'true'
+        # The driver would otherwise publish its own parent for
+        # camera_color_optical_frame (camera_link -> ... -> camera_color_optical_frame).
+        # camera_tf_node below gives that frame a parent on the wrist, and a frame
+        # can only have one parent: with both, TF uses whichever arrived last,
+        # and the camera is not connected to the robot half the time.
+        launch_arguments={
+            'publish_tf': 'false',
+        }.items(),
     )
 
     # MoveIt, which serves /compute_ik and /plan_kinematic_path to the execution node
@@ -72,19 +89,19 @@ def generate_launch_description():
         ],
     )
 
-    # TODO: add the table as a MoveIt obstacle (lab 5's planning_scene_obstacles node).
+    # The table is added to the MoveIt planning scene by the planner at startup.
 
     # -------------------------
     # Our nodes
     # -------------------------
-    # TODO (vision): set `executable` to the real entry point once it exists.
-    # It must subscribe to /sweep/image_raw and serve the /find_cups and /refine_cup
-    # actions, which are described in cup_interfaces/action.
+    # Subscribes to /sweep/image_raw and serves the /find_cups and /refine_cup
+    # actions, which are described in cup_interfaces/README.md.
     vision_node = Node(
         package='vision',
         executable='vision_node',
         name='vision',
         output='screen',
+        parameters=[LaunchConfiguration('vision_params')],
     )
 
     # Does the IK, the MoveIt planning and the moving.
@@ -104,6 +121,7 @@ def generate_launch_description():
             # value_type=str keeps a recipe called "1" or "no" from turning into a number or bool
             'recipe': ParameterValue(LaunchConfiguration('recipe'), value_type=str),
             'recipes_file': LaunchConfiguration('recipes_file'),
+            'custom_recipe': ParameterValue(LaunchConfiguration('custom_recipe'), value_type=str),
         }],
     )
 
@@ -119,6 +137,8 @@ def generate_launch_description():
     return LaunchDescription([
         recipe_arg,
         recipes_file_arg,
+        custom_recipe_arg,
+        vision_params_arg,
 
         realsense_launch,
         moveit_launch,

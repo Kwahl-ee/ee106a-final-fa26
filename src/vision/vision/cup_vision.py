@@ -1,4 +1,9 @@
-"""Vision node: finds the cups and the shaker for the planner.
+"""Older vision node, kept for bead_level: serves /get_cup_positions.
+
+The launch file runs vision_node instead, which serves the /find_cups and
+/refine_cup actions the planner calls. Run this one only on its own, for
+bead_level (which asks it for the cup positions). The image code both nodes
+use is in detection.py.
 
 The cups all look the same from above (light blue), so each cup is found by
 the color of the beads inside it. The cup colors are the fields of
@@ -36,6 +41,7 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.duration import Duration
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from scipy.spatial.transform import Rotation
 from sensor_msgs.msg import CameraInfo, Image
@@ -43,157 +49,20 @@ from std_msgs.msg import Float32
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
+from vision.detection import (DEFAULT_RANGES, bead_disc, best_cluster, clean_mask,
+                              largest_whole_blob, raw_mask, solve_bead_height)
+
 # ---------------------------------------------------------------------------
 # Names shared with the planner (keep these identical to planner.py)
 # ---------------------------------------------------------------------------
 BASE_FRAME = 'base_link'
-CAMERA_FRAME = 'camera_depth_optical_frame'  # broadcast by bringup.launch.py
+CAMERA_FRAME = 'camera_depth_optical_frame'  # fallback if the image's own frame is not in TF
 SWEEP_IMAGE_TOPIC = '/sweep/image_raw'       # from the planner
 CUP_SERVICE = '/get_cup_positions'           # we serve this
 CLEAR_SERVICE = '/vision/clear_detections'   # optional: forget everything seen so far
 DEFAULT_CAMERA_INFO_TOPIC = '/camera/camera/color/camera_info'
 
 COLORS = list(CupPositions.get_fields_and_field_types())
-
-# Detections of the same object closer together than this are the same object
-CLUSTER_RADIUS = 0.04  # m
-
-# ---------------------------------------------------------------------------
-# Default HSV ranges for the BEADS (OpenCV: H 0-179, S and V 0-255).
-# red, green and blue come from hsv_tuner runs on the real beads. The light blue
-# cups have low saturation compared to these, which is why S min is high.
-# yellow, purple and shaker are untuned placeholders. Override or add colors
-# with the hsv_ranges_file parameter.
-# ---------------------------------------------------------------------------
-DEFAULT_RANGES = {
-    'red':    {'h': [[124, 179]], 's_min': 113, 'v_min': 106},
-    'green':  {'h': [[27, 90]],   's_min': 193, 'v_min': 29},
-    'blue':   {'h': [[109, 151]], 's_min': 227, 'v_min': 63},
-    'yellow': {'h': [[23, 35]],   's_min': 100, 'v_min': 70},
-    'purple': {'h': [[131, 160]], 's_min': 80,  'v_min': 50},
-    'shaker': {'h': [[0, 179]],   's_min': 0, 's_max': 50, 'v_min': 140},
-}
-
-
-def raw_mask(hsv, rng):
-    """Return a uint8 mask (255 where the pixel is inside the HSV range), no cleanup."""
-    s_min, s_max = rng.get('s_min', 0), rng.get('s_max', 255)
-    v_min, v_max = rng.get('v_min', 0), rng.get('v_max', 255)
-    mask = np.zeros(hsv.shape[:2], np.uint8)
-    for lo, hi in rng['h']:
-        mask |= cv2.inRange(hsv, (lo, s_min, v_min), (hi, s_max, v_max))
-    return mask
-
-
-def clean_mask(mask):
-    """Remove speckle and fill small holes, for solid objects like the shaker."""
-    kernel = np.ones((5, 5), np.uint8)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
-    return cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
-
-
-def touches_edge(x, y, w, h, width, height):
-    return x <= 0 or y <= 0 or x + w >= width or y + h >= height
-
-
-def largest_whole_blob(mask, min_area):
-    """Return (u, v, area) of the biggest blob that does not touch the image edge, or None."""
-    count, _, stats, centroids = cv2.connectedComponentsWithStats(mask)
-    height, width = mask.shape
-    best = None
-    for i in range(1, count):  # label 0 is the background
-        x, y, w, h, area = stats[i]
-        if area < min_area or touches_edge(x, y, w, h, width, height):
-            continue
-        if best is None or area > best[2]:
-            best = (float(centroids[i][0]), float(centroids[i][1]), int(area))
-    return best
-
-
-def bead_disc(mask, close_px, open_px, min_area):
-    """Return (u, v, diameter_px, area) of the bead disc in a speckled mask, or None.
-
-    Beads are shiny and small, so their mask is full of holes. A big closing
-    joins them into one blob, a smaller opening removes stray pixels, and the
-    convex hull fills what is left. The diameter is the one of a circle with the
-    same area as the hull. Discs cut off by the image edge are ignored, since
-    both their middle and their size would be wrong.
-    """
-    joined = cv2.morphologyEx(
-        mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (close_px, close_px)))
-    joined = cv2.morphologyEx(
-        joined, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (open_px, open_px)))
-    contours, _ = cv2.findContours(joined, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-
-    height, width = mask.shape
-    best = None
-    for contour in contours:
-        x, y, w, h = cv2.boundingRect(contour)
-        if touches_edge(x, y, w, h, width, height):
-            continue
-        hull = cv2.convexHull(contour)
-        area = cv2.contourArea(hull)
-        if area < min_area or (best is not None and area <= best[3]):
-            continue
-        m = cv2.moments(hull)
-        if m['m00'] == 0:
-            continue
-        best = (m['m10'] / m['m00'], m['m01'] / m['m00'], 2.0 * math.sqrt(area / math.pi), area)
-    return best
-
-
-def solve_bead_height(diameter_px, fx, origin_z, dir_z, floor_z, d_bottom, d_top, depth):
-    """Return how high the beads are above the inside floor of the cup, in meters, or None.
-
-    The beads fill the cup's cross-section, so the disc we see has the same
-    diameter as the cup at the bead surface. A Solo cup is a cone: its inside
-    diameter grows linearly from d_bottom (at the floor) to d_top (at the rim,
-    `depth` above the floor):
-        d(h) = d_bottom + k * h,        k = (d_top - d_bottom) / depth
-    The camera sees a disc of diameter D pixels when it is Z away from it:
-        D = fx * d / Z      =>      d = (D / fx) * Z
-    Z is the distance along the optical axis to the bead surface, which is
-    linear in h too, because the ray through the disc's middle is a straight
-    line (dir_z is the z component of that ray, scaled so that its component
-    along the optical axis is 1):
-        Z(h) = (floor_z + h - origin_z) / dir_z
-    Setting the two expressions for d equal and solving for h gives the formula.
-    """
-    if dir_z >= -1e-6:  # the ray does not go down
-        return None
-    k = (d_top - d_bottom) / depth
-    a = (floor_z - origin_z) / dir_z  # Z at the floor
-    b = 1.0 / dir_z                   # change in Z per meter of height (negative)
-    c = diameter_px / fx
-    denominator = c * b - k
-    if abs(denominator) < 1e-9:
-        return None
-    return (d_bottom - c * a) / denominator
-
-
-def best_cluster(points):
-    """Group (x, y, area, height) detections by position.
-
-    Return (x, y, n_seen, n_clusters, height). The group seen most often wins,
-    which throws away one-off false detections. Height is NaN if no detection
-    in the winning group had one.
-    """
-    clusters = []
-    for point in points:
-        for cluster in clusters:
-            cx = float(np.mean([p[0] for p in cluster]))
-            cy = float(np.mean([p[1] for p in cluster]))
-            if math.hypot(point[0] - cx, point[1] - cy) < CLUSTER_RADIUS:
-                cluster.append(point)
-                break
-        else:
-            clusters.append([point])
-    best = max(clusters, key=lambda c: (len(c), sum(p[2] for p in c)))
-    heights = [p[3] for p in best if not math.isnan(p[3])]
-    return (float(np.median([p[0] for p in best])),
-            float(np.median([p[1] for p in best])),
-            len(best), len(clusters),
-            float(np.median(heights)) if heights else float('nan'))
 
 
 class CupVision(Node):
@@ -251,6 +120,12 @@ class CupVision(Node):
         self.intrinsics = None  # (fx, fy, cx, cy, width, height)
         self.last_processed = 0.0
         self.warned_fallback = False
+        self.images_seen = 0
+        self.images_used = 0
+        # Publish /vision/debug_image with every detection drawn on it (view it in
+        # rqt_image_view). Turn on with: --ros-args -p debug_image:=true
+        self.debug_image = bool(self.declare_parameter('debug_image', False).value)
+        self.debug_pub = self.create_publisher(Image, '/vision/debug_image', 1)
 
         self.height_pubs = {c: self.create_publisher(Float32, f'/bead_height/{c}', 1)
                             for c in COLORS}
@@ -261,7 +136,8 @@ class CupVision(Node):
         self.tf_listener = TransformListener(self.tf_buffer, self)
 
         group = ReentrantCallbackGroup()  # so the service can wait while images keep arriving
-        self.create_subscription(CameraInfo, camera_info_topic, self.camera_info_callback, 1,
+        self.create_subscription(CameraInfo, camera_info_topic, self.camera_info_callback,
+                                 qos_profile_sensor_data,
                                  callback_group=group)
         self.create_subscription(Image, SWEEP_IMAGE_TOPIC, self.image_callback, 10,
                                  callback_group=group)
@@ -269,6 +145,7 @@ class CupVision(Node):
                             callback_group=group)
         self.create_service(Trigger, CLEAR_SERVICE, self.clear_callback, callback_group=group)
 
+        self.create_timer(5.0, self.status_callback)
         self.get_logger().info(f'Looking for {self.names}, serving {CUP_SERVICE}')
 
     # -----------------------------------------------------------------------
@@ -278,6 +155,7 @@ class CupVision(Node):
         self.intrinsics = (msg.k[0], msg.k[4], msg.k[2], msg.k[5], msg.width, msg.height)
 
     def image_callback(self, msg):
+        self.images_seen += 1
         if time.monotonic() - self.last_processed < 1.0 / self.max_rate_hz:
             return
         if self.intrinsics is None:
@@ -287,8 +165,11 @@ class CupVision(Node):
         if pose is None:
             return
         self.last_processed = time.monotonic()
+        self.images_used += 1
 
-        hsv = cv2.cvtColor(self.bridge.imgmsg_to_cv2(msg, 'bgr8'), cv2.COLOR_BGR2HSV)
+        bgr = self.bridge.imgmsg_to_cv2(msg, 'bgr8')
+        hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+        debug = bgr.copy() if self.debug_image else None
         height, width = hsv.shape[:2]
 
         for name in self.names:
@@ -302,6 +183,7 @@ class CupVision(Node):
                 if blob is None:
                     continue
                 u, v, area = blob
+                self.draw(debug, name, u, v, math.sqrt(area / math.pi) * 2.0)
                 point = self.pixel_to_base(u, v, width, height,
                                            self.table_z + self.shaker_height, pose)
                 bead_height = float('nan')
@@ -310,6 +192,7 @@ class CupVision(Node):
                 if disc is None:
                     continue
                 u, v, diameter, area = disc
+                self.draw(debug, name, u, v, diameter)
                 bead_height = self.estimate_bead_height(u, v, diameter, width, height, pose)
                 # Cast onto the bead surface if we know where it is, else onto the lip
                 plane_z = (self.table_z + self.floor_thickness + bead_height
@@ -321,6 +204,34 @@ class CupVision(Node):
             with self.lock:
                 self.detections[name].append(
                     (float(point[0]), float(point[1]), area, bead_height))
+
+        if debug is not None:
+            out = self.bridge.cv2_to_imgmsg(
+                cv2.resize(debug, None, fx=0.5, fy=0.5), 'bgr8')
+            out.header = msg.header
+            self.debug_pub.publish(out)
+
+    @staticmethod
+    def draw(image, name, u, v, diameter):
+        if image is None:
+            return
+        cv2.circle(image, (int(u), int(v)), int(diameter / 2), (0, 255, 255), 4)
+        cv2.putText(image, name, (int(u) - 40, int(v)), cv2.FONT_HERSHEY_SIMPLEX,
+                    1.5, (0, 255, 255), 3)
+
+    def status_callback(self):
+        waiting = []
+        if self.intrinsics is None:
+            waiting.append('camera_info')
+        if self.images_seen == 0:
+            waiting.append(f'images on {SWEEP_IMAGE_TOPIC} (is the planner or a relay running?)')
+        if waiting:
+            self.get_logger().warn('Still waiting for: ' + ', '.join(waiting))
+            return
+        with self.lock:
+            counts = {name: len(points) for name, points in self.detections.items()}
+        self.get_logger().info(f'{self.images_seen} images in, {self.images_used} used. '
+                               f'Detections so far: {counts}')
 
     # -----------------------------------------------------------------------
     # Geometry

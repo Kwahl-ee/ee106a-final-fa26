@@ -3,10 +3,14 @@
 <package format="3">
   <name>execution</name>
   <version>0.0.0</version>
-  <description>TODO: Package description</description>
+  <description>Moves the arm to poses and opens or closes the gripper</description>
   <maintainer email="135763974+Kwahl-ee@users.noreply.github.com">ee106a-afh</maintainer>
   <license>TODO: License declaration</license>
 
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>builtin_interfaces</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>bartender_interfaces</exec_depend>
   <exec_depend>control_msgs</exec_depend>
@@ -16,6 +20,7 @@
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>std_srvs</exec_depend>
   <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>ur_moveit_config</exec_depend>
 
   <test_depend>ament_copyright</test_depend>
   <test_depend>ament_flake8</test_depend>

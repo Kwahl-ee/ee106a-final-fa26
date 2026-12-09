@@ -1,5 +1,8 @@
 """Ask MoveIt whether a move can be solved, without moving the arm.
 
+Also puts boxes (the table) into MoveIt's planning scene, which the execution
+node's plans then avoid too, since both talk to the same move_group.
+
 The planner uses this to decide how to hold a cup before it touches it.
 IK is the lab 5 call (/compute_ik) and the straight line is the lab 3 call
 (/compute_cartesian_path). Like lab 5's IKPlanner, this is its own node so
@@ -8,8 +11,10 @@ its calls can block while the planner's callbacks wait.
 import rclpy
 from builtin_interfaces.msg import Duration
 from geometry_msgs.msg import Pose, PoseStamped
-from moveit_msgs.srv import GetCartesianPath, GetPositionIK
+from moveit_msgs.msg import CollisionObject, PlanningScene
+from moveit_msgs.srv import ApplyPlanningScene, GetCartesianPath, GetPositionIK
 from rclpy.node import Node
+from shape_msgs.msg import SolidPrimitive
 
 GROUP_NAME = 'ur_manipulator'
 LINK_NAME = 'wrist_3_link'
@@ -36,6 +41,7 @@ class MoveItCheck(Node):
 
         self.ik_client = self.create_client(GetPositionIK, '/compute_ik')
         self.line_client = self.create_client(GetCartesianPath, '/compute_cartesian_path')
+        self.scene_client = self.create_client(ApplyPlanningScene, '/apply_planning_scene')
 
         for srv, name in [(self.ik_client, 'compute_ik'),
                           (self.line_client, 'compute_cartesian_path')]:
@@ -79,6 +85,28 @@ class MoveItCheck(Node):
 
         result = self._call(self.line_client, req)
         return 0.0 if result is None else float(result.fraction)
+
+    def add_box(self, name, center, size):
+        """Add (or move) a box in the planning scene. True if MoveIt took it.
+
+        center is (x, y, z) of the middle of the box in base_link and size its
+        (x, y, z) lengths, in meters.
+        """
+        if not self.scene_client.wait_for_service(timeout_sec=5.0):
+            return False
+        box = CollisionObject()
+        box.header.frame_id = BASE_FRAME
+        box.id = name
+        box.primitives = [SolidPrimitive(type=SolidPrimitive.BOX,
+                                         dimensions=[float(v) for v in size])]
+        box.primitive_poses = [_pose(*center, (0.0, 0.0, 0.0, 1.0))]
+        box.operation = CollisionObject.ADD
+
+        request = ApplyPlanningScene.Request()
+        request.scene = PlanningScene(is_diff=True)
+        request.scene.world.collision_objects = [box]
+        result = self._call(self.scene_client, request)
+        return result is not None and result.success
 
     def _call(self, client, request):
         future = client.call_async(request)
