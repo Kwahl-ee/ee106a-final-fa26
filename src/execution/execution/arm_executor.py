@@ -102,7 +102,10 @@ def slow_down_untimed(points, changes, max_joint_speed, joint_traj):
 
 
 def arm_positions(joint_state):
-    """Return the angles of ARM_JOINTS in that order from a JointState, or None if one is missing."""
+    """Return the angles of ARM_JOINTS, in that order, from a JointState.
+
+    None if one of them is not in it.
+    """
     by_name = dict(zip(joint_state.name, joint_state.position))
     if any(name not in by_name for name in ARM_JOINTS):
         return None
