@@ -130,12 +130,16 @@ an untuned placeholder.
   `table_size`, `table_margin`) are dropped. The rest are grouped: detections
   within 4 cm of each other are one thing. A thing is a cup if beads of one
   color were seen there in at least 30% of its images, and the shaker if not.
-  There is one cup of each color and one shaker, so of the things with the
-  same label only the one seen best is reported, and it must be seen in at
-  least 3 images. Seen best means from the most camera positions (positions
+  A thing must be seen in at least 3 images. There is one cup of each color
+  and one shaker, so the things are reported best seen first, with their
+  labels: the planner looks at the first one with each label, and at the
+  others only if that one turns out not to be it. Seen best means from the most camera positions (positions
   within 3 cm count once), and in the most images if that is a tie: the sweep
   starts and stops slowly, so things near its ends are in many more images
-  than things in the middle. The others are logged as `left out`. A sweep
+  than things in the middle. The others are logged as `second choice`, and things outside the table
+  area as `off the table, not reported`, with the table area the parameters
+  give: if one of those is a cup, `table_center` and `table_size` are wrong.
+  A sweep
   older than 10 s is forgotten.
 - `/refine_cup`: collects images for at least 1 s (and 3 images, 5 s at most),
   keeps detections within 8 cm of the rough position, and answers with the

@@ -130,7 +130,10 @@ ros2 launch path_planning bringup.launch.py stop_after:=refine debug_image:=true
   skipped with `Recipe wants yellow but that cup was not found`. A purple cup
   is labeled red and can be poured in place of the red one, so keep it off the
   table. See the [vision README](../vision/README.md).
-- **Table height:** `TABLE_Z` is only a first guess, used for the sweep. The
+- **Table height:** `TABLE_Z` (-0.175, as measured on the lab table) is only
+  a first guess, used for the sweep. Keep it and the vision node's `table_z`
+  close to the real height: with it 17 cm too high the sweep ran that much
+  further up and missed a cup. The
   vision node measures the real height from the sweep's depth images and the
   planner logs `Table top measured at z = ...` and uses that from then on. If
   it logs `did not measure the table height` instead, the camera's aligned
@@ -176,7 +179,7 @@ list and hands it to that job's handler. When the handler is done it calls
 | `Look()` | hold still for a moment at each end of the sweep | `_look` |
 | `Wait(seconds, label)` | hold still for a time | `_wait` |
 | `Find()` | ask the vision node for the rough positions | `_find` |
-| `Refine(x, y)` | tell the vision node the camera is above (x, y), store its answer | `_refine` |
+| `Refine(x, y, label='')` | tell the vision node the camera is above (x, y), store its answer. `label` is what the sweep took the place for: if the answer is not that, the next best place for it is looked at | `_refine` |
 | `StartRecipe()` | stop passing images on and queue the recipe | `_start_recipe` |
 | `Ingredient(color, amount)` | expands into the jobs for one cup | `_start_ingredient` |
 | `Grip(open=True)` | open or close the gripper | `_grip` |
@@ -269,9 +272,13 @@ not part of that check.
   at a time and logs the height it settled on.
 - Image relay to the vision node from the start of the sweep to the last
   closer look.
-- Find, then a closer look at each rough position, nearest first. Rough
-  positions off the table are ignored, and places that turn out empty or
-  repeat a color are skipped with a warning. Only the first shaker is kept.
+- Find, then a closer look at the best seen place for each color and for the
+  shaker, nearest first, each in one direct move. Rough positions off the
+  table are ignored, and places that repeat a color are skipped with a
+  warning. Only the first shaker is kept. If a place turns out empty, turns
+  out to be something else, or cannot be reached, the next best place the
+  sweep had for that thing is looked at (`REFINE_BACKUPS`, 2 per thing), with
+  `Still no shaker: looking at the next best place for it`.
 - Lip grasp: pick up at the lip furthest from the shaker, carry to the
   shaker, set the cup back. Falls back to the nearest lip, then skips the
   color, if MoveIt cannot solve the path.
@@ -324,6 +331,9 @@ not part of that check.
 - The sweep height is worked out from `TABLE_Z`, since the table is only
   measured during the sweep. If the real table is lower than `TABLE_Z` says,
   the camera is that much further from it.
+- The shaker is gripped `SHAKER_GRASP_DEPTH` (4 cm) below its lip, cups
+  `GRASP_DEPTH` (2 cm). If the fingers still close above the shaker's lip,
+  raise it or measure `SHAKER_HEIGHT` again.
 - The swirl has not been run on the robot. Whether the grip on the shaker's
   lip holds at that pace is not known: lower `MIX_ACCEL` if it slips.
 - The sweep has not been run on the robot.

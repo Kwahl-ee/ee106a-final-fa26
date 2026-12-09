@@ -58,7 +58,8 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
   both ends points straight down all the way.
   The wrist swings on a gentle curve, not a straight line: about 2 cm off the
   line on a 27 cm move. Before moving, every 0.05 rad of the line is checked
-  with `/check_state_validity`. If something is in the way, or a joint would
+  with `/check_state_validity`, one request at a time (sent all at once, the
+  first ones are dropped and never answered). If something is in the way, or a joint would
   turn more than `direct_max_turn` (2 rad, the arm flipping over; the base
   may turn up to half a turn), the move is planned as if `direct` were false.
   The goal's `max_joint_speed` and `max_joint_accel` replace those two limits

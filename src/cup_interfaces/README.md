@@ -104,6 +104,7 @@ sensor_msgs/msg/Image
 # goal: empty
 ---
 geometry_msgs/Point[] positions
+string[] labels
 float64 table_z
 bool table_measured
 ---
@@ -114,11 +115,13 @@ bool table_measured
   stopped. The goal carries nothing: it means "the sweep is over".
 - **What the vision node does:** from the sweep images it has collected,
   report where each thing on the table roughly is.
-- **`positions`:** at most one entry per bead color and one for the shaker,
-  in any order: of the places seen as the same thing, the one seen in the
-  most images. Places outside the table area are left out. The labels are
-  not sent. A few centimeters of error is fine, since each one gets a closer
-  look.
+- **`positions`, `labels`:** every place something was seen, best seen
+  first, and what it was taken for (a bead color, or `shaker`). The two lists
+  have the same length. There is one cup of each color and one shaker, so the
+  first entry with a label is where the planner looks. Later entries with
+  that label are second choices: the planner looks at them only if the first
+  turns out not to be it. Places outside the table area are left out. A few
+  centimeters of error is fine, since each one gets a closer look.
 - **`table_z`, `table_measured`:** the height of the table top. During the
   sweep the vision node fits a plane to each depth image with RANSAC and takes
   the middle of the heights. `table_measured` is true if at least 3 images
