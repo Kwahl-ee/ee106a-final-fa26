@@ -55,7 +55,7 @@ planner                                   vision
    |<--- result: rough positions, -----------|
    |             table height                |
    |                                         |
-   |  for each rough position, nearest first:|
+   |  for each rough position, left to right:|
    |    moves the camera straight above it   |
    |    (images still streaming)             |
    |---- RefineCup goal (rough) ------------>|  looks at what is under the camera
@@ -128,7 +128,7 @@ bool table_measured
   gave a height and they agree to within 1 cm. If it is false, `table_z` is
   just the vision node's `table_z` parameter.
 - **What the planner does with it:** drops entries that are off the table,
-  then visits the rest nearest first. An empty list ends the run with "the
+  then visits them from left to right. An empty list ends the run with "the
   shaker was not found". If `table_measured` is true and `table_z` is within
   0.30 m of its own `TABLE_Z`, it uses `table_z` for every height from then
   on (closer looks, grasps, pours, the table in the planning scene).

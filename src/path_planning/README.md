@@ -273,14 +273,18 @@ not part of that check.
 - Image relay to the vision node from the start of the sweep to the last
   closer look.
 - Find, then a closer look at the best seen place for each color and for the
-  shaker, nearest first, each in one direct move. Rough positions off the
+  shaker, from left to right as the robot sees the table, each in one direct
+  move. Rough positions off the
   table are ignored, and places that repeat a color are skipped with a
   warning. Only the first shaker is kept. If a place turns out empty, turns
   out to be something else, or cannot be reached, the next best place the
   sweep had for that thing is looked at (`REFINE_BACKUPS`, 2 per thing), with
   `Still no shaker: looking at the next best place for it`.
+- Pour order: not the order of the recipe. The cup furthest from the robot
+  goes first, then the others from the nearest to that cup to the furthest
+  from it (`Pouring in this order: ...`).
 - Lip grasp: pick up at the lip furthest from the shaker with the fingertips
-  level with the lip (`GRASP_DEPTH` 0), carry to the shaker, set the cup back. Falls back to the nearest lip, then skips the
+  1 cm below the lip (`GRASP_DEPTH`), carry to the shaker, set the cup back. Falls back to the nearest lip, then skips the
   color, if MoveIt cannot solve the path.
 - Pouring is six moves: tip, carry, tip, and the same back. Right where it
   was lifted the cup is tipped 60° (`CARRY_TILT_DEG`, which leaves it 30°
@@ -313,6 +317,14 @@ not part of that check.
   low.
 - The table is added to the MoveIt planning scene at startup, and moved to
   the measured height after the sweep.
+- The camera is guarded: at startup a sphere 10 cm across
+  (`CAMERA_GUARD_RADIUS`) is fixed to `wrist_3_link` at the camera lens (from
+  TF) in the planning scene, as the attached object `camera_guard`. MoveIt's
+  IK, plans, straight lines and the executor's direct-move checks then all
+  refuse a pose where the arm or the table would touch it. It is allowed to
+  touch `wrist_3_link` and the links on the tool (every link MoveIt knows
+  other than the arm's own, asked from `/get_planning_scene`). The planner
+  logs `Guarding the camera`; it shows in RViz on the wrist.
 - Every height after the sweep is worked out from the table height the vision
   node measured.
 - A move that takes over 60 s is cancelled and the run stops.
@@ -340,9 +352,9 @@ not part of that check.
 - The sweep height is worked out from `TABLE_Z`, since the table is only
   measured during the sweep. If the real table is lower than `TABLE_Z` says,
   the camera is that much further from it.
-- Cups are gripped with the fingertips level with the lip (`GRASP_DEPTH` 0, raised from 2 cm
-  where the fingers caught on the cup). That only grips if `CUP_HEIGHT` is a
-  little under the real height: the vision node's `cup_height` says 0.12,
+- Cups are gripped with the fingertips 1 cm below the lip (`GRASP_DEPTH`; at 2 cm
+  the fingers caught on the cup, at 0 they were too high). The heights may
+  not agree: the vision node's `cup_height` says 0.12,
   `CUP_HEIGHT` 0.10. Measure the cup.
 - The stirring has not been run on the robot. The spoon's handle has to
   stand more than 3 cm above the shaker's top and within the open fingers'
