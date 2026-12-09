@@ -11,8 +11,10 @@ its calls can block while the planner's callbacks wait.
 import rclpy
 from builtin_interfaces.msg import Duration
 from geometry_msgs.msg import Pose, PoseStamped
-from moveit_msgs.msg import CollisionObject, PlanningScene
-from moveit_msgs.srv import ApplyPlanningScene, GetCartesianPath, GetPositionIK
+from moveit_msgs.msg import (AttachedCollisionObject, CollisionObject, PlanningScene,
+                             PlanningSceneComponents)
+from moveit_msgs.srv import (ApplyPlanningScene, GetCartesianPath, GetPlanningScene,
+                             GetPositionIK)
 from rclpy.node import Node
 from shape_msgs.msg import SolidPrimitive
 
@@ -25,6 +27,12 @@ LINE_MAX_STEP = 0.01  # MoveIt checks the straight line every this many meters
 # MoveIt cuts the line short where the joints would have to jump (an elbow or
 # wrist flip). Bigger is more lenient, and 0 turns the check off as lab 3 did.
 LINE_JUMP_THRESHOLD = 5.0
+
+
+# The links the arm could fold onto the camera with. Every other link of the
+# robot is on the tool, next to the camera, and may touch the sphere round it.
+ARM_BODY_LINKS = ('world', 'base', 'base_link', 'base_link_inertia', 'shoulder_link',
+                  'upper_arm_link', 'forearm_link', 'wrist_1_link', 'wrist_2_link', 'table')
 
 
 def _pose(x, y, z, quat):
@@ -42,6 +50,7 @@ class MoveItCheck(Node):
         self.ik_client = self.create_client(GetPositionIK, '/compute_ik')
         self.line_client = self.create_client(GetCartesianPath, '/compute_cartesian_path')
         self.scene_client = self.create_client(ApplyPlanningScene, '/apply_planning_scene')
+        self.get_scene_client = self.create_client(GetPlanningScene, '/get_planning_scene')
 
         for srv, name in [(self.ik_client, 'compute_ik'),
                           (self.line_client, 'compute_cartesian_path')]:
@@ -107,6 +116,50 @@ class MoveItCheck(Node):
         request.scene.world.collision_objects = [box]
         result = self._call(self.scene_client, request)
         return result is not None and result.success
+
+    def attach_sphere(self, name, link, center, radius):
+        """Fix a sphere to a link of the robot, for collision checking. True if MoveIt took it.
+
+        center is (x, y, z) of its middle in the frame of `link`, in meters.
+        From then on IK, plans and state validity checks refuse any pose in
+        which the sphere touches the table or the arm. It may touch `link`
+        and whatever else is on the tool: every link of the robot that is
+        not one of ARM_BODY_LINKS.
+        """
+        if not self.scene_client.wait_for_service(timeout_sec=5.0):
+            return False
+        sphere = AttachedCollisionObject()
+        sphere.link_name = link
+        sphere.object.header.frame_id = link
+        sphere.object.id = name
+        sphere.object.primitives = [SolidPrimitive(type=SolidPrimitive.SPHERE,
+                                                   dimensions=[float(radius)])]
+        sphere.object.primitive_poses = [_pose(*center, (0.0, 0.0, 0.0, 1.0))]
+        sphere.object.operation = CollisionObject.ADD
+        sphere.touch_links = self._tool_links(link)
+
+        request = ApplyPlanningScene.Request()
+        request.scene = PlanningScene(is_diff=True)
+        request.scene.robot_state.is_diff = True
+        request.scene.robot_state.attached_collision_objects = [sphere]
+        result = self._call(self.scene_client, request)
+        return result is not None and result.success
+
+    def _tool_links(self, link):
+        """Return `link` and the robot's links beyond the arm itself: the flange, the gripper."""
+        names = []
+        if self.get_scene_client.wait_for_service(timeout_sec=2.0):
+            request = GetPlanningScene.Request()
+            request.components.components = PlanningSceneComponents.ALLOWED_COLLISION_MATRIX
+            result = self._call(self.get_scene_client, request)
+            if result is not None:
+                names = list(result.scene.allowed_collision_matrix.entry_names)
+        if not names:
+            self.get_logger().warn(
+                'Could not ask MoveIt for the robot\'s links: if the gripper is in its model, '
+                'the sphere on the camera may count as touching it')
+            names = ['flange', 'tool0']
+        return sorted({link, *(n for n in names if n not in ARM_BODY_LINKS)})
 
     def _call(self, client, request):
         future = client.call_async(request)

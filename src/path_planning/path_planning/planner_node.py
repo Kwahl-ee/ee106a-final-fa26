@@ -91,6 +91,10 @@ SWEEP_EXTRA_HEIGHT = 0.10
 # sweep_max_turn_rate_deg, so raise those too if you raise this.
 SWEEP_PAN_SPEED = 0.25
 LOOK_SEC = 1.0        # hold still this long at each end of the sweep
+# A sphere of this radius round the camera lens is fixed to the wrist in
+# MoveIt's planning scene, so nothing is planned that folds the arm onto the
+# camera or its mount, or puts them through the table.
+CAMERA_GUARD_RADIUS = 0.05
 REFINE_HEIGHT = 0.40  # how high the camera is above the table for the closer look
 # The sweep can take more than one place for the same thing (two "shakers",
 # say). The best seen gets the closer look. If that turns out not to be it, or
@@ -102,11 +106,10 @@ REFINE_BACKUPS = 2
 # ---------------------------------------------------------------------------
 GRIPPER_LENGTH = 0.14   # fingertips are this far below wrist_3_link (from lab 5)
 HOVER_CLEARANCE = 0.10  # fingertips stop this far above a lip before coming down
-# How far below the lip the fingertips go. 0 puts them level with the lip as
-# CUP_HEIGHT and GRIPPER_LENGTH have it: at 0.02 the fingers went too deep and
-# caught on the cup, so the cup is now held by the fingertips alone. If they
-# close above the lip, CUP_HEIGHT or GRIPPER_LENGTH is off: measure them.
-GRASP_DEPTH = 0.0
+# How far below the lip the fingertips go, as CUP_HEIGHT and GRIPPER_LENGTH
+# have it. At 0.02 the fingers went too deep and caught on the cup, at 0 they
+# were too high. If this is still off, measure CUP_HEIGHT and GRIPPER_LENGTH.
+GRASP_DEPTH = 0.01
 CARRY_LIFT = 0.15       # how far the cup is lifted for the carry: its lip must clear the shaker
 # Which way the fingers close when the tool points down and has not been
 # turned, as an angle from the base_link x axis. Check this on the gripper.
@@ -617,6 +620,16 @@ class Planner(Node):
         self.sweep_yaw = math.pi / 2.0 if wider_is_x == image_x_along_sweep else 0.0
         self.tan_across, self.tan_along = max(tan_x, tan_y), min(tan_x, tan_y)
         self.camera_mount = (t.x, t.y, t.z)
+        # From here on no IK, plan or direct move may bring the arm or the
+        # table within CAMERA_GUARD_RADIUS of the lens
+        if self.moveit.attach_sphere('camera_guard', WRIST_FRAME, self.camera_mount,
+                                     CAMERA_GUARD_RADIUS):
+            self.get_logger().info(
+                f'Guarding the camera: a sphere of {CAMERA_GUARD_RADIUS * 200:.0f} cm across '
+                'round it is checked for collisions')
+        else:
+            self.get_logger().warn('Could not add the sphere round the camera to the MoveIt '
+                                   'planning scene: the arm may fold onto the camera')
         return True
 
     # -----------------------------------------------------------------------
@@ -690,14 +703,20 @@ class Planner(Node):
         self.sweep_end = (radius * math.cos(end), radius * math.sin(end))
 
     def queue_refine(self, places):
-        """Queue a closer look at each rough (x, y, label), nearest first from where we are."""
-        here = self.sweep_end
-        left = list(places)
-        while left:
-            nearest = min(left, key=lambda place: math.dist(place[:2], here))
-            left.remove(nearest)
-            here = nearest[:2]
-            self.job_queue += self._closer_look(*nearest)
+        """Queue a closer look at each rough (x, y, label), from left to right.
+
+        Left and right as the robot sees the table, the way the sweep swings:
+        the base only ever turns one way from one place to the next.
+        """
+        middle = math.atan2(TABLE_CENTER[1], TABLE_CENTER[0])
+
+        def to_the_left(place):
+            # measured from the middle of the table, so it does not wrap at +-180 degrees
+            angle = math.atan2(place[1], place[0]) - middle
+            return (angle + math.pi) % (2.0 * math.pi) - math.pi
+
+        for place in sorted(places, key=to_the_left, reverse=True):
+            self.job_queue += self._closer_look(*place)
         self.job_queue.append(StartRecipe())
 
     def _closer_look(self, x, y, label):
@@ -736,13 +755,25 @@ class Planner(Node):
         if self.shaker is None:
             self.get_logger().error('The shaker was not found, nowhere to pour')
             return
+        wanted = []
         for color, amount in self.recipe.items():
             if amount <= 0.0:
                 continue
             if color not in self.cups:
                 self.get_logger().warn(f'Recipe wants {color} but that cup was not found')
                 continue
-            self.job_queue.append(Ingredient(color, amount))
+            wanted.append(color)
+        # Not in the order of the recipe: the cup furthest from the robot
+        # first, then the others from the nearest to that cup to the furthest
+        # from it.
+        if wanted:
+            first = self.cups[max(wanted, key=lambda c: math.hypot(self.cups[c].x,
+                                                                   self.cups[c].y))]
+            wanted.sort(key=lambda c: math.dist((self.cups[c].x, self.cups[c].y),
+                                                (first.x, first.y)))
+            self.get_logger().info(f'Pouring in this order: {", ".join(wanted)}')
+        for color in wanted:
+            self.job_queue.append(Ingredient(color, self.recipe[color]))
         if MIX_TURNS > 0:
             self.job_queue.append(Mix())
 
