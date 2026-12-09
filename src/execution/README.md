@@ -33,10 +33,10 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
 
 | Name | Kind | Direction | Contents |
 | --- | --- | --- | --- |
-| `/bartender/goto_pose` | action | serves | `bartender_interfaces/GoToPose`: a `PoseStamped` for `wrist_3_link` in `base_link`. Succeeds once the arm has stopped within 1 cm of it, aborts otherwise |
+| `/bartender/goto_pose` | action | serves | `bartender_interfaces/GoToPose`: a `PoseStamped` for `wrist_3_link` in `base_link`, and `direct` (see below). Succeeds once the arm has stopped within 1 cm of it, aborts otherwise |
 | `/bartender/open_gripper`, `/bartender/close_gripper` | service | serves | `std_srvs/Trigger` |
 | `/joint_states`, `/tf` | topic | in | from the arm driver |
-| `/compute_ik`, `/plan_kinematic_path`, `/compute_cartesian_path` | service | calls | MoveIt |
+| `/compute_ik`, `/plan_kinematic_path`, `/compute_cartesian_path`, `/check_state_validity` | service | calls | MoveIt |
 | `/scaled_joint_trajectory_controller/follow_joint_trajectory` | action | calls | runs the trajectory |
 | `/toggle_gripper` | service | calls | from the gripper driver |
 | `/controller_manager/switch_controller` | service | calls | once at startup |
@@ -50,6 +50,16 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
   (`straight_line_speed`, with no joint over `max_joint_speed` 0.5 rad/s). If
   the line cannot be solved, or the move is longer, it is an RRTConnect plan
   in joint space.
+- Direct moves: a goal with `direct: true` is run as a straight line in joint
+  space, with every joint turning steadily from where it is to where it has
+  to be. It is one smooth move however long it is, no joint goes over
+  `max_joint_speed` (0.5 rad/s) or `max_joint_accel` (1.0 rad/s²), and a tool
+  that points straight down at both ends points straight down all the way.
+  The wrist swings on a gentle curve, not a straight line: about 2 cm off the
+  line on a 27 cm move. Before moving, every 0.05 rad of the line is checked
+  with `/check_state_validity`. If something is in the way, or a joint would
+  turn more than `direct_max_turn` (2 rad, the arm flipping over), the move
+  is planned as if `direct` were false. The planner uses this to carry a cup.
 - A `goto_pose` goal can be cancelled, which stops the arm.
 - Any orientation can be asked for, so the planner pours and mixes with plain
   `goto_pose` goals.
@@ -61,8 +71,11 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
 
 ## Incomplete
 
-- Moves over 25 cm are planned in joint space, so the tool is not held
-  vertical between the start and the goal.
+- Moves over 25 cm without `direct` are RRTConnect plans, so the tool is not
+  held vertical between the start and the goal. A `direct` move that is
+  blocked falls back to the same.
+- Direct moves have only been checked against a model of the arm, not run on
+  the robot.
 - Gripper state is assumed, not measured. A wrong `gripper_open_at_start`
   flips open and close.
 - The `pour_cup` and `mix` actions in the top-level README were never written:

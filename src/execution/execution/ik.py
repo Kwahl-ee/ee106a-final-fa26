@@ -1,6 +1,6 @@
 import rclpy
 from rclpy.node import Node
-from moveit_msgs.srv import GetCartesianPath, GetPositionIK, GetMotionPlan
+from moveit_msgs.srv import GetCartesianPath, GetPositionIK, GetMotionPlan, GetStateValidity
 from moveit_msgs.msg import PositionIKRequest, Constraints, JointConstraint
 from geometry_msgs.msg import Pose, PoseStamped
 from sensor_msgs.msg import JointState
@@ -39,9 +39,12 @@ class IKPlanner(Node):
         self.plan_client = self.create_client(GetMotionPlan, '/plan_kinematic_path')
         self.line_client = self.create_client(GetCartesianPath, '/compute_cartesian_path')
 
+        self.valid_client = self.create_client(GetStateValidity, '/check_state_validity')
+
         for srv, name in [(self.ik_client, 'compute_ik'),
                           (self.plan_client, 'plan_kinematic_path'),
-                          (self.line_client, 'compute_cartesian_path')]:
+                          (self.line_client, 'compute_cartesian_path'),
+                          (self.valid_client, 'check_state_validity')]:
             while not srv.wait_for_service(timeout_sec=1.0):
                 self.get_logger().info(f'Waiting for /{name} service...')
 
@@ -155,6 +158,36 @@ class IKPlanner(Node):
             return None, 0.0
         result = future.result()
         return result.solution, float(result.fraction)
+
+
+    # -----------------------------------------------------------
+    # Ask MoveIt whether joint states are free of collisions
+    # -----------------------------------------------------------
+    def first_blocked(self, joint_names, states):
+        """Return the index of the first state MoveIt will not allow, or None if all are fine.
+
+        `states` is a list of joint angle lists, in the order of joint_names.
+        A state is not allowed if the arm would touch itself or anything in
+        the planning scene there, or a joint would be past its limit. Joints
+        not named stay where they are now. If MoveIt does not answer, the
+        state it did not answer for counts as blocked.
+        """
+        futures = []
+        for positions in states:
+            req = GetStateValidity.Request()
+            req.group_name = 'ur_manipulator'
+            req.robot_state.joint_state.name = list(joint_names)
+            req.robot_state.joint_state.position = [float(p) for p in positions]
+            req.robot_state.is_diff = True
+            futures.append(self.valid_client.call_async(req))
+        for i, future in enumerate(futures):
+            rclpy.spin_until_future_complete(self, future, timeout_sec=CALL_TIMEOUT_SEC)
+            if not future.done() or future.result() is None:
+                self.get_logger().error('State validity service failed.')
+                return i
+            if not future.result().valid:
+                return i
+        return None
 
 
 def main(args=None):

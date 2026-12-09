@@ -2,6 +2,14 @@
 
 # Where to put wrist_3_link, in the base_link frame.
 geometry_msgs/PoseStamped pose
+# false (the default): a short move is a straight line of the wrist, a long
+# one is planned around obstacles.
+# true: go there in one smooth move, a straight line in joint space, with
+# every joint turning steadily from where it is to where it has to be. The
+# wrist swings on a gentle curve instead of a straight line, but a tool that
+# points straight down at both ends points straight down all the way. Planned
+# as for false if something is in the way.
+bool direct
 ---
 # success is true once the arm has stopped with wrist_3_link within the
 # executor's arrive_tolerance (1 cm unless changed) of the pose.
