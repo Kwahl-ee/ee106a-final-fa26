@@ -33,7 +33,7 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
 
 | Name | Kind | Direction | Contents |
 | --- | --- | --- | --- |
-| `/bartender/goto_pose` | action | serves | `bartender_interfaces/GoToPose`: a `PoseStamped` for `wrist_3_link` in `base_link`, and `direct` (see below). Succeeds once the arm has stopped within 1 cm of it, aborts otherwise |
+| `/bartender/goto_pose` | action | serves | `bartender_interfaces/GoToPose`: a `PoseStamped` for `wrist_3_link` in `base_link`, and `direct` and `max_joint_speed` (see below). Succeeds once the arm has stopped within 1 cm of it, aborts otherwise |
 | `/bartender/open_gripper`, `/bartender/close_gripper` | service | serves | `std_srvs/Trigger` |
 | `/joint_states`, `/tf` | topic | in | from the arm driver |
 | `/compute_ik`, `/plan_kinematic_path`, `/compute_cartesian_path`, `/check_state_validity` | service | calls | MoveIt |
@@ -58,8 +58,13 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
   The wrist swings on a gentle curve, not a straight line: about 2 cm off the
   line on a 27 cm move. Before moving, every 0.05 rad of the line is checked
   with `/check_state_validity`. If something is in the way, or a joint would
-  turn more than `direct_max_turn` (2 rad, the arm flipping over), the move
-  is planned as if `direct` were false. The planner uses this to carry a cup.
+  turn more than `direct_max_turn` (2 rad, the arm flipping over; the base
+  may turn up to half a turn), the move is planned as if `direct` were false.
+  The goal's `max_joint_speed` lowers the top speed for that move. The IK
+  starts from the current joints with the base turned to face the goal, so a
+  goal that is the current pose turned about the base turns the base joint
+  alone. The planner uses direct moves to carry a cup and to sweep the camera
+  over the table.
 - A `goto_pose` goal can be cancelled, which stops the arm.
 - Any orientation can be asked for, so the planner pours and mixes with plain
   `goto_pose` goals.

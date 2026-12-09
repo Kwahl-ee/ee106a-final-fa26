@@ -84,9 +84,9 @@ flowchart LR
 ### Run sequence
 
 1. **Sweep.** The planner works out, from the table size and the camera's
-   intrinsics, one pass of the wrist camera over the table (left to right,
-   looking straight down) that takes in the whole table. It passes the camera
-   images on to the vision node as it goes.
+   intrinsics, one swing of the base joint that carries the wrist camera over
+   the whole table (left to right, looking straight down, without stopping).
+   It passes the camera images on to the vision node as it goes.
 2. **Find.** The planner sends `/find_cups`. The vision node answers with one
    rough position for each bead color and one for the shaker (the place seen
    as that in the most images), and the height of the table, which it measured

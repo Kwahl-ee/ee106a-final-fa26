@@ -72,8 +72,10 @@ Code: [vision_node.py](vision/vision_node.py) (ROS side) and
 [detection.py](vision/detection.py) (image and geometry, no ROS).
 
 **Which images count.** At most 5 a second. An image is used only if the
-camera was within 8° of straight down and moving slower than 3 cm/s when it
-was taken. The rest are skipped.
+camera was within 8° of straight down when it was taken. During a closer look
+it must also have been moving slower than 3 cm/s and 10°/s. The sweep does
+not stop, so its images are used up to 30 cm/s and 30°/s (`sweep_max_speed`,
+`sweep_max_turn_rate_deg`). The rest are skipped.
 
 **Cups.** All cups look the same from above, so a cup is found by the color of
 its beads:
@@ -129,9 +131,12 @@ an untuned placeholder.
   within 4 cm of each other are one thing. A thing is a cup if beads of one
   color were seen there in at least 30% of its images, and the shaker if not.
   There is one cup of each color and one shaker, so of the things with the
-  same label only the one seen in the most images is reported, and it must be
-  seen in at least 3. The others are logged as `left out`. A sweep older than
-  10 s is forgotten.
+  same label only the one seen best is reported, and it must be seen in at
+  least 3 images. Seen best means from the most camera positions (positions
+  within 3 cm count once), and in the most images if that is a tie: the sweep
+  starts and stops slowly, so things near its ends are in many more images
+  than things in the middle. The others are logged as `left out`. A sweep
+  older than 10 s is forgotten.
 - `/refine_cup`: collects images for at least 1 s (and 3 images, 5 s at most),
   keeps detections within 8 cm of the rough position, and answers with the
   label (by the same 30% rule) and the median position.
@@ -224,11 +229,18 @@ gets, so it must match the color names in
 - **`shaker_mode: leftover` has not seen a real image.** Known limits, from
   the check:
   - A cup whose bead color has no range (yellow, purple) counts as a
-    `shaker`. Only the one seen in the most images is reported, and in the
-    check a yellow cup beat the real shaker 6 images to 5. Tune those colors
-    before putting such cups on the table.
+    `shaker`. Only the best seen one is reported, and in the check the real
+    shaker beat a yellow cup by only 7 camera positions to 6. Tune those
+    colors before putting such cups on the table.
   - Anything on the table that is not its color and has no beads in it is a
-    shaker candidate too, and wins if it is in more images than the shaker.
+    shaker candidate too, and wins if it is seen from more camera positions
+    than the shaker. In the check a 16 cm patch tied with the shaker and won.
+  - On the swinging sweep an open-top shaker with a 3 mm rim was not found:
+    the camera is higher than it was, and the thin ring is cleaned out of
+    the mask.
+  - Sweep images are taken on the move. Blur was not part of the check. With
+    `use_latest_tf` the rough positions are also off by how far the camera
+    went while the image was on its way, about 1 cm.
   - `table_center` and `table_size` are placeholders. Until they match the
     real table, things beside it are not dropped.
   - A cup standing against the shaker makes one blob with it, and the shaker

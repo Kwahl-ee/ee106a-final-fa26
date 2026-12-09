@@ -48,8 +48,8 @@ them.
 planner                                   vision
    |  starts passing images on               |
    |---- /sweep/image_raw (continuous) ----->|  collects images
-   |  one pass over the table, stopping      |
-   |  about 1 s at each sweep stop           |
+   |  one swing of the base over the table,  |
+   |  without stopping                       |
    |                                         |
    |---- FindCups goal --------------------->|  one place per color and one shaker
    |<--- result: rough positions, -----------|
@@ -87,11 +87,13 @@ sensor_msgs/msg/Image
   before, and not during the recipe.
 - **Where the camera was:** look up `base_link` to `header.frame_id` in TF at
   `header.stamp`.
-- **The arm may be moving.** Images arrive during travel too, and between
-  stops the camera is not guaranteed to point straight down. It is stopped and
-  pointing straight down in two cases: for about 1 s at each sweep stop
-  (`LOOK_SEC` in `planner_node.py`), and from when a `RefineCup` goal is sent
-  until its result is returned.
+- **The arm may be moving.** Images arrive during travel too. During the
+  sweep the camera points straight down but does not stop: the base joint
+  swings it over the table at up to 0.25 rad/s (`SWEEP_PAN_SPEED` in
+  `planner_node.py`), about 0.15 m/s at the camera. It holds still for about
+  1 s at each end (`LOOK_SEC`). On the way to a closer look it is not
+  guaranteed to point straight down. It is stopped and pointing straight down
+  from when a `RefineCup` goal is sent until its result is returned.
 - **QoS:** published reliable, keep last 10. A default or sensor-data
   subscription both work.
 
@@ -108,7 +110,7 @@ bool table_measured
 # no feedback
 ```
 
-- **When it is sent:** once, right after the last sweep stop. The arm is
+- **When it is sent:** once, right after the sweep ends. The arm is
   stopped. The goal carries nothing: it means "the sweep is over".
 - **What the vision node does:** from the sweep images it has collected,
   report where each thing on the table roughly is.

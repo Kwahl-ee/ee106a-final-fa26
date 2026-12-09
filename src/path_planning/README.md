@@ -3,9 +3,11 @@
 The `planner` node. It decides where the arm goes: `arm_executor` does the
 moving and the vision node does the looking. A run goes:
 
-1. **Sweep.** One pass of the wrist camera over the table, left to right,
-   looking straight down. The height and the stops are worked out from the
-   table size and the camera's intrinsics so the pass takes in the whole table.
+1. **Sweep.** The base joint swings the wrist camera over the table in one
+   move, left to right, without stopping, with the camera looking straight
+   down. The height, the distance out from the base and the angles are worked
+   out from the table size and the camera's intrinsics so the swing takes in
+   the whole table.
 2. **Find.** The planner asks the vision node roughly where everything is.
 3. **Refine.** The camera goes straight above each of those places. On arrival
    the planner tells the vision node, which answers with what is there (a cup
@@ -90,9 +92,9 @@ exits, the whole launch shuts down.
 
 **7. What you should see.** The planner logs `Waiting for ...` until MoveIt,
 `/joint_states`, `arm_executor`, the camera's `camera_info` and the camera
-transform are up. Then `Sweeping in N stops with the camera H m up`, a
-`Moving to ...` line per stop, `N things on the table to look at more
-closely`, the position of each cup and the shaker as it is refined, then for
+transform are up. Then `Sweeping the base N degrees with the camera H m up
+and R m out`, `Moving to the start of the sweep`, `Moving to the end of the
+sweep`, `N things on the table to look at more closely`, the position of each cup and the shaker as it is refined, then for
 each color in the recipe its moves and `Pouring 0.56 of red: tipping N degrees
 for S s`, then `Mixing: 2 circles of 2 cm`. It ends with
 `No jobs left, shutting down.`
@@ -170,8 +172,8 @@ list and hands it to that job's handler. When the handler is done it calls
 
 | Job | What it does | Handler |
 | --- | --- | --- |
-| `Move(x, y, z, label, yaw=0.0, optional=False, quat=None)` | put `wrist_3_link` there, tool pointing down (`quat` tilts it, for pouring only) | `_move` |
-| `Look()` | hold still for a moment at a sweep stop | `_look` |
+| `Move(x, y, z, label, yaw=0.0, optional=False, quat=None, direct=False, speed=0.0)` | put `wrist_3_link` there, tool pointing down (`quat` tilts it, for pouring only). `direct` makes it one smooth move in joint space, with `speed` its top joint speed | `_move` |
+| `Look()` | hold still for a moment at each end of the sweep | `_look` |
 | `Wait(seconds, label)` | hold still for a time | `_wait` |
 | `Find()` | ask the vision node for the rough positions | `_find` |
 | `Refine(x, y)` | tell the vision node the camera is above (x, y), store its answer | `_refine` |
@@ -185,7 +187,8 @@ list and hands it to that job's handler. When the handler is done it calls
 
 Put it in the list where it should happen. There are four places:
 
-- `queue_sweep()`: runs once at startup. Sweep stops, then `Find()`.
+- `queue_sweep()`: runs once at startup. The move to the start of the swing,
+  the swing itself, then `Find()`.
 - `queue_refine()`: runs when the rough positions arrive. A `Move` and a
   `Refine` for each, then `StartRecipe()`.
 - `queue_recipe()`: runs once the cups are known. One `Ingredient` per color,
@@ -254,8 +257,11 @@ the real vision node code on synthetic camera images; pouring and mixing were
 not part of that check.
 
 - Recipe loading and validation, from the file or `custom_recipe`.
-- Single sweep pass, its height and stops worked out from the table size and
-  the camera intrinsics, tool pointing straight down.
+- Sweep as one swing of the base joint, its height, radius and angles worked
+  out from the table size and the camera intrinsics, tool pointing straight
+  down. It is one `direct` move with the base at 0.25 rad/s at most
+  (`SWEEP_PAN_SPEED`). With the placeholder table that is 82° in about 11 s,
+  with the camera 0.58 m above the table and 0.59 m out from the base.
 - Image relay to the vision node from the start of the sweep to the last
   closer look.
 - Find, then a closer look at each rough position, nearest first. Rough
@@ -294,7 +300,14 @@ not part of that check.
   `arm_executor` runs each as a straight line; one MoveIt cannot solve as a
   line is planned in joint space and the tool may tilt on the way.
 - If something is in the way of a carry, `arm_executor` plans it in joint
-  space instead, and the cup may tilt on the way.
+  space instead, and the cup may tilt on the way. The same goes for the
+  sweep: its images are then tilted and the vision node skips them, so the
+  sweep finds little or nothing.
+- The swing has to see the table from its nearest point to the base out to
+  its far corners, which is more than the table is deep. So the camera is
+  about 7 cm higher than it was when the sweep ran along the table, and
+  things look smaller in the sweep images.
+- The sweep has not been run on the robot.
 - The pour position has only been checked in a model: with the constants as
   they are the cup comes within 1.2 cm of the shaker's rim. `SHAKER_DIAMETER`,
   `SHAKER_HEIGHT`, `CUP_HEIGHT` and `CUP_LIP_DIAMETER` have to be right for
