@@ -11,12 +11,15 @@ moving and the vision node does the looking. A run goes:
    the planner tells the vision node, which answers with what is there (a cup
    color, or the shaker) and exactly where.
 4. **Recipe.** Each cup in the recipe is picked up by its lip, carried to the
-   shaker, poured and put back.
+   shaker, tipped to pour and put back.
+5. **Mix.** The shaker is picked up by its lip, swirled in small circles and
+   put back.
 
 Camera images are passed to the vision node all through steps 1 to 3.
 
-**Status: skeleton. It was written on a machine without ROS 2 and has never been
-built or run.**
+**Status: builds on the lab computers. Steps 1 to 3 have been checked against
+the real vision node without ROS, on synthetic camera images. See
+[Before the first run](#before-the-first-run).**
 
 ## Startup
 
@@ -36,7 +39,7 @@ lines (`grep -n source ~/.bashrc`).
 
 ```bash
 git clone <repo url> && cd eecs106a-final-fa26
-git checkout Kevin-Planning-Node     # until this branch is merged into main
+git checkout vision-pour-mix     # until this branch is merged into main
 ```
 
 **3. Build and source.** Run from the repository root, not from `src/`:
@@ -74,6 +77,13 @@ ros2 launch path_planning bringup.launch.py recipe:=B
 ```
 
 `recipe` is a name in [config/recipes.yaml](config/recipes.yaml) (A, B or C).
+Amounts go from 0 (none) to 1 (the whole cup). To give a recipe directly
+instead:
+
+```bash
+ros2 launch path_planning bringup.launch.py custom_recipe:="{red: 0.5, blue: 0.25}"
+```
+
 The launch file starts the RealSense, MoveIt with RViz, the wrist-to-camera
 transform, the vision node, `arm_executor` and `planner`. If any of them
 exits, the whole launch shuts down.
@@ -82,18 +92,28 @@ exits, the whole launch shuts down.
 `/joint_states`, `arm_executor`, the camera's `camera_info` and the camera
 transform are up. Then `Sweeping in N stops with the camera H m up`, a
 `Moving to ...` line per stop, `N things on the table to look at more
-closely`, the position of each cup and the shaker as it is refined, and the
-moves for each color in the recipe. It ends with `No jobs left, shutting down.`
+closely`, the position of each cup and the shaker as it is refined, then for
+each color in the recipe its moves and `Pouring 0.56 of red: tipping N degrees
+for S s`, then `Mixing: 2 circles of 2 cm`. It ends with
+`No jobs left, shutting down.`
 
-Before the first run:
+### Before the first run
 
-- **Vision:** the launch file expects a `vision_node` executable in the `vision`
-  package, which does not exist yet. Until it does, step 6 fails. To try the
-  sweep alone, remove `vision_node` from the list at the bottom of
-  [bringup.launch.py](launch/bringup.launch.py). The planner then sweeps and
-  stops with `/find_cups is not available`.
+- **Aligned depth:** by default the vision node finds the shaker in the
+  aligned depth image, which the launch file does not turn on. Until
+  `'align_depth.enable': 'true'` is added to the RealSense `launch_arguments`
+  in [bringup.launch.py](launch/bringup.launch.py), or `shaker_mode: fill` is
+  set in [vision_params.yaml](../vision/vision/vision_params.yaml), every run
+  ends with `The shaker was not found, nowhere to pour`.
+- **Colors:** the vision node only knows red, green and blue. Yellow is
+  skipped with `Recipe wants yellow but that cup was not found`. A purple cup
+  is labeled red and can be poured in place of the red one, so keep it off the
+  table. See the [vision README](../vision/README.md).
 - **Measurements:** the table, cup, shaker and gripper sizes at the top of
-  [planner_node.py](path_planning/planner_node.py) are placeholders.
+  [planner_node.py](path_planning/planner_node.py) are placeholders. The cup
+  and shaker heights there (0.10 and 0.18 m) disagree with
+  [vision_params.yaml](../vision/vision/vision_params.yaml) (0.12 and 0.165 m).
+- **Pouring:** `POUR_TABLE` (amount to tilt and hold time) is not calibrated.
 - **Gripper:** `arm_executor` assumes the gripper starts open. See the
   [execution README](../execution/README.md) if it starts closed, or to run
   `arm_executor` on its own.
@@ -110,6 +130,10 @@ Before the first run:
 | `/bartender/goto_pose` | action | calls | `bartender_interfaces/GoToPose`: a `PoseStamped` for `wrist_3_link` in `base_link`, done once the arm is within 1 cm |
 | `/bartender/open_gripper`, `/bartender/close_gripper` | service | calls | `std_srvs/Trigger` |
 | `/compute_ik`, `/compute_cartesian_path` | service | calls | MoveIt, to check a grasp can be solved before moving |
+| `/apply_planning_scene` | service | calls | MoveIt, once at startup, to add the table as a box |
+
+The actions shared with the vision node are described field by field in the
+[cup_interfaces README](../cup_interfaces/README.md).
 
 ## Adding jobs
 
@@ -120,14 +144,16 @@ list and hands it to that job's handler. When the handler is done it calls
 
 | Job | What it does | Handler |
 | --- | --- | --- |
-| `Move(x, y, z, label, yaw=0.0, optional=False)` | put `wrist_3_link` there, tool pointing down | `_move` |
+| `Move(x, y, z, label, yaw=0.0, optional=False, quat=None)` | put `wrist_3_link` there, tool pointing down (`quat` tilts it, for pouring only) | `_move` |
 | `Look()` | hold still for a moment at a sweep stop | `_look` |
+| `Wait(seconds, label)` | hold still for a time | `_wait` |
 | `Find()` | ask the vision node for the rough positions | `_find` |
 | `Refine(x, y)` | tell the vision node the camera is above (x, y), store its answer | `_refine` |
 | `StartRecipe()` | stop passing images on and queue the recipe | `_start_recipe` |
 | `Ingredient(color, amount)` | expands into the jobs for one cup | `_start_ingredient` |
 | `Grip(open=True)` | open or close the gripper | `_grip` |
-| `Pour(color, amount, toward)` | tilt the cup (stub) | `_pour` |
+| `Pour(color, amount, toward, wrist, yaw, pivot)` | expands into tilted `Move`s about the lip, a `Wait` and the way back | `_pour` |
+| `Mix()` | expands into the jobs that pick up, swirl and put back the shaker | `_mix` |
 
 ### Queue a job that already exists
 
@@ -136,8 +162,10 @@ Put it in the list where it should happen. There are four places:
 - `queue_sweep()`: runs once at startup. Sweep stops, then `Find()`.
 - `queue_refine()`: runs when the rough positions arrive. A `Move` and a
   `Refine` for each, then `StartRecipe()`.
-- `queue_recipe()`: runs once the cups are known. One `Ingredient` per color.
+- `queue_recipe()`: runs once the cups are known. One `Ingredient` per color,
+  then `Mix()`.
 - `plan_ingredient()`: returns the list of jobs for one cup, in order.
+- `plan_mix()`: returns the list of jobs for the shaker, in order.
 
 For example, to back the arm away after the last cup, at the end of
 `queue_recipe()` (the numbers are made up):
@@ -151,31 +179,30 @@ fingertips are `GRIPPER_LENGTH` below that.
 
 ### Add a new kind of job
 
-Four steps, shown for a `Mix` job:
+Four steps, shown for a made-up `Say` job that logs a line:
 
 ```python
 # 1. Describe it, next to the other jobs
 @dataclass
-class Mix:
-    """Swirl the shaker."""
+class Say:
+    """Log a line."""
 
-    seconds: float
+    text: str
 
 
 # 2. Write its handler in Planner. It must finish by calling execute_jobs().
-def _mix(self, job):
-    self.get_logger().info(f'Mixing for {job.seconds} s')
-    ...
+def _say(self, job):
+    self.get_logger().info(job.text)
     self.execute_jobs()
 
 
 # 3. Send it to the handler, in execute_jobs()
-elif isinstance(job, Mix):
-    self._mix(job)
+elif isinstance(job, Say):
+    self._say(job)
 
 
 # 4. Queue it, here at the end of queue_recipe()
-self.job_queue.append(Mix(seconds=5.0))
+self.job_queue.append(Say('Your drink is ready'))
 ```
 
 Rules for a handler:
@@ -185,20 +212,22 @@ Rules for a handler:
   starts something, call it from the callback that reports the result, as
   `_grip` does with `_on_gripped`.
 - **Do not sleep or wait in a loop.** Nothing else in the node runs meanwhile.
-  To wait for a time, copy `Look`: `_look` sets `self.current` and an end
-  time, and `_tick` calls `_finish_current()` once that time has passed. A new
-  timed job needs its own branch in `_tick`.
+  To wait for a time, queue a `Wait(seconds, label)`.
 - **To stop the run, call `self._give_up('reason')`** and return without
   calling `execute_jobs()`.
 - **To move the arm, queue `Move` jobs** instead of talking to `arm_executor`
-  directly. To run them now, put them at the front:
+  directly. To run them now, put them at the front, as `_pour` and `_mix` do:
   `self.job_queue = [Move(...), Move(...)] + self.job_queue`.
+- A `Move` that takes over 60 s (`MOVE_TIMEOUT_SEC`) is cancelled and the run
+  stops.
 
 ## Complete
 
-Written, with the logic checked in plain Python against faked ROS modules:
+Written. The sweep, find and refine steps were also run without ROS against
+the real vision node code on synthetic camera images; pouring and mixing were
+not part of that check.
 
-- Recipe loading and validation.
+- Recipe loading and validation, from the file or `custom_recipe`.
 - Single sweep pass, its height and stops worked out from the table size and
   the camera intrinsics, tool pointing straight down.
 - Image relay to the vision node from the start of the sweep to the last
@@ -209,14 +238,20 @@ Written, with the logic checked in plain Python against faked ROS modules:
 - Lip grasp: pick up at the lip furthest from the shaker, carry in a straight
   line, set the cup back. Falls back to the nearest lip, then skips the color,
   if MoveIt cannot solve the path.
+- Pouring: the cup is tipped about the point of its lip nearest the shaker in
+  15° steps, held, and tipped back. Tilt and hold time come from `POUR_TABLE`.
+- Mixing: the shaker is lifted 5 cm and moved round two 2 cm circles.
+- The table is added to the MoveIt planning scene at startup.
+- A move that takes over 60 s is cancelled and the run stops.
 - Launch file and the `cup_interfaces` actions.
 
 ## Incomplete
 
-- Pouring is a stub: the cup is carried to the shaker and back without tilting.
-- No mixing step.
-- The table is not in the MoveIt planning scene.
-- A move has no timeout: the planner waits for `arm_executor` to report that
-  the arm arrived or failed.
-- The tool is only guaranteed vertical at each stop, because `arm_executor`
-  plans in joint space between them. Straight lines are sent as 5 cm stops.
+- See [Before the first run](#before-the-first-run): aligned depth, colors,
+  measurements and the pour table.
+- Pouring is open loop: nothing measures how much came out.
+- A cup whose color the vision node gets wrong is poured as that color. The
+  planner keeps the first cup of each color it is told about.
+- Straight lines are sent as 5 cm stops. `arm_executor` runs each as a
+  straight line; a move over 25 cm, or one MoveIt cannot solve as a line, is
+  planned in joint space and the tool may tilt on the way.
