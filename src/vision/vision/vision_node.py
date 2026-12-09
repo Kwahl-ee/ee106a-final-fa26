@@ -177,6 +177,12 @@ class VisionNode(Node):
         # down and holding still
         self.max_tilt = math.radians(float(self.declare_parameter('max_tilt_deg', 8.0).value))
         self.max_speed = float(self.declare_parameter('max_speed', 0.03).value)  # m/s
+        # Where the camera was is normally looked up in TF at the image's own
+        # time stamp. If the camera's clock and the arm's clock disagree (the
+        # lookup fails with "extrapolation into the past/future"), set this to
+        # use the newest transform instead. That is only right while the arm
+        # is still, which the stillness check below makes sure of.
+        self.use_latest_tf = bool(self.declare_parameter('use_latest_tf', False).value)
         self.max_turn_rate = math.radians(
             float(self.declare_parameter('max_turn_rate_deg', 10.0).value))  # deg/s
 
@@ -293,15 +299,19 @@ class VisionNode(Node):
             self.get_logger().warn('No camera_info yet, skipping image', throttle_duration_sec=2.0)
             return
         stamp = Time.from_msg(msg.header.stamp)
-        pose = self.camera_pose(msg.header.frame_id, stamp)
+        # the time to ask TF about: when the image was taken, or the newest it has
+        when = self.latest_tf_time(msg.header.frame_id) if self.use_latest_tf else stamp
+        pose = self.camera_pose(msg.header.frame_id, when) if when is not None else None
         if pose is None:
             self.skipped['no tf'] += 1
             return
         if not looking_down(pose[1], self.max_tilt):
             self.skipped['tilted'] += 1
             return
-        before = self.camera_pose(msg.header.frame_id,
-                                  stamp - Duration(seconds=MOTION_CHECK_SEC), quiet=True)
+        before = None
+        if when.nanoseconds > MOTION_CHECK_SEC * 1e9:  # 0 if every transform is static
+            before = self.camera_pose(msg.header.frame_id,
+                                      when - Duration(seconds=MOTION_CHECK_SEC), quiet=True)
         if before is not None and not camera_still(
                 pose, before, self.max_speed * MOTION_CHECK_SEC,
                 self.max_turn_rate * MOTION_CHECK_SEC):
@@ -321,7 +331,9 @@ class VisionNode(Node):
 
         with self.lock:
             if self.refining is not None:
-                if stamp >= self.refine_since:  # taken after the arm stopped
+                # taken after the arm stopped (by arrival time if the stamps
+                # cannot be trusted)
+                if (self.get_clock().now() if self.use_latest_tf else stamp) >= self.refine_since:
                     self.refining.extend(found)
                     self.refine_images += 1
             else:
@@ -338,6 +350,16 @@ class VisionNode(Node):
             out.header = msg.header
             self.debug_pub.publish(out)
 
+    def latest_tf_time(self, frame):
+        """Return the time of the newest base_link -> `frame` transform, or None."""
+        try:
+            tf = self.tf_buffer.lookup_transform(BASE_FRAME, frame, Time())
+        except TransformException as error:
+            self.get_logger().warn(f'No {BASE_FRAME} -> {frame} at all: {error}',
+                                   throttle_duration_sec=2.0)
+            return None
+        return Time.from_msg(tf.header.stamp)
+
     def camera_pose(self, frame, when, quiet=False):
         """Return (origin, rotation matrix) of `frame` in base_link at `when`, or None."""
         try:
@@ -345,8 +367,10 @@ class VisionNode(Node):
                 BASE_FRAME, frame, when, timeout=Duration(seconds=0.05))
         except TransformException as error:
             if not quiet:
-                self.get_logger().warn(f'No {BASE_FRAME} -> {frame} for this image: {error}',
-                                       throttle_duration_sec=2.0)
+                self.get_logger().warn(
+                    f'No {BASE_FRAME} -> {frame} for this image: {error}. If this keeps '
+                    'coming with "extrapolation", the camera and arm clocks disagree: '
+                    'run with -p use_latest_tf:=true', throttle_duration_sec=2.0)
             return None
         t, q = tf.transform.translation, tf.transform.rotation
         return (np.array([t.x, t.y, t.z]),

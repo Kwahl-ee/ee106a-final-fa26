@@ -42,6 +42,11 @@ vision:
     max_rate_hz: 5.0             # images processed per second at most
     hsv_ranges_file: ''          # path to an hsv_ranges.yaml (see cup_vision_params.yaml)
 
+    # true: use the newest transform instead of the one at the image's time stamp.
+    # For when TF lookups fail with "extrapolation" because the camera's clock and
+    # the arm's clock disagree. Only right while the arm is still.
+    use_latest_tf: false
+
     # Only images with the camera this close to straight down and this still are used
     max_tilt_deg: 8.0
     max_speed: 0.03              # m/s
