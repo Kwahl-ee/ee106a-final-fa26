@@ -46,6 +46,9 @@ ros2 action send_goal /refine_cup cup_interfaces/action/RefineCup \
 
 `rqt_image_view /vision/debug_image` shows each detection drawn on the image.
 
+[TESTING.md](TESTING.md) has the full walk-through: these steps, moving the arm
+above the cups it reports, and what to check when nothing comes back.
+
 ## Interfaces
 
 The two actions, with their fields and the order of calls, are described in
