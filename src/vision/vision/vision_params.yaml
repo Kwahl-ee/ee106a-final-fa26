@@ -29,12 +29,14 @@ vision:
     shaker_diameter: 0.0         # top of the shaker in m, to reject other things (0 = any size)
     depth_topic: /camera/camera/aligned_depth_to_color/image_raw
     max_depth_lag_sec: 0.1       # depth must be this close in time to the color image
-    # The shaker is only looked for over this area (same as the planner's
-    # TABLE_CENTER / TABLE_SIZE) plus table_margin, so the floor past the table
-    # edge is never taken for it.
+    # Where things can be: the planner's search area (its TABLE_CENTER and
+    # TABLE_SIZE) plus table_margin (its SWEEP_MARGIN). Whatever the sweep sees
+    # outside it is dropped, so the floor, the edge of the table and things
+    # beside it are never taken for a cup or the shaker. MEASURE the table and
+    # set these and the planner's constants to match.
     table_center: [0.0, 0.55]
     table_size: [0.70, 0.40]
-    table_margin: 0.08
+    table_margin: 0.03
     snapshot_dir: /tmp           # ros2 service call /vision/save_snapshot std_srvs/srv/Trigger
 
     # MEASURE THESE on your cup (inside dimensions). They turn the size of the
@@ -45,6 +47,10 @@ vision:
     height_margin: 0.02
 
     min_blob_area: 1500          # pixels
+    # Beads lie inside a cup, so the circle around a bead blob cannot be wider
+    # than the inside of the rim (cup_inner_top_diameter) seen at the lip. A
+    # blob more than this fraction wider than that is not beads in a cup.
+    bead_size_slack: 0.15
     bead_close_px: 21            # joins the speckles of shiny beads into one disc
     bead_open_px: 9              # removes stray pixels
     max_rate_hz: 5.0             # images processed per second at most
@@ -60,7 +66,9 @@ vision:
     max_speed: 0.03              # m/s
     max_turn_rate_deg: 10.0      # deg/s
 
-    # /find_cups
+    # /find_cups. There is one cup of each color and one shaker, so of the
+    # places seen as the same thing only the one seen in the most images is
+    # reported; the others are logged as "left out".
     cluster_radius: 0.04         # detections closer than this are one thing
     min_observations: 3          # a thing must be seen in this many images
     response_delay_sec: 0.3      # wait for the last sweep images before answering

@@ -3,8 +3,9 @@
 Serves the two actions described in cup_interfaces/README.md:
 
   /find_cups   Sent once, when the planner's sweep over the table is over.
-               Answers with the rough position of everything seen in the sweep
-               images, cups and shaker alike.
+               Answers with the rough position of what was seen in the sweep
+               images: one place for each bead color and one for the shaker,
+               each the place seen as that in the most images.
   /refine_cup  Sent each time the arm has stopped with the camera straight
                above one of those rough positions. Answers with what is there
                (a bead color, or "shaker") and exactly where.
@@ -76,6 +77,10 @@ MOTION_CHECK_SEC = 0.1
 TABLE_MIN_IMAGES = 3
 TABLE_MAX_SPREAD = 0.01
 
+# A place is a cup if beads of one color were seen there in at least this
+# share of the images it was seen in. Otherwise it is the shaker.
+BEADS_SHARE = 0.3
+
 
 def bgr_to_msg(image, header):
     """Return a sensor_msgs/Image holding a BGR uint8 OpenCV image.
@@ -109,25 +114,62 @@ def looking_down(rotation, max_tilt):
     return rotation[2, 2] <= -math.cos(max_tilt)
 
 
-def rough_positions(detections, radius, min_seen):
-    """Merge sweep detections into one (x, y) per thing on the table.
+def thing_label(labels):
+    """Return what a group of detections in one place is, from {label: times seen}.
 
-    `detections` is a list of (x, y, label). The labels do not split things: the
-    planner only wants to know where to look more closely, and a cup seen as two
-    colors in two images is still one thing. Returns [(x, y, n_seen, labels)],
-    where labels maps each label to how often it was seen there. Things seen in
-    fewer than min_seen images are left out as noise.
+    Beads of a color are something we saw; "shaker" can just mean no beads
+    were seen there in that image. So the group is a cup of its most-seen
+    color if that color is in at least BEADS_SHARE of its detections, and the
+    shaker only if not.
     """
-    positions = []
-    for group in cluster(detections, radius):
-        if len(group) < min_seen:
-            continue
+    colors = {label: n for label, n in labels.items() if label != SHAKER_LABEL}
+    if not colors:
+        return SHAKER_LABEL
+    color = max(colors, key=colors.get)
+    if SHAKER_LABEL in labels and colors[color] < BEADS_SHARE * sum(labels.values()):
+        return SHAKER_LABEL
+    return color
+
+
+def in_box(x, y, box):
+    """True if (x, y) is inside box = (x_min, x_max, y_min, y_max), or there is no box."""
+    return box is None or (box[0] <= x <= box[1] and box[2] <= y <= box[3])
+
+
+def rough_positions(detections, radius, min_seen, box=None):
+    """Turn the sweep detections into one place for each color and one for the shaker.
+
+    `detections` is a list of (x, y, label). Detections outside `box`
+    (x_min, x_max, y_min, y_max) are off the table and are dropped first.
+    The rest are grouped by position whatever their labels, and each group
+    gets one label (see thing_label). There is one cup of each color and one
+    shaker, so of the groups with the same label only the one seen with that
+    label in the most images is kept: a second "shaker" is a reflection, the
+    edge of the table, or a cup whose beads were missed in a few images.
+
+    Returns (kept, dropped), each a list of (x, y, n_seen, labels, label):
+    n_seen is how often the group was seen as `label`, and labels maps every
+    label seen there to how often. Groups seen in fewer than min_seen images
+    are left out of both as noise.
+    """
+    things = []
+    for group in cluster([d for d in detections if in_box(d[0], d[1], box)], radius):
         labels = {}
         for p in group:
             labels[p[2]] = labels.get(p[2], 0) + 1
-        positions.append((float(np.median([p[0] for p in group])),
-                          float(np.median([p[1] for p in group])), len(group), labels))
-    return positions
+        label = thing_label(labels)
+        agreed = [p for p in group if p[2] == label]
+        if len(agreed) < min_seen:
+            continue
+        things.append((float(np.median([p[0] for p in agreed])),
+                       float(np.median([p[1] for p in agreed])), len(agreed), labels, label))
+
+    things.sort(key=lambda thing: thing[2], reverse=True)  # most seen first
+    kept, dropped = [], []
+    for thing in things:
+        taken = any(other[4] == thing[4] for other in kept)
+        (dropped if taken else kept).append(thing)
+    return kept, dropped
 
 
 def refine_answer(detections, rough, search_radius, cluster_radius, detector):
@@ -136,8 +178,8 @@ def refine_answer(detections, rough, search_radius, cluster_radius, detector):
     `detections` is a list of (x, y, label). Returns (found, label, (x, y, z)).
     The thing is the group of detections nearest `rough` among the groups seen
     at least half as often as the most-seen one (so a one-off false detection
-    does not win just by being near). Its label is the one most of its
-    detections agree on, and its position is the median of those.
+    does not win just by being near). Its label comes from thing_label, and
+    its position is the median of the detections with that label.
     """
     near = [d for d in detections if math.hypot(d[0] - rough[0], d[1] - rough[1]) <= search_radius]
     if not near:
@@ -151,8 +193,10 @@ def refine_answer(detections, rough, search_radius, cluster_radius, detector):
                           float(np.median([p[1] for p in group])) - rough[1])
 
     group = min(candidates, key=distance)
-    labels = [p[2] for p in group]
-    label = max(set(labels), key=labels.count)
+    labels = {}
+    for p in group:
+        labels[p[2]] = labels.get(p[2], 0) + 1
+    label = thing_label(labels)
     agreed = [p for p in group if p[2] == label]
     x = float(np.median([p[0] for p in agreed]))
     y = float(np.median([p[1] for p in agreed]))
@@ -175,6 +219,8 @@ class VisionNode(Node):
 
         # Image processing
         min_blob_area = int(self.declare_parameter('min_blob_area', 1500).value)
+        # A bead blob this fraction wider than the inside of a cup's rim is not in a cup
+        bead_size_slack = float(self.declare_parameter('bead_size_slack', 0.15).value)
         bead_close_px = int(self.declare_parameter('bead_close_px', 21).value)
         bead_open_px = int(self.declare_parameter('bead_open_px', 9).value)
         self.max_rate_hz = float(self.declare_parameter('max_rate_hz', 5.0).value)
@@ -203,13 +249,15 @@ class VisionNode(Node):
         depth_topic = self.declare_parameter('depth_topic', DEFAULT_DEPTH_TOPIC).value
         # A depth image must be this close in time to the color image to be used
         self.max_depth_lag = float(self.declare_parameter('max_depth_lag_sec', 0.1).value)
-        # Where the shaker can be: the planner's search area (TABLE_CENTER,
-        # TABLE_SIZE) plus a margin. Depth points outside it are ignored.
+        # Where things can be: the planner's search area (TABLE_CENTER,
+        # TABLE_SIZE) plus a margin. Sweep detections outside it are dropped,
+        # and so are depth points when looking for the shaker.
         center = [float(c) for c in self.declare_parameter('table_center', [0.0, 0.55]).value]
         size = [float(c) for c in self.declare_parameter('table_size', [0.70, 0.40]).value]
-        margin = float(self.declare_parameter('table_margin', 0.08).value)
+        margin = float(self.declare_parameter('table_margin', 0.03).value)
         table_box = (center[0] - size[0] / 2 - margin, center[0] + size[0] / 2 + margin,
                      center[1] - size[1] / 2 - margin, center[1] + size[1] / 2 + margin)
+        self.table_box = table_box
         # /vision/save_snapshot writes the next usable image here
         self.snapshot_dir = self.declare_parameter('snapshot_dir', '/tmp').value
 
@@ -256,7 +304,7 @@ class VisionNode(Node):
             height_margin=height_margin, min_blob_area=min_blob_area,
             bead_close_px=bead_close_px, bead_open_px=bead_open_px,
             shaker_mode=shaker_mode, shaker_diameter=shaker_diameter, table_box=table_box,
-            min_thing_area=min_thing_area)
+            min_thing_area=min_thing_area, bead_size_slack=bead_size_slack)
 
         self.bridge = CvBridge()
         self.lock = threading.Lock()
@@ -470,7 +518,9 @@ class VisionNode(Node):
         time.sleep(self.response_delay)  # let the last images of the sweep get processed
         with self.lock:
             detections, self.sweep = self.sweep, []
-        positions = rough_positions(detections, self.cluster_radius, self.min_observations)
+        positions, dropped = rough_positions(
+            detections, self.cluster_radius, self.min_observations, self.table_box)
+        off_table = sum(1 for d in detections if not in_box(d[0], d[1], self.table_box))
 
         # The planner takes the table height from this answer, so it must not
         # change afterwards. If it was not measured, go back to the parameter,
@@ -480,7 +530,7 @@ class VisionNode(Node):
             self.detector.table_z = self.table_param
 
         result = FindCups.Result()
-        result.positions = [Point(x=x, y=y, z=0.0) for x, y, _, _ in positions]
+        result.positions = [Point(x=x, y=y, z=0.0) for x, y, *_ in positions]
         result.table_z = float(self.detector.table_z)
         result.table_measured = self.table_measured
         if self.table_measured:
@@ -490,10 +540,15 @@ class VisionNode(Node):
             self.get_logger().warn(f'Find: table height not measured, using table_z = '
                                    f'{result.table_z:.3f} m')
         self.get_logger().info(
-            f'Find: {len(detections)} detections in the sweep, {len(positions)} things '
-            f'seen in at least {self.min_observations} images:')
-        for x, y, seen, labels in positions:
-            self.get_logger().info(f'  ({x:.3f}, {y:.3f}) seen {seen} times as {labels}')
+            f'Find: {len(detections)} detections in the sweep ({off_table} off the table), '
+            f'{len(positions)} things seen in at least {self.min_observations} images:')
+        for x, y, seen, labels, label in positions:
+            self.get_logger().info(
+                f'  {label} at ({x:.3f}, {y:.3f}), seen {seen} times (all labels: {labels})')
+        for x, y, seen, labels, label in dropped:
+            self.get_logger().warn(
+                f'  left out: another {label} at ({x:.3f}, {y:.3f}), seen only {seen} times '
+                f'(all labels: {labels})')
         goal_handle.succeed()
         return result
 
