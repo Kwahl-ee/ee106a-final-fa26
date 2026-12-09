@@ -477,6 +477,9 @@ def main(args=None):
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
+        # let callbacks that are still running finish before the node goes away,
+        # or they fail with "cannot use Destroyable because destruction was requested"
+        executor.shutdown(timeout_sec=2.0)
         node.destroy_node()
         rclpy.try_shutdown()
 
