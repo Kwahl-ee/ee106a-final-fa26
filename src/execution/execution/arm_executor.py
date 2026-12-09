@@ -14,7 +14,9 @@ smooth move with every joint turning steadily from where it is to where it has
 to be (see joint_path.py). It is checked against the planning scene first, and
 if something is in the way the move is planned as above. A direct move between
 two poses that differ only by a turn about the base turns the base joint alone,
-which is how the planner sweeps the camera over the table.
+which is how the planner sweeps the camera over the table. A direct move can
+also be given poses to pass through without stopping, which is how the planner
+swirls the shaker.
 """
 import math
 import threading
@@ -35,7 +37,7 @@ from tf2_ros import Buffer, TransformException, TransformListener
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 from execution.ik import IKPlanner
-from execution.joint_path import states_to_check, timed_path
+from execution.joint_path import segment_lengths, states_to_check, timed_path
 
 BASE_FRAME = 'base_link'
 WRIST_FRAME = 'wrist_3_link'
@@ -44,6 +46,10 @@ ARM_JOINTS = ['shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
               'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint']
 PAN_JOINT = 'shoulder_pan_joint'
 DIRECT_CHECK_STEP = 0.05  # a direct move is checked for collisions every this many radians
+# Between two poses in a row of a move with via poses no joint should turn
+# more than this (rad). More means the IK jumped to another way of reaching
+# the pose, and the arm would flip over on the way.
+VIA_MAX_STEP = 0.5
 GRIPPER_SETTLE_SEC = 1.0  # the toggle service returns before the fingers finish moving
 ARM_SETTLE_SEC = 2.0      # the controller can report done just before the arm stops
 
@@ -168,6 +174,11 @@ class ArmExecutor(Node):
         self.max_joint_accel = self.get_parameter('max_joint_accel').value
         self.declare_parameter('direct_max_turn', 2.0)
         self.direct_max_turn = self.get_parameter('direct_max_turn').value
+        # A goal may ask for its own top speed and acceleration, up to these
+        self.declare_parameter('joint_speed_limit', 1.5)
+        self.joint_speed_limit = self.get_parameter('joint_speed_limit').value
+        self.declare_parameter('joint_accel_limit', 4.0)
+        self.joint_accel_limit = self.get_parameter('joint_accel_limit').value
 
         self.active_goal = None  # the GoToPose goal being run, so it can be cancelled
 
@@ -210,21 +221,29 @@ class ArmExecutor(Node):
     # -----------------------------------------------------------
     # Motion
     # -----------------------------------------------------------
-    def move_to_pose(self, x, y, z, qx=0.0, qy=1.0, qz=0.0, qw=0.0, direct=False, speed=0.0):
+    def move_to_pose(self, x, y, z, qx=0.0, qy=1.0, qz=0.0, qw=0.0, direct=False, speed=0.0,
+                     accel=0.0, via=()):
         """Plan and execute a move of wrist_3_link to a pose in base_link.
 
         With `direct`, go in a straight line in joint space if nothing is in
-        the way of one, and only otherwise plan as usual. `speed` is the top
-        joint speed of a direct move in rad/s, if it is under max_joint_speed.
+        the way of one, and only otherwise plan as usual. `speed` (rad/s) and
+        `accel` (rad/s^2) are the most any joint does in a direct move; 0
+        means max_joint_speed and max_joint_accel. `via` is a list of
+        (x, y, z, qx, qy, qz, qw) poses for a direct move to pass through
+        without stopping; with those, the move fails if it cannot be direct.
         """
         with self.busy:
             if not self._wait_for_joint_state():
                 return False
             if direct:
-                traj = self._direct_trajectory(x, y, z, qx, qy, qz, qw, speed)
+                traj = self._direct_trajectory((x, y, z, qx, qy, qz, qw), via, speed, accel)
                 if traj is not None:
-                    self.get_logger().info('Moving in a straight line in joint space')
+                    self.get_logger().info(
+                        f'Moving in one go through {len(via)} poses' if via
+                        else 'Moving in a straight line in joint space')
                     return self._execute_joint_trajectory(traj)
+                if via:
+                    return False
             start = self._wrist_position()
             if start is not None and math.dist(start, (x, y, z)) <= self.straight_line_max:
                 traj, fraction = self.ik_planner.plan_straight_line(
@@ -242,33 +261,58 @@ class ArmExecutor(Node):
                 return False
             return self._plan_and_execute(target)
 
-    def _direct_trajectory(self, x, y, z, qx, qy, qz, qw, speed=0.0):
-        """Return the straight line in joint space to the pose, or None if it cannot be used."""
+    def _direct_trajectory(self, pose, via=(), speed=0.0, accel=0.0):
+        """Return the direct move to `pose` through the `via` poses, or None if there is none.
+
+        Each pose is (x, y, z, qx, qy, qz, qw). The move is the straight line
+        in joint space to `pose`, or with via poses the smooth curve through
+        the joint angles of each of them in turn.
+        """
         start = arm_positions(self.joint_state)
-        target = self.ik_planner.compute_ik(self._turned_seed(x, y), x, y, z, qx, qy, qz, qw)
-        end = arm_positions(target) if target is not None else None
-        if start is None or end is None:
-            self.get_logger().warn('No joint angles for a direct move, planning the usual way')
+        if start is None:
+            self.get_logger().warn('The arm joints are not all in /joint_states')
             return None
-        knots = [start, end]
-        pan = ARM_JOINTS.index(PAN_JOINT)
-        base_turn = abs(end[pan] - start[pan])
-        turn = max(abs(b - a) for i, (a, b) in enumerate(zip(start, end)) if i != pan)
-        if turn > self.direct_max_turn or base_turn > math.pi:
-            self.get_logger().warn(
-                f'A direct move would turn the base {base_turn:.2f} rad and another joint '
-                f'{turn:.2f} rad (direct_max_turn = {self.direct_max_turn:.2f}): planning the '
-                'usual way')
-            return None
+        knots = [start]
+        seed = self._turned_seed(*(via[0] if via else pose)[:2])
+        for waypoint in [*via, pose]:
+            # each one starts from the answer for the one before, so they stay together
+            seed = self.ik_planner.compute_ik(seed, *waypoint)
+            angles = arm_positions(seed) if seed is not None else None
+            if angles is None:
+                x, y, z = waypoint[:3]
+                self.get_logger().warn(
+                    f'No IK solution at ({x:.3f}, {y:.3f}, {z:.3f}) for a direct move')
+                return None
+            knots.append(angles)
+
+        if via:
+            step = max(segment_lengths(knots))
+            if step > VIA_MAX_STEP:
+                self.get_logger().warn(
+                    f'A joint would turn {step:.2f} rad between two poses of this move, the arm '
+                    'would flip over on the way')
+                return None
+        else:
+            pan = ARM_JOINTS.index(PAN_JOINT)
+            base_turn = abs(knots[1][pan] - start[pan])
+            turn = max(abs(b - a) for i, (a, b) in enumerate(zip(start, knots[1])) if i != pan)
+            if turn > self.direct_max_turn or base_turn > math.pi:
+                self.get_logger().warn(
+                    f'A direct move would turn the base {base_turn:.2f} rad and another joint '
+                    f'{turn:.2f} rad (direct_max_turn = {self.direct_max_turn:.2f}): planning '
+                    'the usual way')
+                return None
+
         states = states_to_check(knots, DIRECT_CHECK_STEP)
         blocked = self.ik_planner.first_blocked(ARM_JOINTS, states)
         if blocked is not None:
             self.get_logger().warn(
                 f'Something is in the way {blocked / max(len(states) - 1, 1):.0%} along the '
-                'direct move, planning the usual way')
+                'direct move' + ('' if via else ', planning the usual way'))
             return None
-        top_speed = min(speed, self.max_joint_speed) if speed > 0.0 else self.max_joint_speed
-        return joint_line_trajectory(knots, top_speed, self.max_joint_accel)
+        top_speed = min(speed, self.joint_speed_limit) if speed > 0.0 else self.max_joint_speed
+        top_accel = min(accel, self.joint_accel_limit) if accel > 0.0 else self.max_joint_accel
+        return joint_line_trajectory(knots, top_speed, top_accel)
 
     def _turned_seed(self, x, y):
         """Return the joint state to start the IK for a direct move to (x, y, ...) from.
@@ -378,9 +422,8 @@ class ArmExecutor(Node):
         result = GoToPose.Result()
         self.active_goal = goal_handle
         try:
-            request = goal_handle.request
             result.success, result.distance, result.message = self._goto_pose(
-                request.pose, request.direct, request.max_joint_speed)
+                goal_handle.request)
         finally:
             self.active_goal = None
         if goal_handle.is_cancel_requested:
@@ -393,13 +436,22 @@ class ArmExecutor(Node):
             goal_handle.abort()
         return result
 
-    def _goto_pose(self, target, direct=False, speed=0.0):
-        """Move to a PoseStamped. Returns (arrived, meters from the pose, message)."""
+    def _goto_pose(self, request):
+        """Run a GoToPose goal. Returns (arrived, meters from the pose, message)."""
+        target = request.pose
         if target.header.frame_id not in ('', BASE_FRAME):
             return False, math.nan, f'Goal is in {target.header.frame_id}, expected {BASE_FRAME}'
+        if request.via and not request.direct:
+            return False, math.nan, 'Only a direct move can have via poses'
 
-        p, q = target.pose.position, target.pose.orientation
-        if not self.move_to_pose(p.x, p.y, p.z, q.x, q.y, q.z, q.w, direct=direct, speed=speed):
+        def flat(pose):
+            p, q = pose.position, pose.orientation
+            return (p.x, p.y, p.z, q.x, q.y, q.z, q.w)
+
+        p = target.pose.position
+        if not self.move_to_pose(
+                *flat(target.pose), direct=request.direct, speed=request.max_joint_speed,
+                accel=request.max_joint_accel, via=[flat(pose) for pose in request.via]):
             return False, math.nan, 'Could not solve or run the move'
 
         distance = self._settle((p.x, p.y, p.z))

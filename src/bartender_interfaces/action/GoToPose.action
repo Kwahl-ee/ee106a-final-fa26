@@ -10,9 +10,17 @@ geometry_msgs/PoseStamped pose
 # points straight down at both ends points straight down all the way. Planned
 # as for false if something is in the way.
 bool direct
-# Top speed of any joint during a direct move, in rad/s. 0 (the default) or
-# anything over the executor's max_joint_speed means the executor's own limit.
+# Top speed (rad/s) and hardest speeding up (rad/s^2) of any joint during a
+# direct move. 0 (the default) means the executor's own max_joint_speed and
+# max_joint_accel. Anything over its joint_speed_limit or joint_accel_limit
+# is cut down to that.
 float64 max_joint_speed
+float64 max_joint_accel
+# Poses to pass through on the way, in order, without stopping. Only for a
+# direct move, which then follows a smooth curve through them all in joint
+# space and stops once, at `pose`. If that cannot be done the goal fails and
+# the arm does not move.
+geometry_msgs/Pose[] via
 ---
 # success is true once the arm has stopped with wrist_3_link within the
 # executor's arrive_tolerance (1 cm unless changed) of the pose.
