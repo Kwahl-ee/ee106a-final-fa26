@@ -13,7 +13,11 @@ vision:
     # (between halfway from cup lip to shaker top, and 4 cm above the shaker top),
     # in the aligned depth image. Launch the camera with align_depth.enable:=true.
     # 'hsv' = by color, which needs a 'shaker' entry in the HSV ranges.
+    # 'fill' = no depth needed. One HSV range (the 'rims' entry, default H 80-100,
+    # S >= 44, V >= 87) catches the cups' rims and the shaker's top but not the
+    # beads; the shaker is the circle that is filled in and has no beads inside.
     shaker_mode: depth
+    shaker_min_fill: 0.8         # 'fill' only: the top must cover this much of its circle
     shaker_diameter: 0.0         # top of the shaker in m, to reject other things (0 = any size)
     depth_topic: /camera/camera/aligned_depth_to_color/image_raw
     max_depth_lag_sec: 0.1       # depth must be this close in time to the color image

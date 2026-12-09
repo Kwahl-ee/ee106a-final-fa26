@@ -14,7 +14,8 @@ For each image we look up where the camera was in TF at the image's own stamp,
 then find every bead disc in it (see detection.py) and cast their middles onto
 the right plane to get (x, y) in base_link. The shaker is found in the aligned
 depth image instead: it is the round patch of points standing higher than the
-cups (shaker_mode:=hsv goes back to finding it by color).
+cups (shaker_mode:=hsv goes back to finding it by color, and shaker_mode:=fill
+finds it without depth, as the filled-in circle among the cups' rims).
 
 Only images taken with the camera close to straight down and not moving are
 used: between stops the arm may be moving and tilted, which would blur the
@@ -152,8 +153,11 @@ class VisionNode(Node):
             'camera_info_topic', DEFAULT_CAMERA_INFO_TOPIC).value
 
         # Shaker: 'depth' finds it as the round patch of points higher than any
-        # cup; 'hsv' finds it by color like the beads
+        # cup; 'hsv' finds it by color like the beads; 'fill' finds it as the
+        # filled-in circle among the cups' rims, with no depth image
         shaker_mode = str(self.declare_parameter('shaker_mode', 'depth').value)
+        # 'fill' only: the shaker's top must cover this much of its circle
+        shaker_min_fill = float(self.declare_parameter('shaker_min_fill', 0.8).value)
         # Shaker top diameter in meters to check the patch against (0 = any size)
         shaker_diameter = float(self.declare_parameter('shaker_diameter', 0.0).value)
         depth_topic = self.declare_parameter('depth_topic', DEFAULT_DEPTH_TOPIC).value
@@ -196,15 +200,17 @@ class VisionNode(Node):
                 ranges.update(yaml.safe_load(f) or {})
         if shaker_mode == 'hsv' and SHAKER_LABEL not in ranges:
             self.get_logger().error('No HSV range for the shaker: it will never be found')
-        elif shaker_mode not in ('hsv', 'depth'):
-            self.get_logger().error(f'shaker_mode must be depth or hsv, not {shaker_mode}')
+        elif shaker_mode not in ('hsv', 'depth', 'fill'):
+            self.get_logger().error(
+                f'shaker_mode must be depth, hsv or fill, not {shaker_mode}')
 
         self.detector = Detector(
             ranges, table_z=table_z, cup_height=cup_height, shaker_height=shaker_height,
             d_top=d_top, d_bottom=d_bottom, floor_thickness=floor_thickness,
             height_margin=height_margin, min_blob_area=min_blob_area,
             bead_close_px=bead_close_px, bead_open_px=bead_open_px,
-            shaker_mode=shaker_mode, shaker_diameter=shaker_diameter, table_box=table_box)
+            shaker_mode=shaker_mode, shaker_diameter=shaker_diameter, table_box=table_box,
+            shaker_min_fill=shaker_min_fill)
 
         self.bridge = CvBridge()
         self.lock = threading.Lock()
