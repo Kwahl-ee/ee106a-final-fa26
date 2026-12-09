@@ -1,0 +1,17 @@
+# pip-installable Python deps (non-ROS).
+# ROS packages (rclpy, cv_bridge, tf2_ros, moveit_msgs, ...) come from
+# ROS 2 Humble via apt/rosdep, not pip:
+#   rosdep install --from-paths src --ignore-src -r -y
+#
+# On the lab machines these are already satisfied by the apt packages
+# (python3-numpy, python3-opencv, python3-scipy, python3-yaml).
+
+# numpy 2.x breaks Humble's cv_bridge (built against numpy 1.x)
+numpy>=1.21,<2
+scipy>=1.8
+# opencv-python >=4.12 requires numpy 2; non-headless for hsv_tuner GUI
+opencv-python>=4.5,<4.12
+PyYAML>=5.4
+
+# tests
+pytest>=6.2
