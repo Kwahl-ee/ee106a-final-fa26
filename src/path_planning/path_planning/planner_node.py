@@ -1,8 +1,9 @@
 """Planner: sweep the table, find the cups and the shaker, then run a recipe.
 
 What happens, in order:
-  1. Sweep. The wrist camera makes one pass over the table from left to right,
-     looking straight down, high enough that the pass takes in the whole table.
+  1. Sweep. The base joint swings the wrist camera over the table in one
+     move, from left to right, without stopping. The camera looks straight
+     down from high enough that the swing takes in the whole table.
   2. Find. We ask the vision node roughly where everything on the table is.
   3. Refine. The camera goes straight above each of those places in turn. Each
      time it gets there we tell the vision node, which answers with what is
@@ -44,7 +45,8 @@ from path_planning.moveit_check import MoveItCheck
 
 # ---------------------------------------------------------------------------
 # The table, in the base_link frame, in meters. Placeholders: measure these!
-# The sweep runs along x, from the low-x edge to the high-x edge.
+# The sweep swings about the base from the low-x side to the high-x side, so
+# the table must not reach over the base: (0, 0) has to be outside it.
 # ---------------------------------------------------------------------------
 TABLE_CENTER = (0.0, 0.55)  # (x, y) of the middle of the area to search
 TABLE_SIZE = (0.70, 0.40)   # (x length, y length) of the area to search
@@ -65,15 +67,19 @@ SHAKER_DIAMETER = 0.09   # across the top of the shaker
 SHAKER_HEIGHT = 0.18     # from the table to the top of the shaker
 
 # ---------------------------------------------------------------------------
-# Looking at the table. How high the sweep runs and where it stops are worked
-# out from the table size and the camera's intrinsics, not set here.
+# Looking at the table. How high the sweep runs, how far from the base and
+# between which angles are worked out from the table size and the camera's
+# intrinsics, not set here.
 # ---------------------------------------------------------------------------
-# Slack for the arm stopping up to a centimeter off and the camera mount being
-# a little out. The sweep takes in the table plus this much on every side, and
-# neighbouring images share a strip this much wider than the widest thing on
-# the table, so everything is whole in at least one image.
+# Slack for the arm being up to a centimeter off and the camera mount being a
+# little out. The sweep takes in the table plus this much on every side.
 SWEEP_MARGIN = 0.03
-LOOK_SEC = 1.0        # hold still this long at each sweep stop
+# Top speed of the base joint during the sweep, in rad/s. Slower gives the
+# vision node more and sharper images of each thing. The vision node only
+# uses sweep images taken slower than its sweep_max_speed and
+# sweep_max_turn_rate_deg, so raise those too if you raise this.
+SWEEP_PAN_SPEED = 0.25
+LOOK_SEC = 1.0        # hold still this long at each end of the sweep
 REFINE_HEIGHT = 0.40  # how high the camera is above the table for the closer look
 
 # ---------------------------------------------------------------------------
@@ -168,6 +174,7 @@ class Move:
     # True: one smooth move, a straight line in joint space, instead of a
     # straight line of the wrist. The tool stays pointing down on the way.
     direct: bool = False
+    speed: float = 0.0      # top joint speed of a direct move in rad/s, 0 = the executor's own
 
 
 @dataclass
@@ -323,20 +330,34 @@ def tilted_pose(wrist, yaw, pivot, toward, angle):
     return position, quat
 
 
-def sweep_stops(length, seen_length, shared):
-    """Return evenly spaced camera stops along one side of the table, from its edge.
+def sweep_arc(center, size, margin):
+    """Return how the table lies around the base: (near, far, first, last).
 
-    One image covers `seen_length` of that side. The first and last images sit
-    flush with the table edges, and neighbours share at least `shared` meters.
+    The table is the box of `size` (x, y lengths) about `center`, plus
+    `margin` on every side. near and far are how close to the base axis it
+    comes and how far from it it reaches, in meters. first and last are each
+    (angle, distance) of the corner the base has to turn furthest to at the
+    start of a left-to-right swing and at its end, the angle in radians from
+    the base_link x axis.
     """
-    if length <= seen_length:
-        return [length / 2.0]
-    if seen_length <= shared:
-        raise ValueError(f'One image covers {seen_length:.2f} m along the sweep but '
-                         f'neighbours must share {shared:.2f} m')
-    count = math.ceil((length - seen_length) / (seen_length - shared)) + 1
-    step = (length - seen_length) / (count - 1)
-    return [seen_length / 2.0 + i * step for i in range(count)]
+    x_min, x_max = center[0] - size[0] / 2.0 - margin, center[0] + size[0] / 2.0 + margin
+    y_min, y_max = center[1] - size[1] / 2.0 - margin, center[1] + size[1] / 2.0 + margin
+    if x_min <= 0.0 <= x_max and y_min <= 0.0 <= y_max:
+        raise ValueError('The table reaches over the base, the sweep cannot swing round it')
+    corners = [(x, y) for x in (x_min, x_max) for y in (y_min, y_max)]
+    # the point of the box nearest the base axis
+    near = math.hypot(min(max(0.0, x_min), x_max), min(max(0.0, y_min), y_max))
+    far = max(math.hypot(x, y) for x, y in corners)
+    # angles measured from the middle of the table, so they do not wrap at +-180 degrees
+    middle = math.atan2(center[1], center[0])
+
+    def turn(corner):
+        angle = math.atan2(corner[1], corner[0]) - middle
+        return (angle + math.pi) % (2.0 * math.pi) - math.pi
+
+    first, last = max(corners, key=turn), min(corners, key=turn)
+    return (near, far, (middle + turn(first), math.hypot(*first)),
+            (middle + turn(last), math.hypot(*last)))
 
 
 def line_points(start, end):
@@ -379,11 +400,13 @@ class Planner(Node):
         self.shaker = None  # Point
 
         # Worked out from the camera's intrinsics and its mount, once both are known
-        self.sweep_yaw = 0.0       # tool turn that lays the image's long side across the sweep
+        # Tool turn that lays the image's long side along y, which is the way
+        # out from the base when the camera is on the y axis
+        self.sweep_yaw = 0.0
         self.camera_mount = None   # (x, y, z) of the lens in the wrist_3_link frame
-        self.tan_across = None     # tan of half the field of view across the sweep
-        self.tan_along = None      # and along it
-        self.sweep_end = None      # (x, y) of the camera at the last sweep stop
+        self.tan_across = None     # tan of half the field of view out from the base
+        self.tan_along = None      # and round the base, the way the sweep goes
+        self.sweep_end = None      # (x, y) of the camera at the end of the sweep
 
         self.job_queue = []
         self.started = False
@@ -506,14 +529,15 @@ class Planner(Node):
         tan_x = min(cx, info.width - cx) / fx
         tan_y = min(cy, info.height - cy) / fy
 
-        # Does the image's x axis run along the sweep when the tool is not turned?
+        # Does the image's x axis run along x when the tool is not turned? On the
+        # y axis, x is the way the sweep goes and y the way out from the base.
         wrist_to_camera = Rotation.from_quat([q.x, q.y, q.z, q.w])
         image_x = (Rotation.from_quat(tool_down_quat()) * wrist_to_camera).apply([1.0, 0.0, 0.0])
         image_x_along_sweep = abs(image_x[0]) >= abs(image_x[1])
 
-        # The wider side of the image should lie across the sweep: the camera
-        # can then be lower and still take in the table. Turn the tool a
-        # quarter turn if it does not already.
+        # The wider side of the image should point out from the base, across
+        # the sweep: the camera can then be lower and still take in the table.
+        # Turn the tool a quarter turn if it does not already.
         wider_is_x = tan_x >= tan_y
         self.sweep_yaw = math.pi / 2.0 if wider_is_x == image_x_along_sweep else 0.0
         self.tan_across, self.tan_along = max(tan_x, tan_y), min(tan_x, tan_y)
@@ -524,34 +548,54 @@ class Planner(Node):
     # Filling the job queue
     # -----------------------------------------------------------------------
     def queue_sweep(self):
-        """Queue one pass of camera stops along x that takes in the whole table."""
-        # How far the lens has to be from the tops of the tallest things for
-        # one image to span the table from front to back. Measured at the
-        # tops, not at the table: they are closer to the camera, so less of
-        # them fits in an image.
-        distance = (TABLE_SIZE[1] + 2.0 * SWEEP_MARGIN) / (2.0 * self.tan_across)
-        camera_z = self.table_z + max(CUP_HEIGHT, SHAKER_HEIGHT) + distance
+        """Queue one swing of the base that carries the camera over the whole table.
 
-        # Where to stop along the way. Neighbouring images share a strip wider
-        # than anything on the table, so a cup cut off by the edge of one
-        # image is whole in the next.
-        seen = 2.0 * distance * self.tan_along
-        shared = max(CUP_LIP_DIAMETER, SHAKER_DIAMETER) + SWEEP_MARGIN
-        length = TABLE_SIZE[0] + 2.0 * SWEEP_MARGIN
-        x_start = TABLE_CENTER[0] - length / 2.0
-        xs = [x_start + stop for stop in sweep_stops(length, seen, shared)]
-        y = TABLE_CENTER[1]
+        The camera looks straight down from a fixed distance out from the
+        base, with the long side of the image pointing out from the base. As
+        the base joint turns, what the camera sees sweeps out a ring around
+        the base, and the ring is made wide enough to hold the table.
+        """
+        near, far, first, last = sweep_arc(TABLE_CENTER, TABLE_SIZE, SWEEP_MARGIN)
+
+        # How far the lens has to be from the tops of the tallest things for
+        # one image to span the table from its nearest point to the base to
+        # its furthest. Measured at the tops, not at the table: they are
+        # closer to the camera, so less of them fits in an image.
+        distance = (far - near) / (2.0 * self.tan_across)
+        camera_z = self.table_z + max(CUP_HEIGHT, SHAKER_HEIGHT) + distance
+        radius = (near + far) / 2.0
+
+        # The base need not turn all the way to the corners of the table: an
+        # image reaches this far round the base to either side of its middle,
+        # and a thing that far round is still whole in it.
+        reach = distance * self.tan_along - max(CUP_LIP_DIAMETER, SHAKER_DIAMETER) / 2.0 \
+            - SWEEP_MARGIN
+        start = first[0] - math.asin(min(1.0, max(0.0, reach) / first[1]))
+        end = last[0] + math.asin(min(1.0, max(0.0, reach) / last[1]))
+        if start < end:  # one image takes in the whole table
+            start = end = (start + end) / 2.0
         self.get_logger().info(
-            f'Sweeping in {len(xs)} stops with the camera {camera_z - self.table_z:.2f} m up')
+            f'Sweeping the base {math.degrees(start - end):.0f} degrees with the camera '
+            f'{camera_z - self.table_z:.2f} m up and {radius:.2f} m out')
+
+        def camera_at(angle, label, **kwargs):
+            # the image's long side points along y when the camera is on the y axis
+            # and the tool is turned by sweep_yaw, so turn the tool with the base
+            return self._camera_move(
+                radius * math.cos(angle), radius * math.sin(angle), camera_z,
+                self.sweep_yaw + angle - math.pi / 2.0, label, **kwargs)
 
         self.streaming = True
-        for x in xs:
-            # a stop out of reach just means a gap in what we saw, so keep going
-            self.job_queue.append(self._camera_move(
-                x, y, camera_z, self.sweep_yaw, f'sweep stop x = {x:.2f}'))
-            self.job_queue.append(Look())
-        self.job_queue.append(Find())
-        self.sweep_end = (xs[-1], y)
+        # Only the base joint differs between the two ends, so a direct move
+        # (a straight line in joint space) between them turns the base alone.
+        self.job_queue += [
+            camera_at(start, 'the start of the sweep'),
+            Look(),
+            camera_at(end, 'the end of the sweep', direct=True, speed=SWEEP_PAN_SPEED),
+            Look(),
+            Find(),
+        ]
+        self.sweep_end = (radius * math.cos(end), radius * math.sin(end))
 
     def queue_refine(self, positions):
         """Queue a closer look at each rough (x, y), nearest first from where we are."""
@@ -570,16 +614,17 @@ class Planner(Node):
             # than it will to pick it up.
             yaw = math.atan2(y, x) - mount_angle
             yaw = (yaw + math.pi) % (2.0 * math.pi) - math.pi
+            # a place out of reach is skipped, the rest still get their look
             self.job_queue.append(self._camera_move(
                 x, y, self.table_z + REFINE_HEIGHT, yaw,
-                f'above the thing at ({x:.2f}, {y:.2f})'))
+                f'above the thing at ({x:.2f}, {y:.2f})', optional=True))
             self.job_queue.append(Refine(x, y))
         self.job_queue.append(StartRecipe())
 
-    def _camera_move(self, x, y, z, yaw, label):
+    def _camera_move(self, x, y, z, yaw, label, optional=False, **kwargs):
         """Return the Move that puts the camera lens at (x, y, z), looking straight down."""
         dx, dy, dz = Rotation.from_quat(tool_down_quat(yaw)).apply(self.camera_mount)
-        return Move(x - dx, y - dy, z - dz, label, yaw=yaw, optional=True)
+        return Move(x - dx, y - dy, z - dz, label, yaw=yaw, optional=optional, **kwargs)
 
     def queue_recipe(self):
         if self.shaker is None:
@@ -840,6 +885,7 @@ class Planner(Node):
         goal.pose.header.frame_id = BASE_FRAME
         goal.pose.header.stamp = self.get_clock().now().to_msg()
         goal.direct = job.direct
+        goal.max_joint_speed = float(job.speed)
         position = goal.pose.pose.position
         position.x, position.y, position.z = float(job.x), float(job.y), float(job.z)
         quat = goal.pose.pose.orientation
