@@ -98,8 +98,8 @@ flowchart LR
    carry it to the shaker in one move, tip it a little, bring its lip down
    over the shaker's mouth, tip it the rest of the way to pour, carry it back
    and let go. Each step is a `/bartender/goto_pose` goal.
-5. **Mix.** Grasp the shaker by its lip, lift it, move it round small circles
-   and put it back.
+5. **Mix.** Grasp the shaker by its lip, lift it, swirl it round circles in
+   one move and put it back.
 
 ## Interfaces
 
@@ -108,7 +108,7 @@ flowchart LR
 | `/sweep/image_raw` | topic | `sensor_msgs/Image` | planner → vision: the camera images, unchanged, during steps 1 to 3 |
 | `/find_cups` | action | `cup_interfaces/FindCups` | planner → vision. Result: `Point[] positions`, `table_z`, `table_measured` |
 | `/refine_cup` | action | `cup_interfaces/RefineCup` | planner → vision. Goal: `Point rough`. Result: `found`, `label`, `position` |
-| `/bartender/goto_pose` | action | `bartender_interfaces/GoToPose` | planner → execution. Goal: `PoseStamped` for `wrist_3_link`, and `direct` for one smooth move in joint space. Succeeds within 1 cm |
+| `/bartender/goto_pose` | action | `bartender_interfaces/GoToPose` | planner → execution. Goal: `PoseStamped` for `wrist_3_link`, and `direct` for one smooth move in joint space, with `via` poses to pass through. Succeeds within 1 cm |
 | `/bartender/open_gripper`, `/bartender/close_gripper` | service | `std_srvs/Trigger` | planner → execution |
 
 Every position is in `base_link`, in meters. Details, field by field:

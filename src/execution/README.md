@@ -33,7 +33,7 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
 
 | Name | Kind | Direction | Contents |
 | --- | --- | --- | --- |
-| `/bartender/goto_pose` | action | serves | `bartender_interfaces/GoToPose`: a `PoseStamped` for `wrist_3_link` in `base_link`, and `direct` and `max_joint_speed` (see below). Succeeds once the arm has stopped within 1 cm of it, aborts otherwise |
+| `/bartender/goto_pose` | action | serves | `bartender_interfaces/GoToPose`: a `PoseStamped` for `wrist_3_link` in `base_link`, and `direct`, `max_joint_speed`, `max_joint_accel` and `via` (see below). Succeeds once the arm has stopped within 1 cm of it, aborts otherwise |
 | `/bartender/open_gripper`, `/bartender/close_gripper` | service | serves | `std_srvs/Trigger` |
 | `/joint_states`, `/tf` | topic | in | from the arm driver |
 | `/compute_ik`, `/plan_kinematic_path`, `/compute_cartesian_path`, `/check_state_validity` | service | calls | MoveIt |
@@ -52,19 +52,28 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
   in joint space.
 - Direct moves: a goal with `direct: true` is run as a straight line in joint
   space, with every joint turning steadily from where it is to where it has
-  to be. It is one smooth move however long it is, no joint goes over
-  `max_joint_speed` (0.5 rad/s) or `max_joint_accel` (1.0 rad/s²), and a tool
-  that points straight down at both ends points straight down all the way.
+  to be. It is one move however long it is: the speed ramps up, holds and
+  ramps down once. No joint goes over `max_joint_speed` (0.5 rad/s) or
+  `max_joint_accel` (1.0 rad/s²), and a tool that points straight down at
+  both ends points straight down all the way.
   The wrist swings on a gentle curve, not a straight line: about 2 cm off the
   line on a 27 cm move. Before moving, every 0.05 rad of the line is checked
   with `/check_state_validity`. If something is in the way, or a joint would
   turn more than `direct_max_turn` (2 rad, the arm flipping over; the base
   may turn up to half a turn), the move is planned as if `direct` were false.
-  The goal's `max_joint_speed` lowers the top speed for that move. The IK
-  starts from the current joints with the base turned to face the goal, so a
-  goal that is the current pose turned about the base turns the base joint
-  alone. The planner uses direct moves to carry a cup and to sweep the camera
-  over the table.
+  The goal's `max_joint_speed` and `max_joint_accel` replace those two limits
+  for that move, up to `joint_speed_limit` (1.5 rad/s) and
+  `joint_accel_limit` (4.0 rad/s²). The IK starts from the current joints
+  with the base turned to face the goal, so a goal that is the current pose
+  turned about the base turns the base joint alone. The planner uses direct
+  moves to carry a cup and to sweep the camera over the table.
+- Via poses: a direct goal can list poses to pass through without stopping.
+  Each is solved with IK starting from the one before, and the arm follows a
+  smooth curve through all of them in joint space, slowed where it bends so
+  no joint goes over the acceleration limit. If any pose has no IK, a joint
+  would turn more than 0.5 rad between two of them, or something is in the
+  way, the goal fails and the arm does not move. The planner uses this to
+  swirl the shaker.
 - A `goto_pose` goal can be cancelled, which stops the arm.
 - Any orientation can be asked for, so the planner pours and mixes with plain
   `goto_pose` goals.
