@@ -97,6 +97,26 @@ each color in the recipe its moves and `Pouring 0.56 of red: tipping N degrees
 for S s`, then `Mixing: 2 circles of 2 cm`. It ends with
 `No jobs left, shutting down.`
 
+### Testing the looking only
+
+`stop_after` ends the run before anything is picked up. The arm still moves:
+it does the sweep, and for `refine` it also goes above each thing.
+
+```bash
+# sweep, then print roughly where everything is and the table height
+ros2 launch path_planning bringup.launch.py stop_after:=sweep debug_image:=true
+
+# sweep and every closer look, then print each cup's color and place, and the shaker's
+ros2 launch path_planning bringup.launch.py stop_after:=refine debug_image:=true
+```
+
+- `debug_image:=true` makes the vision node publish what it sees. Watch it
+  in another terminal: `ros2 run rqt_image_view rqt_image_view /vision/debug_image`.
+- Add `use_latest_tf:=true` if the vision node warns about TF `extrapolation`.
+- The launch shuts everything down when the planner is done, so read the
+  results in the launch terminal: the planner's lines start with `[planner`,
+  the vision node's with `[vision_node`.
+
 ### Before the first run
 
 - **Shaker:** the vision node takes the shaker to be the thing on the table
@@ -108,7 +128,14 @@ for S s`, then `Mixing: 2 circles of 2 cm`. It ends with
   skipped with `Recipe wants yellow but that cup was not found`. A purple cup
   is labeled red and can be poured in place of the red one, so keep it off the
   table. See the [vision README](../vision/README.md).
-- **Measurements:** the table, cup, shaker and gripper sizes at the top of
+- **Table height:** `TABLE_Z` is only a first guess, used for the sweep. The
+  vision node measures the real height from the sweep's depth images and the
+  planner logs `Table top measured at z = ...` and uses that from then on. If
+  it logs `did not measure the table height` instead, the camera's aligned
+  depth is not arriving and `TABLE_Z` is used as it is. A measured height over
+  0.30 m from `TABLE_Z` is not believed.
+- **Measurements:** the table's place and size, and the cup, shaker and gripper
+  sizes at the top of
   [planner_node.py](path_planning/planner_node.py) are placeholders. The cup
   and shaker heights there (0.10 and 0.18 m) disagree with
   [vision_params.yaml](../vision/vision/vision_params.yaml) (0.12 and 0.165 m).
@@ -124,7 +151,7 @@ for S s`, then `Mixing: 2 circles of 2 cm`. It ends with
 | `/camera/camera/color/image_raw` | topic | in | camera images |
 | `/camera/camera/color/camera_info` | topic | in | camera intrinsics, used to size the sweep |
 | `/sweep/image_raw` | topic | out | the camera images, unchanged, from the start of the sweep to the last closer look |
-| `/find_cups` | action | calls | `cup_interfaces/FindCups`: sent when the sweep is over; the result is the rough position of everything on the table |
+| `/find_cups` | action | calls | `cup_interfaces/FindCups`: sent when the sweep is over; the result is the rough position of everything on the table, and the measured height of the table |
 | `/refine_cup` | action | calls | `cup_interfaces/RefineCup`: sent each time the camera has stopped above one rough position; the result is a label (a color, or `shaker`) and the exact position |
 | `/bartender/goto_pose` | action | calls | `bartender_interfaces/GoToPose`: a `PoseStamped` for `wrist_3_link` in `base_link`, done once the arm is within 1 cm |
 | `/bartender/open_gripper`, `/bartender/close_gripper` | service | calls | `std_srvs/Trigger` |
@@ -240,13 +267,16 @@ not part of that check.
 - Pouring: the cup is tipped about the point of its lip nearest the shaker in
   15° steps, held, and tipped back. Tilt and hold time come from `POUR_TABLE`.
 - Mixing: the shaker is lifted 5 cm and moved round two 2 cm circles.
-- The table is added to the MoveIt planning scene at startup.
+- The table is added to the MoveIt planning scene at startup, and moved to
+  the measured height after the sweep.
+- Every height after the sweep is worked out from the table height the vision
+  node measured.
 - A move that takes over 60 s is cancelled and the run stops.
 - Launch file and the `cup_interfaces` actions.
 
 ## Incomplete
 
-- See [Before the first run](#before-the-first-run): aligned depth, colors,
+- See [Before the first run](#before-the-first-run): the shaker, colors,
   measurements and the pour table.
 - Pouring is open loop: nothing measures how much came out.
 - A cup whose color the vision node gets wrong is poured as that color. The

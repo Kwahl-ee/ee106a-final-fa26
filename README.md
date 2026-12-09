@@ -88,7 +88,8 @@ flowchart LR
    looking straight down) that takes in the whole table. It passes the camera
    images on to the vision node as it goes.
 2. **Find.** The planner sends `/find_cups`. The vision node answers with the
-   rough position of everything it saw.
+   rough position of everything it saw, and the height of the table, which it
+   measured from the sweep's depth images.
 3. **Refine.** The planner puts the camera straight above each rough position
    and sends `/refine_cup`. The vision node answers with what is there (a bead
    color, or `shaker`) and exactly where.
@@ -103,7 +104,7 @@ flowchart LR
 | Name | Kind | Type | Between |
 | --- | --- | --- | --- |
 | `/sweep/image_raw` | topic | `sensor_msgs/Image` | planner → vision: the camera images, unchanged, during steps 1 to 3 |
-| `/find_cups` | action | `cup_interfaces/FindCups` | planner → vision. Result: `Point[] positions` |
+| `/find_cups` | action | `cup_interfaces/FindCups` | planner → vision. Result: `Point[] positions`, `table_z`, `table_measured` |
 | `/refine_cup` | action | `cup_interfaces/RefineCup` | planner → vision. Goal: `Point rough`. Result: `found`, `label`, `position` |
 | `/bartender/goto_pose` | action | `bartender_interfaces/GoToPose` | planner → execution. Goal: `PoseStamped` for `wrist_3_link`. Succeeds within 1 cm |
 | `/bartender/open_gripper`, `/bartender/close_gripper` | service | `std_srvs/Trigger` | planner → execution |
@@ -146,6 +147,8 @@ what is complete and incomplete.
   color in it is the shaker (`shaker_mode: leftover`). It can also be found in
   the aligned depth image, as the round patch higher than any cup
   (`shaker_mode: depth`).
+- The table's height is measured during the sweep: a RANSAC plane fit to each
+  depth image. The planner uses it for every height after the sweep.
 - Positions come from the camera's pose in TF at each image's own time stamp.
   Only images taken with the camera still and pointing straight down are used.
 - Detections are grouped over several images before anything is reported.
@@ -177,9 +180,10 @@ what is complete and incomplete.
 
 - Colors: only red, green and blue have tuned HSV ranges. The recipes also use
   yellow and purple.
-- Measurements: table, cup, shaker and gripper sizes in the planner are
-  placeholders, and the cup and shaker heights disagree between the planner
-  and the vision parameters.
+- Measurements: the table's place and size, and the cup, shaker and gripper
+  sizes in the planner are placeholders, and the cup and shaker heights
+  disagree between the planner and the vision parameters. (The table's height
+  is measured.)
 - The pour table (amount to tilt and hold time) is not calibrated.
 - A cup of a color with no HSV range is taken for the shaker, and a cup
   touching the shaker hides it.

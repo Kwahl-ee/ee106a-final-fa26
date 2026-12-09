@@ -9,6 +9,11 @@ run on a lab computer yet.
 Do not use `bringup.launch.py` for this: it starts the planner, which runs the
 sweep and the recipe by itself.
 
+To test the vision node together with the planner's sweep and closer looks,
+without picking anything up, see
+[Testing the looking only](../path_planning/README.md#testing-the-looking-only)
+in the planner README. The rest of this page is for the vision node on its own.
+
 ## The short way
 
 [scripts/vision_test.sh](../../scripts/vision_test.sh) does steps 5 and 2 below,
@@ -24,7 +29,10 @@ scripts/vision_test.sh find
 
 `find` prints each thing's position and color, and a ready-to-paste
 `goto_pose` command that puts the gripper above it. `LOOK_SEC=5` looks for
-longer; `HOVER_Z=0.405` sets the height of the printed move (default 0.36).
+longer; `HOVER=0.405` sets how far above the table the printed move puts
+`wrist_3_link` (default 0.36). It also prints the height of the table top,
+measured from the depth images while it looked, and the printed moves are
+above that height.
 
 The script starts the node with `shaker_mode:=leftover` and
 `use_latest_tf:=true`.
@@ -92,6 +100,8 @@ ros2 action send_goal /find_cups cup_interfaces/action/FindCups "{}"
 
 - The result is a list of `{x, y, z}` in `base_link`, in meters. There are no
   labels in it and `z` is always 0.
+- `table_z` is the height of the table top, and `table_measured` says whether
+  it was measured from the depth images (true) or is just the parameter.
 - The labels are in the vision node's own terminal:
   `(-0.250, 0.450) seen 11 times as {'red': 11}`.
 - Each call returns what was seen since the previous call, so wait a second or
@@ -106,10 +116,11 @@ ros2 action send_goal /bartender/goto_pose bartender_interfaces/action/GoToPose 
   "{pose: {header: {frame_id: base_link}, pose: {position: {x: X, y: Y, z: 0.36}, orientation: {x: 0.0, y: 1.0, z: 0.0, w: 0.0}}}}"
 ```
 
-`z: 0.36` puts the fingertips 10 cm above a cup lip: 0.12 m cup + 0.14 m
-gripper + 0.10 m clearance. Use `0.405` for the shaker (0.165 m tall). These
-are the placeholder heights, so check them against the real cup before going
-lower.
+`z: 0.36` puts the fingertips 10 cm above a cup lip if the table top is at
+z = 0: 0.12 m cup + 0.14 m gripper + 0.10 m clearance. Add the table height
+from the `/find_cups` result (`table_z`) if it is not 0. Use `0.405` for the
+shaker (0.165 m tall). These are the placeholder heights, so check them
+against the real cup before going lower.
 
 To open and close the gripper:
 

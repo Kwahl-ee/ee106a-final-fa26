@@ -21,7 +21,7 @@ come from the planner:
 | Name | Kind | Type | From |
 | --- | --- | --- | --- |
 | `/camera/camera/color/camera_info` | topic | `sensor_msgs/msg/CameraInfo` | RealSense driver |
-| `/camera/camera/aligned_depth_to_color/image_raw` | topic | `sensor_msgs/msg/Image` | RealSense driver, launched with `align_depth.enable:=true`. Used to find the shaker |
+| `/camera/camera/aligned_depth_to_color/image_raw` | topic | `sensor_msgs/msg/Image` | RealSense driver, launched with `align_depth.enable:=true`. Used to measure the table height (and to find the shaker in `shaker_mode: depth`) |
 | `base_link` to `camera_color_optical_frame` | TF | | arm driver, plus the static wrist-to-camera transform in `bringup.launch.py` |
 
 The launch file starts the vision node as executable `vision_node` in package
@@ -52,7 +52,8 @@ planner                                   vision
    |  about 1 s at each sweep stop           |
    |                                         |
    |---- FindCups goal --------------------->|  finds everything in the sweep images
-   |<--- result: rough positions ------------|
+   |<--- result: rough positions, -----------|
+   |             table height                |
    |                                         |
    |  for each rough position, nearest first:|
    |    moves the camera straight above it   |
@@ -101,6 +102,8 @@ sensor_msgs/msg/Image
 # goal: empty
 ---
 geometry_msgs/Point[] positions
+float64 table_z
+bool table_measured
 ---
 # no feedback
 ```
@@ -112,9 +115,16 @@ geometry_msgs/Point[] positions
 - **`positions`:** one entry per thing, cups and the shaker alike, in any
   order. No colors are needed yet. A few centimeters of error is fine, since
   each one gets a closer look.
+- **`table_z`, `table_measured`:** the height of the table top. During the
+  sweep the vision node fits a plane to each depth image with RANSAC and takes
+  the middle of the heights. `table_measured` is true if at least 3 images
+  gave a height and they agree to within 1 cm. If it is false, `table_z` is
+  just the vision node's `table_z` parameter.
 - **What the planner does with it:** drops entries that are off the table,
   then visits the rest nearest first. An empty list ends the run with "the
-  shaker was not found".
+  shaker was not found". If `table_measured` is true and `table_z` is within
+  0.30 m of its own `TABLE_Z`, it uses `table_z` for every height from then
+  on (closer looks, grasps, pours, the table in the planning scene).
 
 During the sweep the camera is high enough for one pass to take in the whole
 table, about 0.5 m above it at 1280x720. The planner works the height out

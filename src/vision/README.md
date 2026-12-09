@@ -58,11 +58,11 @@ the [cup_interfaces README](../cup_interfaces/README.md).
 | --- | --- | --- | --- |
 | `/sweep/image_raw` | topic | in | color images, passed on by the planner |
 | `/camera/camera/color/camera_info` | topic | in | camera intrinsics |
-| `/camera/camera/aligned_depth_to_color/image_raw` | topic | in | depth, only for `shaker_mode: depth` |
+| `/camera/camera/aligned_depth_to_color/image_raw` | topic | in | depth, for the table height (and the shaker in `shaker_mode: depth`) |
 | TF `base_link` ← `camera_color_optical_frame` | tf | in | where the camera was when each image was taken |
-| `/find_cups` | action | serves | `cup_interfaces/FindCups`: rough position of everything seen in the sweep |
+| `/find_cups` | action | serves | `cup_interfaces/FindCups`: rough position of everything seen in the sweep, and the measured table height |
 | `/refine_cup` | action | serves | `cup_interfaces/RefineCup`: label (a color, or `shaker`) and exact position of the thing under the camera |
-| `/vision/clear_detections` | service | serves | `std_srvs/Trigger`: forget the sweep so far |
+| `/vision/clear_detections` | service | serves | `std_srvs/Trigger`: forget the sweep so far, and the table height |
 | `/vision/save_snapshot` | service | serves | `std_srvs/Trigger`: save the next usable image, depth and camera pose to `snapshot_dir` (`/tmp`) as `.npz` |
 | `/vision/debug_image` | topic | out | detections drawn on the image, when `debug_image` is true |
 
@@ -133,9 +133,31 @@ comment. The ones that matter most:
 
 | Parameter | Must match |
 | --- | --- |
-| `cup_height`, `shaker_height`, `table_z` | `CUP_HEIGHT`, `SHAKER_HEIGHT`, `TABLE_Z` in [planner_node.py](../path_planning/path_planning/planner_node.py) |
+| `cup_height`, `shaker_height` | `CUP_HEIGHT`, `SHAKER_HEIGHT` in [planner_node.py](../path_planning/path_planning/planner_node.py) |
 | `table_center`, `table_size` | `TABLE_CENTER`, `TABLE_SIZE` in the planner |
 | `cup_inner_top_diameter`, `cup_inner_bottom_diameter`, `cup_floor_thickness` | the real cup, measured inside |
+
+### Table height
+
+The table height is measured during the sweep, not set by hand:
+
+1. Each usable sweep image's aligned depth is turned into points in
+   `base_link`, with the camera's pose from TF.
+2. RANSAC finds the plane most of those points lie on: 200 times it takes 3
+   points at random, and keeps the plane with the most points within 1 cm.
+   A least-squares plane is then fitted to those points. The cups, the shaker
+   and bad readings are off that plane, so they have no say in it. (Same
+   steps as hw5's `plane_fitting.py`; the code is `fit_plane_ransac` and
+   `table_plane` in [detection.py](vision/detection.py).)
+3. A plane tilted more than 15°, holding less than half the points, or more
+   than `table_max_change` (0.30 m) from `table_z` is not taken for the table.
+4. The table's height is the middle of the heights from all images so far.
+   Every position is cast with it, from the first image on.
+5. `/find_cups` reports it to the planner, which uses it from then on.
+
+`table_z` is only where this starts from, and what is used when there are no
+depth images (the camera must be launched with `align_depth.enable:=true`).
+`estimate_table: false` turns the measuring off.
 
 ### Colors
 
@@ -178,6 +200,10 @@ gets, so it must match the color names in
 - Shaker detection as the thing with no beads in it (`leftover`), or from
   depth.
 - Skipping of blurred or tilted images.
+- Table height from the sweep's depth images by RANSAC. In the check, with the
+  table really 17 cm below `table_z`, it was measured to within 1 mm and every
+  position came out right; with the measuring off, positions were up to 5 cm
+  out and the shaker was reported three times.
 - In the ROS-free check with the planner (three cups and a closed-top shaker,
   ideal images): everything found, right labels, positions within 1 mm, in
   both `leftover` and `depth` modes. `leftover` also held with nearly empty
@@ -194,10 +220,10 @@ gets, so it must match the color names in
     the camera sees it.
   - The check had a plain table filling the whole image. The floor, cables or
     the gripper in view were not part of it.
-- **`shaker_mode: depth` needs aligned depth, which the launch file does not
-  turn on.** To use it, add `'align_depth.enable': 'true'` to the RealSense
-  `launch_arguments` in
-  [bringup.launch.py](../path_planning/launch/bringup.launch.py).
+- **The table height has not been measured on the real camera.** Real depth
+  is noisier than the check's, and has holes on shiny things. If more than
+  about half of an image is floor, the floor is the bigger plane: the 0.30 m
+  limit is what stops it being taken for the table.
 - **Yellow and purple have no range** (commented out in `DEFAULT_RANGES`), but
   the recipes use them. A yellow cup is not seen. A purple cup is labeled
   `red`, and can take the real red cup's place in the planner.
