@@ -105,7 +105,7 @@ def round_blobs(mask, min_area):
     return blobs
 
 
-def bead_disc(mask, close_px, open_px, min_area):
+def bead_disc(mask, close_px, open_px, min_area, fits=None):
     """Return (u, v, diameter_px, area) of the bead disc in a speckled mask, or None.
 
     Beads are shiny and small, so their mask is full of holes. A big closing
@@ -113,6 +113,10 @@ def bead_disc(mask, close_px, open_px, min_area):
     convex hull fills what is left. The diameter is the one of a circle with the
     same area as the hull. Discs cut off by the image edge are ignored, since
     both their middle and their size would be wrong.
+
+    `fits(u, v, circle_px)` can turn a blob down: (u, v) is the middle of the
+    smallest circle around it and circle_px that circle's diameter. The
+    biggest blob it accepts wins. Without it the biggest blob wins.
     """
     joined = cv2.morphologyEx(
         mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (close_px, close_px)))
@@ -133,6 +137,10 @@ def bead_disc(mask, close_px, open_px, min_area):
         m = cv2.moments(hull)
         if m['m00'] == 0:
             continue
+        if fits is not None:
+            (cu, cv_), radius = cv2.minEnclosingCircle(hull)
+            if not fits(cu, cv_, 2.0 * radius):
+                continue
         best = (m['m10'] / m['m00'], m['m01'] / m['m00'], 2.0 * math.sqrt(area / math.pi), area)
     return best
 
@@ -452,6 +460,9 @@ class Detector:
         floor_thickness (table to the inside floor of the cup),
         height_margin (reject bead heights this far outside the cup),
         shaker_diameter (across the top of the shaker; 0 to not check its size).
+    bead_size_slack: beads lie inside a cup, so the circle around a bead disc
+    cannot be wider than the inside of the rim (d_top) seen at the lip. A blob
+    more than this fraction wider than that is not beads in a cup.
     shaker_mode is 'depth' (find the shaker as the tallest thing, in the depth
     image passed to detect), 'hsv' (by color, with the 'shaker' range) or
     'leftover' (the thing on the table with no beads of a known color in it;
@@ -463,8 +474,9 @@ class Detector:
                  d_top=0.085, d_bottom=0.05, floor_thickness=0.01, height_margin=0.02,
                  min_blob_area=1500, bead_close_px=21, bead_open_px=9,
                  shaker_mode='depth', shaker_diameter=0.0, table_box=None,
-                 min_thing_area=5000):
+                 min_thing_area=5000, bead_size_slack=0.15):
         self.ranges = ranges
+        self.bead_size_slack = bead_size_slack
         self.things_range = ranges.get(THINGS_LABEL, DEFAULT_THINGS_RANGE)
         self.min_thing_area = min_thing_area
         self.table_box = table_box  # (x_min, x_max, y_min, y_max): where the shaker can be
@@ -537,7 +549,10 @@ class Detector:
                 plane_z = self.top_z(label)
             else:
                 mask = raw_mask(hsv, rng)
-                disc = bead_disc(mask, self.bead_close_px, self.bead_open_px, self.min_blob_area)
+                disc = bead_disc(
+                    mask, self.bead_close_px, self.bead_open_px, self.min_blob_area,
+                    fits=lambda cu, cv_, circle_px: circle_px <= self.rim_px(
+                        cu, cv_, intrinsics, width, height, pose) * (1.0 + self.bead_size_slack))
                 if disc is None:
                     continue
                 u, v, diameter, area = disc
@@ -597,6 +612,21 @@ class Detector:
                           float('nan'), float(u), float(v)))
             draw_detection(debug, SHAKER_LABEL, u, v, diameter, point)
         return found
+
+    def rim_px(self, u, v, intrinsics, width, height, pose):
+        """Return how many pixels wide the inside of a cup's rim is when seen at (u, v).
+
+        The rim is the nearest to the camera that beads can be, so no bead
+        disc looks wider than this. 0 if the camera is not above the lip.
+        """
+        origin, direction = ray(u, v, intrinsics, width, height, pose)
+        if direction[2] >= -1e-6:
+            return 0.0
+        along_axis = (self.top_z('cup') - origin[2]) / direction[2]  # camera to the lip, meters
+        if along_axis <= 0.0:
+            return 0.0
+        fx = intrinsics[0] * width / intrinsics[4]  # focal length in this image's pixels
+        return fx * self.d_top / along_axis
 
     def bead_height(self, u, v, diameter_px, intrinsics, width, height, pose):
         """Return bead height above the inside floor in meters, or NaN if it makes no sense."""
