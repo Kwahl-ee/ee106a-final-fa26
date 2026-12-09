@@ -5,9 +5,9 @@ the color of the beads inside it. The shaker is found in the depth image, as
 a circle of points higher up than any cup (see shaker_from_depth); it is shiny
 and has no color of its own, so color does not find it reliably. Finding it by
 color (a bright, unsaturated blob) is still there as shaker_mode 'hsv'.
-shaker_mode 'fill' needs no depth: one HSV range catches the cups' rims and the
-shaker's top but not the beads, and the shaker is the circle that is filled in
-(see Detector.fullest_circle).
+shaker_mode 'leftover' needs no depth: everything that is not the color of the
+table is a thing on it, a thing with beads of a known color in it is a cup,
+and a thing with none is the shaker (see Detector.leftovers).
 Everything here works on plain numpy arrays so it can be tested without a
 robot.
 """
@@ -35,21 +35,25 @@ DEFAULT_RANGES = {
 
 SHAKER_LABEL = 'shaker'
 
-# For shaker_mode 'fill': the range that catches the rim of every cup and the
-# top of the shaker, but not the beads. From an hsv_tuner run. Override it with
-# a 'rims' entry in the hsv_ranges_file. It is never a label of its own.
-RIMS_LABEL = 'rims'
-DEFAULT_RIM_RANGE = {'h': [[80, 100]], 's_min': 44, 'v_min': 87}
+# For shaker_mode 'leftover': what separates the things on the table from the
+# table. H 0-31 with any S and V is the table (from an hsv_tuner run), and
+# 'invert' makes the mask everything else: the cups and the shaker. Override it
+# with a 'things' entry in the hsv_ranges_file. It is never a label of its own.
+THINGS_LABEL = 'things'
+DEFAULT_THINGS_RANGE = {'h': [[0, 31]], 'invert': True}
 
 
 def raw_mask(hsv, rng):
-    """Return a uint8 mask (255 where the pixel is inside the HSV range), no cleanup."""
+    """Return a uint8 mask (255 where the pixel is inside the HSV range), no cleanup.
+
+    With 'invert': True in the range, 255 is where the pixel is outside it.
+    """
     s_min, s_max = rng.get('s_min', 0), rng.get('s_max', 255)
     v_min, v_max = rng.get('v_min', 0), rng.get('v_max', 255)
     mask = np.zeros(hsv.shape[:2], np.uint8)
     for lo, hi in rng['h']:
         mask |= cv2.inRange(hsv, (lo, s_min, v_min), (hi, s_max, v_max))
-    return mask
+    return cv2.bitwise_not(mask) if rng.get('invert', False) else mask
 
 
 def clean_mask(mask):
@@ -83,7 +87,7 @@ def round_blobs(mask, min_area):
     (u, v) and the diameter are of the smallest circle around the blob. fill is
     how much of that circle the blob covers: near 1 for a disc, low for a ring,
     since the hole in a ring does not count. Blobs cut off by the image edge
-    are ignored.
+    are ignored, which also drops whatever lies past the edge of the table.
     """
     count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
     height, width = mask.shape
@@ -338,6 +342,17 @@ def shaker_from_depth(depth, intrinsics, pose, low_z, high_z, top_z, diameter=0.
     return best
 
 
+def draw_detection(debug, label, u, v, diameter, point):
+    """Draw one detection on the debug image (does nothing if there is none)."""
+    if debug is None:
+        return
+    cv2.circle(debug, (int(u), int(v)), int(diameter / 2), (0, 255, 255), 4)
+    cv2.putText(debug, label, (int(u) - 40, int(v)), cv2.FONT_HERSHEY_SIMPLEX,
+                1.5, (0, 255, 255), 3)
+    cv2.putText(debug, f'({point[0]:.3f}, {point[1]:.3f})', (int(u) - 90, int(v) + 45),
+                cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 255, 255), 2)
+
+
 class Detector:
     """Finds every cup (by bead color) and the shaker in one image.
 
@@ -349,18 +364,19 @@ class Detector:
         shaker_diameter (across the top of the shaker; 0 to not check its size).
     shaker_mode is 'depth' (find the shaker as the tallest thing, in the depth
     image passed to detect), 'hsv' (by color, with the 'shaker' range) or
-    'fill' (the filled-in circle among the cups' rims, with the 'rims' range;
-    it must cover at least shaker_min_fill of its circle).
+    'leftover' (the thing on the table with no beads of a known color in it;
+    things are what the 'things' range picks out, at least min_thing_area
+    pixels big).
     """
 
     def __init__(self, ranges, table_z=0.0, cup_height=0.12, shaker_height=0.165,
                  d_top=0.085, d_bottom=0.05, floor_thickness=0.01, height_margin=0.02,
                  min_blob_area=1500, bead_close_px=21, bead_open_px=9,
                  shaker_mode='depth', shaker_diameter=0.0, table_box=None,
-                 shaker_min_fill=0.8):
+                 min_thing_area=5000):
         self.ranges = ranges
-        self.rim_range = ranges.get(RIMS_LABEL, DEFAULT_RIM_RANGE)
-        self.shaker_min_fill = shaker_min_fill
+        self.things_range = ranges.get(THINGS_LABEL, DEFAULT_THINGS_RANGE)
+        self.min_thing_area = min_thing_area
         self.table_box = table_box  # (x_min, x_max, y_min, y_max): where the shaker can be
         self.shaker_mode = shaker_mode
         self.shaker_diameter = shaker_diameter
@@ -401,12 +417,9 @@ class Detector:
         height, width = hsv.shape[:2]
         found = []
         items = [(label, rng) for label, rng in self.ranges.items()
-                 if label not in (SHAKER_LABEL, RIMS_LABEL)]
-        # the shaker comes last: 'fill' needs to know where the cups are
+                 if label not in (SHAKER_LABEL, THINGS_LABEL)]
         if self.shaker_mode == 'hsv' and SHAKER_LABEL in self.ranges:
             items.append((SHAKER_LABEL, self.ranges[SHAKER_LABEL]))
-        elif self.shaker_mode == 'fill':
-            items.append((SHAKER_LABEL, self.rim_range))
         elif self.shaker_mode == 'depth' and depth is not None:
             items.append((SHAKER_LABEL, None))
         for label, rng in items:
@@ -417,14 +430,6 @@ class Detector:
                 circle = shaker_from_depth(depth, intrinsics, pose, low, high,
                                            self.top_z(label), self.shaker_diameter,
                                            box=self.table_box, debug=debug)
-                if circle is None:
-                    continue
-                u, v, diameter, area = circle
-                bead_height = float('nan')
-                plane_z = self.top_z(label)
-            elif label == SHAKER_LABEL and self.shaker_mode == 'fill':
-                circle = self.fullest_circle(raw_mask(hsv, rng), found, intrinsics,
-                                             width, height, pose)
                 if circle is None:
                     continue
                 u, v, diameter, area = circle
@@ -457,47 +462,51 @@ class Detector:
                 continue
             found.append((label, float(point[0]), float(point[1]), float(area),
                           bead_height, float(u), float(v)))
-            if debug is not None:
-                cv2.circle(debug, (int(u), int(v)), int(diameter / 2), (0, 255, 255), 4)
-                cv2.putText(debug, label, (int(u) - 40, int(v)), cv2.FONT_HERSHEY_SIMPLEX,
-                            1.5, (0, 255, 255), 3)
-                cv2.putText(debug, f'({point[0]:.3f}, {point[1]:.3f})', (int(u) - 90, int(v) + 45),
-                            cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 255, 255), 2)
+            draw_detection(debug, label, u, v, diameter, point)
+        if self.shaker_mode == 'leftover':
+            found += self.leftovers(hsv, found, intrinsics, width, height, pose, debug)
         return found
 
-    def fullest_circle(self, mask, cups, intrinsics, width, height, pose):
-        """Return (u, v, diameter_px, area) of the shaker in the mask of rims, or None.
+    def leftovers(self, hsv, cups, intrinsics, width, height, pose, debug=None):
+        """Return a shaker detection for each thing on the table with no beads in it.
 
-        The mask holds the rim of every cup and the top of the shaker. A cup is
-        a ring with beads in the middle; the shaker's top is filled in. So the
-        shaker is the fullest circle that covers at least shaker_min_fill of
-        itself, has none of the bead discs in `cups` (detections from this
-        image) inside it, is over the table, and is the right size if
-        shaker_diameter is set.
+        The 'things' mask is everything that is not the color of the table.
+        Each whole blob in it is a thing: a cup or the shaker. `cups` are the
+        bead discs found in this image; a thing with one of them inside its
+        circle is that cup and is already accounted for. A thing with none is
+        taken for the shaker, and its position is the middle of its circle
+        cast onto the height of the shaker's top.
+
+        From off to the side a thing's wall shows too, which pulls its middle
+        toward the middle of the image. Straight above it, on the closer look,
+        that goes away.
+
+        If `debug` is an image, the mask is tinted magenta on it and every
+        thing gets its circle and whether beads were found in it.
         """
-        top_z = self.top_z(SHAKER_LABEL)
-        fx = intrinsics[0] * width / intrinsics[4]  # focal length in this image's pixels
-        best = None
-        for u, v, diameter, area, fill in round_blobs(clean_mask(mask), self.min_blob_area):
-            if fill < self.shaker_min_fill:
-                continue  # a ring, or a piece of one
-            if any(math.hypot(cup[5] - u, cup[6] - v) < diameter / 2.0 for cup in cups):
-                continue  # beads inside: a cup, however much of its wall shows
-            origin, direction = ray(u, v, intrinsics, width, height, pose)
-            if direction[2] >= -1e-6:
+        mask = clean_mask(raw_mask(hsv, self.things_range))
+        if debug is not None:
+            tint = debug[mask > 0]
+            debug[mask > 0] = (tint * 0.5 + np.array((127, 0, 127))).astype(debug.dtype)
+        found = []
+        for u, v, diameter, area, _ in round_blobs(mask, self.min_thing_area):
+            has_beads = any(math.hypot(cup[5] - u, cup[6] - v) < diameter / 2.0 for cup in cups)
+            if debug is not None:
+                cv2.circle(debug, (int(u), int(v)), int(diameter / 2), (255, 0, 255), 2)
+                # above the circle, clear of the label drawn in the middle
+                corner = (max(int(u - diameter / 2), 0), max(int(v - diameter / 2) - 10, 30))
+                cv2.putText(debug, 'beads' if has_beads else 'no beads', corner,
+                            cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 0, 255), 2)
+            if has_beads:
                 continue
-            along_axis = (top_z - origin[2]) / direction[2]  # camera to the top, meters
-            x, y = origin[0] + along_axis * direction[0], origin[1] + along_axis * direction[1]
-            box = self.table_box
-            if box is not None and not (box[0] <= x <= box[1] and box[2] <= y <= box[3]):
+            point = pixel_to_plane(u, v, intrinsics, width, height,
+                                   self.top_z(SHAKER_LABEL), pose)
+            if point is None:
                 continue
-            if self.shaker_diameter > 0.0:
-                meters = diameter * along_axis / fx
-                if abs(meters - self.shaker_diameter) > 0.5 * self.shaker_diameter:
-                    continue
-            if best is None or fill > best[4]:
-                best = (u, v, diameter, float(area), fill)
-        return best[:4] if best else None
+            found.append((SHAKER_LABEL, float(point[0]), float(point[1]), float(area),
+                          float('nan'), float(u), float(v)))
+            draw_detection(debug, SHAKER_LABEL, u, v, diameter, point)
+        return found
 
     def bead_height(self, u, v, diameter_px, intrinsics, width, height, pose):
         """Return bead height above the inside floor in meters, or NaN if it makes no sense."""

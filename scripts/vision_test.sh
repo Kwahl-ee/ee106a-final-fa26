@@ -27,13 +27,13 @@ start_node() {
         echo "Package vision not found: colcon build, then source install/setup.bash" >&2
         exit 1
     fi
-    # shaker_mode fill: no depth image needed. use_latest_tf: do not depend on
+    # shaker_mode leftover: no depth image needed. use_latest_tf: do not depend on
     # the camera's and the arm's clocks agreeing, which is fine while the arm
     # is still. The remap reads the camera directly, as the planner is not running.
     exec ros2 run vision vision_node --ros-args \
         --params-file "$share/share/vision/config/vision_params.yaml" \
         -r /sweep/image_raw:=/camera/camera/color/image_raw \
-        -p shaker_mode:=fill \
+        -p shaker_mode:=leftover \
         -p use_latest_tf:=true \
         -p debug_image:=true
 }

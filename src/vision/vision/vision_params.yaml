@@ -9,15 +9,16 @@ vision:
     cup_height: 0.12             # table to the lip, same as the planner's CUP_HEIGHT
     shaker_height: 0.165         # same as the planner's SHAKER_HEIGHT
 
-    # Shaker: 'depth' = the round patch of points standing higher than the cups
-    # (between halfway from cup lip to shaker top, and 4 cm above the shaker top),
-    # in the aligned depth image. Launch the camera with align_depth.enable:=true.
+    # How the shaker is found:
+    # 'leftover' = no depth needed. Everything that is not the color of the table
+    #   (the 'things' HSV entry: H 0-31 is the table) is a thing on it. A thing
+    #   with beads of a known color in it is a cup; a thing with none is the shaker.
+    # 'depth' = the round patch of points standing higher than the cups (between
+    #   halfway from cup lip to shaker top, and 4 cm above the shaker top), in the
+    #   aligned depth image. Launch the camera with align_depth.enable:=true.
     # 'hsv' = by color, which needs a 'shaker' entry in the HSV ranges.
-    # 'fill' = no depth needed. One HSV range (the 'rims' entry, default H 80-100,
-    # S >= 44, V >= 87) catches the cups' rims and the shaker's top but not the
-    # beads; the shaker is the circle that is filled in and has no beads inside.
-    shaker_mode: depth
-    shaker_min_fill: 0.8         # 'fill' only: the top must cover this much of its circle
+    shaker_mode: leftover
+    min_thing_area: 5000         # 'leftover' only: a thing is at least this many pixels
     shaker_diameter: 0.0         # top of the shaker in m, to reject other things (0 = any size)
     depth_topic: /camera/camera/aligned_depth_to_color/image_raw
     max_depth_lag_sec: 0.1       # depth must be this close in time to the color image
