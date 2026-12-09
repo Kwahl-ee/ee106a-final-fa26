@@ -8,7 +8,8 @@ What happens, in order:
      time it gets there we tell the vision node, which answers with what is
      there (a cup of some color, or the shaker) and exactly where it is.
   4. Recipe. For each color in the chosen recipe we pick that cup up by its
-     lip, carry it in a straight line to the shaker, pour, and put it back.
+     lip, carry it to the shaker in one move, tip it a little, bring its lip
+     down over the shaker's mouth, pour, and put it back.
 
 Camera images are passed on to the vision node all the way through 1 to 3.
 
@@ -82,15 +83,24 @@ GRIPPER_LENGTH = 0.14   # fingertips are this far below wrist_3_link (from lab 5
 HOVER_CLEARANCE = 0.10  # fingertips stop this far above a lip before coming down
 GRASP_DEPTH = 0.02      # how far below the lip the fingertips go
 CARRY_LIFT = 0.15       # how far the cup is lifted for the carry: its lip must clear the shaker
-POUR_STANDOFF = 0.10    # the middle of the cup stops this far from the middle of the shaker
+POUR_STANDOFF = 0.10    # the carry ends with the middle of the cup this far from the shaker's
 # Which way the fingers close when the tool points down and has not been
 # turned, as an angle from the base_link x axis. Check this on the gripper.
 FINGER_ANGLE_AT_ZERO_YAW = 0.0
-LINE_STEP = 0.05        # a straight line is sent to the executor as stops this far apart
+# A straight line longer than this is sent to the executor as stops this far
+# apart. Keep it under the executor's straight_line_max (0.25 m): up to that
+# the executor runs a move as one straight line of the wrist.
+LINE_STEP = 0.20
 
 # ---------------------------------------------------------------------------
 # Pouring. The cup is turned about the point of its lip nearest the shaker,
 # so that lip stays put while the rest tips over it toward the shaker.
+# An upright cup cannot get its lip over the shaker's mouth: the cup is in
+# the way of the shaker. So the cup is first tipped, at the end of the carry,
+# as far as it can go with nothing coming out (the first tilt in POUR_TABLE).
+# Tipped, its lip is its lowest point on the shaker's side, and it is moved
+# down and in until that lip is POUR_INSIDE inside the shaker's rim and
+# POUR_ABOVE above its top. The rest of the tipping happens there.
 # How much comes out is open loop: a recipe amount (0 to 1) is turned into
 # how far to tip and how long to hold it there by interpolating this table.
 # Placeholders: calibrate them on the real beads!
@@ -102,6 +112,8 @@ POUR_TABLE = [(0.00, 45.0, 0.0),
               (0.75, 110.0, 2.0),
               (1.00, 130.0, 3.0)]
 POUR_STEP_DEG = 15.0    # the tilt is sent to the executor as stops this many degrees apart
+POUR_INSIDE = 0.02      # the lip the cup pours over is this far inside the shaker's rim
+POUR_ABOVE = 0.03       # and this far above the shaker's top
 
 # ---------------------------------------------------------------------------
 # Mixing, after the last ingredient: hold the shaker by the point of its lip
@@ -153,6 +165,9 @@ class Move:
     yaw: float = 0.0        # turn about vertical, the tool still points straight down
     optional: bool = False  # True: if we can't get there, skip it and carry on
     quat: tuple = None      # (x, y, z, w) to use instead of straight down; only for pouring
+    # True: one smooth move, a straight line in joint space, instead of a
+    # straight line of the wrist. The tool stays pointing down on the way.
+    direct: bool = False
 
 
 @dataclass
@@ -214,6 +229,7 @@ class Pour:
     wrist: tuple   # (x, y, z) of wrist_3_link when the tipping starts
     yaw: float     # tool turn about vertical when the tipping starts
     pivot: tuple   # (x, y, z) of the point of the lip the cup is turned about
+    pour_pivot: tuple  # where that point of the lip is moved to for the pouring itself
 
 
 @dataclass
@@ -265,6 +281,20 @@ def pour_settings(amount):
             f = 0.0 if a1 == a0 else (amount - a0) / (a1 - a0)
             return math.radians(t0 + f * (t1 - t0)), h0 + f * (h1 - h0)
     return math.radians(POUR_TABLE[-1][1]), POUR_TABLE[-1][2]
+
+
+def pre_tilt(tilt):
+    """Return how far the cup is tipped before it is moved in over the shaker, in radians.
+
+    The first tilt in POUR_TABLE, at which nothing has come out yet, or the
+    whole tilt if that is less.
+    """
+    return min(math.radians(POUR_TABLE[0][1]), tilt)
+
+
+def shifted(point, start, end):
+    """Return `point` moved by the same amount that takes `start` to `end`."""
+    return tuple(p + e - s for p, s, e in zip(point, start, end))
 
 
 def tool_down_quat(yaw=0.0):
@@ -588,7 +618,7 @@ class Planner(Node):
         ray_angle = math.atan2(dy, dx)
 
         # Where the gripper is, along the ray from the middle of the cup. The
-        # cup is carried along the ray until its middle is POUR_STANDOFF from
+        # cup is carried until its middle is on the ray, POUR_STANDOFF from
         # the shaker.
         along = CUP_LIP_DIAMETER / 2.0 if far else -CUP_LIP_DIAMETER / 2.0
         pick_x, pick_y = cup.x + along * dx, cup.y + along * dy
@@ -617,6 +647,11 @@ class Planner(Node):
         pivot = (shaker.x + lip_out * dx, shaker.y + lip_out * dy,
                  self.table_z + CUP_HEIGHT + CARRY_LIFT)
         toward = ray_angle + math.pi  # from the cup to the shaker
+        # Once tipped a little, that point of the lip is brought down and in
+        # to here, just inside the shaker's rim and just above its top
+        lip_in = SHAKER_DIAMETER / 2.0 - POUR_INSIDE
+        pour_pivot = (shaker.x + lip_in * dx, shaker.y + lip_in * dy,
+                      self.table_z + SHAKER_HEIGHT + POUR_ABOVE)
 
         # Can MoveIt get above the lip, and from there follow straight lines
         # down, up and across to the shaker with the tool vertical all the way?
@@ -628,12 +663,17 @@ class Planner(Node):
             raise NoPath(f'Only {solved:.0%} of the straight-line carry of {name} '
                          f'by its {side} lip can be solved')
 
-        # Can the arm tip the cup as far as this amount needs?
+        # Can the arm tip the cup a little where the carry ends, and then as
+        # far as this amount needs with its lip over the shaker?
         tilt, _ = pour_settings(amount)
-        tipped, tipped_quat = tilted_pose(at_shaker, yaw, pivot, toward, tilt)
-        if self.moveit.compute_ik(self.joint_state, *tipped, tipped_quat) is None:
-            raise NoPath(f'Cannot tip {name} {math.degrees(tilt):.0f} degrees '
-                         f'when holding it by its {side} lip')
+        over_shaker = shifted(at_shaker, pivot, pour_pivot)
+        for wrist, about, angle in [(at_shaker, pivot, pre_tilt(tilt)),
+                                    (over_shaker, pour_pivot, pre_tilt(tilt)),
+                                    (over_shaker, pour_pivot, tilt)]:
+            tipped, tipped_quat = tilted_pose(wrist, yaw, about, toward, angle)
+            if self.moveit.compute_ik(self.joint_state, *tipped, tipped_quat) is None:
+                raise NoPath(f'Cannot tip {name} {math.degrees(angle):.0f} degrees '
+                             f'when holding it by its {side} lip')
 
         def line(start, end, label):
             return [Move(*point, label, yaw=yaw) for point in line_points(start, end)]
@@ -645,11 +685,14 @@ class Planner(Node):
             *line(above, hold, f'the {side} lip of {name}'),
             Grip(open=False),
             *line(hold, lifted, f'lift {name}'),
-            # carry it along the ray to the shaker and pour
-            *line(lifted, at_shaker, f'carry {name} to the shaker'),
-            Pour(color, amount, toward=toward, wrist=at_shaker, yaw=yaw, pivot=pivot),
+            # Carry it to the shaker in one move and pour. The carry is a
+            # straight line in joint space, not of the wrist: it does not stop
+            # on the way, and the cup stays upright.
+            Move(*at_shaker, f'carry {name} to the shaker', yaw=yaw, direct=True),
+            Pour(color, amount, toward=toward, wrist=at_shaker, yaw=yaw, pivot=pivot,
+                 pour_pivot=pour_pivot),
             # put it back where it was
-            *line(at_shaker, lifted, f'carry {name} back'),
+            Move(*lifted, f'carry {name} back', yaw=yaw, direct=True),
             *line(lifted, hold, f'set {name} down'),
             Grip(open=True),
             *line(hold, above, f'let go of {name}'),
@@ -796,6 +839,7 @@ class Planner(Node):
         goal = GoToPose.Goal()
         goal.pose.header.frame_id = BASE_FRAME
         goal.pose.header.stamp = self.get_clock().now().to_msg()
+        goal.direct = job.direct
         position = goal.pose.pose.position
         position.x, position.y, position.z = float(job.x), float(job.y), float(job.z)
         quat = goal.pose.pose.orientation
@@ -887,6 +931,11 @@ class Planner(Node):
         job, p = self.current, result.position
         if not result.found:
             self.get_logger().warn(f'Nothing at ({job.x:.2f}, {job.y:.2f}) on the closer look')
+        elif result.label == SHAKER_LABEL and self.shaker is not None:
+            # there is one shaker, so this is most likely a cup whose beads were not seen
+            self.get_logger().warn(
+                f'Another shaker at ({p.x:.3f}, {p.y:.3f}), keeping the first at '
+                f'({self.shaker.x:.3f}, {self.shaker.y:.3f})')
         elif result.label == SHAKER_LABEL:
             self.shaker = p
             self.get_logger().info(f'Shaker at ({p.x:.3f}, {p.y:.3f})')
@@ -947,30 +996,47 @@ class Planner(Node):
 
     # ---- Pour --------------------------------------------------------------
     def _pour(self, job):
-        """Tip the cup about its lip toward the shaker, hold it, and tip it back.
+        """Tip the cup a little, bring its lip over the shaker, pour, and undo it all.
 
         Runs as Moves in POUR_STEP_DEG steps, so the cup turns about the lip
         rather than swinging through whatever joint-space path MoveIt picks.
         """
         tilt, hold = pour_settings(job.amount)
+        first = pre_tilt(tilt)
         self.get_logger().info(
             f'Pouring {job.amount:.2f} of {job.color}: tipping {math.degrees(tilt):.0f} degrees '
             f'for {hold:.1f} s')
 
-        count = max(1, math.ceil(math.degrees(tilt) / POUR_STEP_DEG))
-        angles = [tilt * i / count for i in range(1, count + 1)]
+        def steps(start, end):
+            """Return the tilts from start to end, without start itself."""
+            count = max(1, math.ceil(math.degrees(abs(end - start)) / POUR_STEP_DEG))
+            return [start + (end - start) * i / count for i in range(1, count + 1)]
 
-        def tipped(angle, label):
-            position, quat = tilted_pose(job.wrist, job.yaw, job.pivot, job.toward, angle)
+        # the cup upright with its lip at pour_pivot: where the tilts over the shaker start from
+        over_shaker = shifted(job.wrist, job.pivot, job.pour_pivot)
+
+        def tipped(angle, over, label):
+            wrist, pivot = (over_shaker, job.pour_pivot) if over else (job.wrist, job.pivot)
+            position, quat = tilted_pose(wrist, job.yaw, pivot, job.toward, angle)
             return Move(*position, label, yaw=job.yaw, quat=quat)
 
-        jobs = [tipped(a, f'tip the {job.color} cup {math.degrees(a):.0f} degrees')
-                for a in angles]
+        cup = f'the {job.color} cup'
+        jobs = []
+        # tip it as far as it goes with nothing coming out, where the carry ended
+        jobs += [tipped(a, False, f'tip {cup} {math.degrees(a):.0f} degrees')
+                 for a in steps(0.0, first)]
+        # tipped, its lip is its lowest point on the shaker's side: bring it down and in
+        jobs.append(tipped(first, True, f'bring the lip of {cup} over the shaker'))
+        jobs += [tipped(a, True, f'tip {cup} {math.degrees(a):.0f} degrees')
+                 for a in steps(first, tilt)]
         jobs.append(Wait(hold, f'let the {job.color} beads pour'))
-        # back the way it came, ending straight down at the start
-        jobs += [tipped(a, f'tip the {job.color} cup back to {math.degrees(a):.0f} degrees')
-                 for a in reversed(angles[:-1])]
-        jobs.append(Move(*job.wrist, f'the {job.color} cup upright', yaw=job.yaw))
+        # back the way it came, ending straight down where the carry ended
+        jobs += [tipped(a, True, f'tip {cup} back to {math.degrees(a):.0f} degrees')
+                 for a in steps(tilt, first)]
+        jobs.append(tipped(first, False, f'take the lip of {cup} away from the shaker'))
+        jobs += [tipped(a, False, f'tip {cup} back to {math.degrees(a):.0f} degrees')
+                 for a in steps(first, 0.0)[:-1]]
+        jobs.append(Move(*job.wrist, f'{cup} upright', yaw=job.yaw))
 
         self.job_queue = jobs + self.job_queue
         self.execute_jobs()
