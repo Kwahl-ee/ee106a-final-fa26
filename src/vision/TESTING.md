@@ -9,6 +9,30 @@ run on a lab computer yet.
 Do not use `bringup.launch.py` for this: it starts the planner, which runs the
 sweep and the recipe by itself.
 
+## The short way
+
+[scripts/vision_test.sh](../../scripts/vision_test.sh) does steps 5 and 2 below,
+with color (HSV) detection only: no depth image is needed.
+
+```bash
+# after terminals 1 to 4 of the bring-up below
+scripts/vision_test.sh node     # terminal 5: the vision node, leave it running
+
+# terminal 6: point the camera down (step 1 below), then
+scripts/vision_test.sh find
+```
+
+`find` prints each thing's position and color, and a ready-to-paste
+`goto_pose` command that puts the gripper above it. `LOOK_SEC=5` looks for
+longer; `HOVER_Z=0.405` sets the height of the printed move (default 0.36).
+
+The script starts the node with `shaker_mode:=fill` and `use_latest_tf:=true`.
+The second is for the warning `No base_link -> camera_color_optical_frame for
+this image: ... extrapolation ...`: it means the camera's clock and the arm's
+clock disagree, so TF has nothing at the image's time stamp. With
+`use_latest_tf` the node uses the newest transform instead, which is right as
+long as the arm is still.
+
 ## Bring-up
 
 One terminal each, all sourced (`source install/setup.bash`).
@@ -125,7 +149,8 @@ Read the vision node's status line, printed every few seconds:
 | It says | The problem is |
 | --- | --- |
 | nothing, or `0 images in` | the camera (terminal 3) or the remap in terminal 5 |
-| `no tf` goes up | the arm (terminal 1) or the camera transform (terminal 4) |
+| `no tf` goes up | the arm (terminal 1), the camera transform (terminal 4), or the clocks: add `-p use_latest_tf:=true` |
+| `No depth image to go with this color image` | `shaker_mode` is `depth`: add `-p shaker_mode:=fill`, or check `align_depth.enable:=true` in terminal 3 |
 | `tilted` goes up | the camera is not within 8° of straight down |
 | `moving` goes up | the arm has not stopped |
 | images are used but nothing is found | the HSV ranges or the cup position in the image: look at the debug image |
