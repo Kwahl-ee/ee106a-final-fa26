@@ -8,6 +8,7 @@ from builtin_interfaces.msg import Duration
 import sys
 
 CALL_TIMEOUT_SEC = 15.0  # give up on a MoveIt call that has not answered by then
+VALID_TIMEOUT_SEC = 2.0  # a state validity check answers in milliseconds
 
 
 # Example usage:
@@ -93,6 +94,9 @@ class IKPlanner(Node):
         req.motion_plan_request.group_name = 'ur_manipulator'
         req.motion_plan_request.allowed_planning_time = 5.0
         req.motion_plan_request.planner_id = "RRTConnectkConfigDefault"
+        # start from where the arm is now. Without this MoveIt does the same,
+        # but logs "Found empty JointState message" four times per plan.
+        req.motion_plan_request.start_state.is_diff = True
 
         goal_constraints = Constraints()
         for name, pos in zip(target_joint_state.name, target_joint_state.position):
@@ -171,19 +175,21 @@ class IKPlanner(Node):
         the planning scene there, or a joint would be past its limit. Joints
         not named stay where they are now. If MoveIt does not answer, the
         state it did not answer for counts as blocked.
+
+        One request at a time: a service keeps only its last 10 requests, so
+        sending them all at once loses the first ones, and they are never
+        answered.
         """
-        futures = []
-        for positions in states:
+        for i, positions in enumerate(states):
             req = GetStateValidity.Request()
             req.group_name = 'ur_manipulator'
             req.robot_state.joint_state.name = list(joint_names)
             req.robot_state.joint_state.position = [float(p) for p in positions]
             req.robot_state.is_diff = True
-            futures.append(self.valid_client.call_async(req))
-        for i, future in enumerate(futures):
-            rclpy.spin_until_future_complete(self, future, timeout_sec=CALL_TIMEOUT_SEC)
+            future = self.valid_client.call_async(req)
+            rclpy.spin_until_future_complete(self, future, timeout_sec=VALID_TIMEOUT_SEC)
             if not future.done() or future.result() is None:
-                self.get_logger().error('State validity service failed.')
+                self.get_logger().error('State validity service did not answer.')
                 return i
             if not future.result().valid:
                 return i

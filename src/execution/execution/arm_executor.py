@@ -255,7 +255,7 @@ class ArmExecutor(Node):
                 self.get_logger().info(
                     f'Only {fraction:.0%} of the straight line solved, planning in joint space')
 
-            target = self.ik_planner.compute_ik(self.joint_state, x, y, z, qx, qy, qz, qw)
+            target = self.ik_planner.compute_ik(self._turned_seed(x, y), x, y, z, qx, qy, qz, qw)
             if target is None:
                 self.get_logger().error(f'No IK solution for ({x:.3f}, {y:.3f}, {z:.3f})')
                 return False
@@ -315,7 +315,7 @@ class ArmExecutor(Node):
         return joint_line_trajectory(knots, top_speed, top_accel)
 
     def _turned_seed(self, x, y):
-        """Return the joint state to start the IK for a direct move to (x, y, ...) from.
+        """Return the joint state to start the IK for a move to (x, y, ...) from.
 
         It is where the arm is now, with the base joint turned so the wrist
         points at (x, y). The IK then lands on the answer nearest that, which
