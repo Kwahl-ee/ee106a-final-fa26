@@ -58,8 +58,11 @@ def generate_launch_description():
         # camera_tf_node below gives that frame a parent on the wrist, and a frame
         # can only have one parent: with both, TF uses whichever arrived last,
         # and the camera is not connected to the robot half the time.
+        # Depth lined up with the color image is what the vision node measures
+        # the table height from.
         launch_arguments={
             'publish_tf': 'false',
+            'align_depth.enable': 'true',
         }.items(),
     )
 

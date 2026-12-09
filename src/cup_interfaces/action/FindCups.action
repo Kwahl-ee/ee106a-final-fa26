@@ -7,5 +7,12 @@
 # Roughly where the middle of each thing on the table is, cups and shaker
 # alike, one entry per thing. base_link frame, meters. Only x and y are used.
 geometry_msgs/Point[] positions
+
+# Height of the table top in base_link, meters. If table_measured is true it
+# was measured from the depth images of the sweep, and the planner uses it in
+# place of its own TABLE_Z. If false it is just the vision node's table_z
+# parameter.
+float64 table_z
+bool table_measured
 ---
 # No feedback

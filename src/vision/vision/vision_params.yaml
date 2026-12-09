@@ -5,7 +5,14 @@
 # path_planning/planner_node.py (TABLE_Z, CUP_HEIGHT, SHAKER_HEIGHT).
 vision:
   ros__parameters:
+    # Height of the table top in base_link. With estimate_table it is only where
+    # the measuring starts from: the real height is taken from the depth images
+    # of the sweep (the plane most points lie on, by RANSAC) and reported to the
+    # planner. Needs the camera launched with align_depth.enable:=true; without
+    # depth images this number is used as it is.
     table_z: 0.0
+    estimate_table: true
+    table_max_change: 0.30       # a flat surface further than this from table_z is not the table
     cup_height: 0.12             # table to the lip, same as the planner's CUP_HEIGHT
     shaker_height: 0.165         # same as the planner's SHAKER_HEIGHT
 

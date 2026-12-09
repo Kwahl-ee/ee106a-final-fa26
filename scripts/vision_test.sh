@@ -2,19 +2,20 @@
 # Test the vision node by hand, with color (HSV) detection only.
 #
 #   scripts/vision_test.sh node    start the vision node for testing (leave it running)
-#   scripts/vision_test.sh find    print where the cups are, and the command to go to each
+#   scripts/vision_test.sh find    print where the cups are, the table height, and the
+#                                  command to go to each cup
 #
 # Before either: source install/setup.bash, and have the arm (enable_comms),
 # the camera and the wrist-to-camera transform up. See src/vision/TESTING.md.
 #
 # Settings for `find`, as environment variables:
 #   LOOK_SEC  how long to look before asking, in seconds          (default 3)
-#   HOVER_Z   height of wrist_3_link for the printed move, meters (default 0.36:
-#             0.12 cup + 0.14 gripper + 0.10 clearance)
+#   HOVER     height of wrist_3_link above the table for the printed move, in
+#             meters (default 0.36: 0.12 cup + 0.14 gripper + 0.10 clearance)
 set -u
 
 LOOK_SEC="${LOOK_SEC:-3}"
-HOVER_Z="${HOVER_Z:-0.36}"
+HOVER="${HOVER:-0.36}"
 
 if ! command -v ros2 > /dev/null; then
     echo "ros2 not found: source install/setup.bash first" >&2
@@ -68,6 +69,19 @@ find_cups() {
         in_result && /x:/ { x = $NF }
         in_result && /y:/ { printf "%.3f %.3f\n", x, $NF }')"
 
+    # the table height, measured from the depth images while looking
+    local table_z measured hover_z
+    table_z="$(echo "$result" | awk '/table_z:/ { print $NF }')"
+    measured="$(echo "$result" | awk '/table_measured:/ { print tolower($NF) }')"
+    table_z="${table_z:-0.0}"
+    echo
+    if [ "$measured" = "true" ]; then
+        printf 'Table top measured at z = %.3f m in base_link\n' "$table_z"
+    else
+        printf 'Table height NOT measured (no depth images?), using table_z = %.3f m\n' "$table_z"
+    fi
+    hover_z="$(awk -v t="$table_z" -v h="$HOVER" 'BEGIN { printf "%.3f", t + h }')"
+
     if [ -z "$positions" ]; then
         echo "Nothing found. Check the vision node's terminal: its status line says how"
         echo "many images were used and why the others were skipped."
@@ -87,12 +101,12 @@ find_cups() {
     fi
 
     echo
-    echo "To put the gripper above one (wrist_3_link at z = ${HOVER_Z}, tool down):"
+    echo "To put the gripper above one (wrist_3_link ${HOVER} m above the table, tool down):"
     echo "$positions" | while read -r x y; do
         echo
         echo "ros2 action send_goal /bartender/goto_pose bartender_interfaces/action/GoToPose \\"
         echo "  \"{pose: {header: {frame_id: base_link}, pose: {position: {x: $x, y: $y," \
-             "z: $HOVER_Z}, orientation: {x: 0.0, y: 1.0, z: 0.0, w: 0.0}}}}\""
+             "z: $hover_z}, orientation: {x: 0.0, y: 1.0, z: 0.0, w: 0.0}}}}\""
     done
 }
 

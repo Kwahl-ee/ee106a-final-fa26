@@ -12,7 +12,11 @@ Serves the two actions described in cup_interfaces/README.md:
 Images come from the planner on /sweep/image_raw, unchanged from the RealSense.
 For each image we look up where the camera was in TF at the image's own stamp,
 then find every bead disc in it (see detection.py) and cast their middles onto
-the right plane to get (x, y) in base_link. The shaker is found in the aligned
+the right plane to get (x, y) in base_link. How high the table is comes from
+the sweep too: in each image's aligned depth, the table is the plane most
+points lie on (RANSAC, see detection.table_plane), and /find_cups reports it
+to the planner. Without depth images the table_z parameter is used. The
+shaker can be found in the aligned
 depth image instead: it is the round patch of points standing higher than the
 cups. shaker_mode:=leftover needs no depth: everything that is not the color
 of the table is a thing, and a thing with no beads of a known color in it is
@@ -50,7 +54,7 @@ from sensor_msgs.msg import CameraInfo, Image
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from vision.detection import DEFAULT_RANGES, SHAKER_LABEL, Detector, cluster
+from vision.detection import DEFAULT_RANGES, SHAKER_LABEL, Detector, cluster, table_plane
 
 BASE_FRAME = 'base_link'
 SWEEP_IMAGE_TOPIC = '/sweep/image_raw'
@@ -65,6 +69,11 @@ DEFAULT_DEPTH_TOPIC = '/camera/camera/aligned_depth_to_color/image_raw'
 
 # How far back we look in TF to tell whether the camera was moving
 MOTION_CHECK_SEC = 0.1
+
+# The table height counts as measured once this many sweep images gave one,
+# and the middle half of them agree to within this many meters
+TABLE_MIN_IMAGES = 3
+TABLE_MAX_SPREAD = 0.01
 
 
 def camera_still(pose_now, pose_before, max_move, max_turn):
@@ -159,6 +168,16 @@ class VisionNode(Node):
         shaker_mode = str(self.declare_parameter('shaker_mode', 'leftover').value)
         # 'leftover' only: a thing on the table is at least this many pixels
         min_thing_area = int(self.declare_parameter('min_thing_area', 5000).value)
+        # Measure the table height from the depth images of the sweep, instead
+        # of trusting table_z. Needs the camera launched with
+        # align_depth.enable:=true; without depth images table_z is used.
+        self.estimate_table = bool(self.declare_parameter('estimate_table', True).value)
+        # A flat surface further than this from table_z is not the table (the floor, say)
+        self.table_max_change = float(self.declare_parameter('table_max_change', 0.30).value)
+        self.table_param = table_z
+        self.table_heights = []     # the table's height in each sweep image so far
+        self.table_measured = False  # enough images, and they agree
+        self.table_frozen = False    # set by /find_cups: the planner has taken the height
         # Shaker top diameter in meters to check the patch against (0 = any size)
         shaker_diameter = float(self.declare_parameter('shaker_diameter', 0.0).value)
         depth_topic = self.declare_parameter('depth_topic', DEFAULT_DEPTH_TOPIC).value
@@ -248,7 +267,7 @@ class VisionNode(Node):
         self.create_subscription(Image, SWEEP_IMAGE_TOPIC, self.image_callback, 10,
                                  callback_group=group)
         self.use_depth = shaker_mode == 'depth'
-        if self.use_depth:
+        if self.use_depth or self.estimate_table:
             self.create_subscription(Image, depth_topic, self.depth_callback,
                                      qos_profile_sensor_data, callback_group=group)
         self.find_server = ActionServer(
@@ -284,8 +303,9 @@ class VisionNode(Node):
             best = min(self.depths, key=lambda d: abs(d[0] - when), default=None)
         if best is None or abs(best[0] - when) > self.max_depth_lag:
             self.get_logger().warn(
-                'No depth image to go with this color image, so no shaker. Is the camera '
-                'launched with align_depth.enable:=true?', throttle_duration_sec=5.0)
+                'No depth image to go with this color image. Is the camera launched with '
+                'align_depth.enable:=true? Without it the table height is not measured, and '
+                'shaker_mode depth finds no shaker', throttle_duration_sec=5.0)
             return None
         depth = self.bridge.imgmsg_to_cv2(best[1], 'passthrough')
         if depth.dtype == np.uint16:
@@ -323,7 +343,10 @@ class VisionNode(Node):
 
         bgr = self.bridge.imgmsg_to_cv2(msg, 'bgr8')
         debug = bgr.copy() if self.debug_image else None
-        depth = self.depth_for(stamp) if self.use_depth else None
+        measuring = self.estimate_table and not self.table_frozen
+        depth = self.depth_for(stamp) if self.use_depth or measuring else None
+        if measuring and depth is not None:
+            self.measure_table(depth, pose)  # before detect, which casts onto the table
         found = [(x, y, label) for label, x, y, *_ in
                  self.detector.detect(bgr, self.intrinsics, pose, debug, depth=depth)]
         if self.want_snapshot:
@@ -350,6 +373,39 @@ class VisionNode(Node):
             out = self.bridge.cv2_to_imgmsg(cv2.resize(debug, None, fx=0.5, fy=0.5), 'bgr8')
             out.header = msg.header
             self.debug_pub.publish(out)
+
+    def measure_table(self, depth, pose):
+        """Take the table's height from one depth image and use the middle one so far."""
+        fit = table_plane(depth, self.intrinsics, pose)
+        if fit is None:
+            return  # no one flat, level surface fills this image
+        z = fit[0]
+        if abs(z - self.table_param) > self.table_max_change:
+            self.get_logger().warn(
+                f'The flat surface in view is at z = {z:.3f} m, over '
+                f'{self.table_max_change:.2f} m from table_z = {self.table_param:.3f}: not '
+                'taking it for the table', throttle_duration_sec=5.0)
+            return
+        with self.lock:
+            self.table_heights.append(z)
+            low, middle, high = np.percentile(self.table_heights, [25, 50, 75])
+            count = len(self.table_heights)
+        # used from the first image on, so every detection of a sweep is cast
+        # onto the same table; reported as measured only once the images agree
+        self.detector.table_z = float(middle)
+        measured = count >= TABLE_MIN_IMAGES and high - low <= TABLE_MAX_SPREAD
+        if measured and not self.table_measured:
+            self.get_logger().info(
+                f'Table top measured at z = {middle:.3f} m in {BASE_FRAME} '
+                f'(the table_z parameter says {self.table_param:.3f})')
+        self.table_measured = bool(measured)
+
+    def reset_table(self):
+        with self.lock:
+            self.table_heights = []
+        self.table_measured = False
+        self.table_frozen = False
+        self.detector.table_z = self.table_param
 
     def latest_tf_time(self, frame):
         """Return the time of the newest base_link -> `frame` transform, or None."""
@@ -397,8 +453,23 @@ class VisionNode(Node):
             detections, self.sweep = self.sweep, []
         positions = rough_positions(detections, self.cluster_radius, self.min_observations)
 
+        # The planner takes the table height from this answer, so it must not
+        # change afterwards. If it was not measured, go back to the parameter,
+        # which is also what the planner then uses.
+        self.table_frozen = True
+        if not self.table_measured:
+            self.detector.table_z = self.table_param
+
         result = FindCups.Result()
         result.positions = [Point(x=x, y=y, z=0.0) for x, y, _, _ in positions]
+        result.table_z = float(self.detector.table_z)
+        result.table_measured = self.table_measured
+        if self.table_measured:
+            self.get_logger().info(f'Find: table top at z = {result.table_z:.3f} m, measured '
+                                   f'in {len(self.table_heights)} images')
+        elif self.estimate_table:
+            self.get_logger().warn(f'Find: table height not measured, using table_z = '
+                                   f'{result.table_z:.3f} m')
         self.get_logger().info(
             f'Find: {len(detections)} detections in the sweep, {len(positions)} things '
             f'seen in at least {self.min_observations} images:')
@@ -463,8 +534,9 @@ class VisionNode(Node):
     def clear_callback(self, request, response):
         with self.lock:
             self.sweep = []
+        self.reset_table()
         response.success = True
-        response.message = 'Cleared all sweep detections'
+        response.message = 'Cleared all sweep detections and the table height'
         return response
 
 

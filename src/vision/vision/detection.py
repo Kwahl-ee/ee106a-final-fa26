@@ -273,6 +273,96 @@ def height_map(depth, intrinsics, pose, step, with_xy=False):
     return axis(2)
 
 
+def fit_plane_ls(points):
+    """Return (normal, offset) of the least-squares plane through N x 3 points.
+
+    The plane is normal . p + offset = 0, with a unit normal pointing up
+    (z >= 0). Orthogonal least squares, as in hw5's plane_fitting.py: the
+    plane goes through the centroid, and its normal is the direction the
+    points vary least in, which is the last right singular vector.
+    """
+    points = np.asarray(points, dtype=np.float64)
+    centroid = points.mean(axis=0)
+    _, _, vt = np.linalg.svd(points - centroid, full_matrices=False)
+    normal = vt[-1]
+    if normal[2] < 0.0:
+        normal = -normal
+    return normal, float(-normal @ centroid)
+
+
+def plane_distances(points, normal, offset):
+    """Return how far each of N x 3 points is from the plane, in meters."""
+    return np.abs(np.asarray(points, dtype=np.float64) @ normal + offset)
+
+
+def fit_plane_ransac(points, threshold=0.01, iterations=200, rng=None):
+    """Return (normal, offset, mask) of the plane most of the N x 3 points lie on, or None.
+
+    RANSAC, with the same steps as hw5's fit_plane_ransac (which called
+    pyransac3d for the first two):
+      1. `iterations` times, take 3 points at random and the plane through them;
+      2. keep the plane with the most points within `threshold` meters of it;
+      3. fit a least-squares plane to those points;
+      4. mask is the points within `threshold` of that final plane.
+    Points off the plane (cups, the shaker, the floor, bad readings) then have
+    no say in it, where a plain least-squares fit would be pulled by them.
+    None if there are fewer than 3 points or no three of them make a plane.
+    """
+    points = np.asarray(points, dtype=np.float64)
+    if len(points) < 3:
+        return None
+    rng = rng or np.random.default_rng()
+    picks = rng.integers(0, len(points), size=(iterations, 3))
+    a, b, c = points[picks[:, 0]], points[picks[:, 1]], points[picks[:, 2]]
+    normals = np.cross(b - a, c - a)
+    lengths = np.linalg.norm(normals, axis=1)
+    usable = lengths > 1e-9  # three points in a line make no plane
+    if not usable.any():
+        return None
+    normals = normals[usable] / lengths[usable, None]
+    offsets = -np.einsum('ij,ij->i', normals, a[usable])
+    # distance of every point to every candidate plane: (candidates, points)
+    close = np.abs(normals @ points.T + offsets[:, None]) <= threshold
+    best = points[close[np.argmax(close.sum(axis=1))]]
+    if len(best) < 3:
+        return None
+    normal, offset = fit_plane_ls(best)
+    return normal, offset, plane_distances(points, normal, offset) <= threshold
+
+
+def table_plane(depth, intrinsics, pose, step=8, max_points=4000, threshold=0.01,
+                max_tilt=math.radians(15.0), min_inliers=0.5, rng=None):
+    """Return (z, tilt, inliers) of the table top seen in a depth image, or None.
+
+    Every `step`-th pixel of the aligned depth image becomes a point in the
+    base frame, and the table is the plane most of them lie on (see
+    fit_plane_ransac). z is the mean height of the points on it, tilt the
+    angle between the plane and level in radians, and inliers the fraction of
+    the points that are on it.
+
+    None if that plane is tilted more than max_tilt (a wall, or the camera's
+    pose is wrong) or holds less than min_inliers of the points (the image is
+    mostly something other than one flat surface).
+    """
+    x, y, z = height_map(depth, intrinsics, pose, step, with_xy=True)
+    seen = ~np.isnan(z)
+    points = np.column_stack((x[seen], y[seen], z[seen]))
+    if len(points) < 100:
+        return None
+    rng = rng or np.random.default_rng()
+    if len(points) > max_points:
+        points = points[rng.choice(len(points), max_points, replace=False)]
+    fit = fit_plane_ransac(points, threshold, rng=rng)
+    if fit is None:
+        return None
+    normal, _, mask = fit
+    tilt = math.acos(min(1.0, float(normal[2])))
+    inliers = float(mask.mean())
+    if tilt > max_tilt or inliers < min_inliers:
+        return None
+    return float(points[mask, 2].mean()), tilt, inliers
+
+
 def shaker_from_depth(depth, intrinsics, pose, low_z, high_z, top_z, diameter=0.0,
                       tolerance=0.5, step=4, min_points=30, box=None, min_fill=0.3,
                       debug=None):

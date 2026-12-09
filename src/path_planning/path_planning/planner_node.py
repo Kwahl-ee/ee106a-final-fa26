@@ -47,7 +47,11 @@ from path_planning.moveit_check import MoveItCheck
 # ---------------------------------------------------------------------------
 TABLE_CENTER = (0.0, 0.55)  # (x, y) of the middle of the area to search
 TABLE_SIZE = (0.70, 0.40)   # (x length, y length) of the area to search
-TABLE_Z = 0.0               # height of the table top
+# Height of the table top. Only the first guess: the sweep runs at a height
+# worked out from it, and the vision node then measures the real height from
+# the depth images of the sweep. Everything after the sweep uses that.
+TABLE_Z = 0.0
+TABLE_Z_TRUST = 0.30        # a measured height further than this from TABLE_Z is not believed
 
 # ---------------------------------------------------------------------------
 # The cups and the shaker. Placeholders: measure these!
@@ -369,18 +373,26 @@ class Planner(Node):
 
         self.moveit = MoveItCheck()  # waits here until MoveIt is up
 
-        # Put the table in MoveIt's planning scene so no plan goes through it.
-        # The box covers the search area and its margin; its top is TABLE_Z.
+        # Height of the table top: TABLE_Z until the vision node has measured it
+        self.table_z = TABLE_Z
+        self._add_table()
+
+        # starts us off, then ends each Look when its time is up
+        self.create_timer(0.1, self._tick)
+
+    def _add_table(self):
+        """Put the table in MoveIt's planning scene so no plan goes through it.
+
+        The box covers the search area and its margin; its top is self.table_z.
+        Adding it again moves it.
+        """
         if not self.moveit.add_box(
                 'table',
-                (TABLE_CENTER[0], TABLE_CENTER[1], TABLE_Z - TABLE_THICKNESS / 2.0),
+                (TABLE_CENTER[0], TABLE_CENTER[1], self.table_z - TABLE_THICKNESS / 2.0),
                 (TABLE_SIZE[0] + 2.0 * SWEEP_MARGIN, TABLE_SIZE[1] + 2.0 * SWEEP_MARGIN,
                  TABLE_THICKNESS)):
             self.get_logger().warn('Could not add the table to the MoveIt planning scene, '
                                    'plans may go through it')
-
-        # starts us off, then ends each Look when its time is up
-        self.create_timer(0.1, self._tick)
 
     # -----------------------------------------------------------------------
     # Callbacks
@@ -478,7 +490,7 @@ class Planner(Node):
         # tops, not at the table: they are closer to the camera, so less of
         # them fits in an image.
         distance = (TABLE_SIZE[1] + 2.0 * SWEEP_MARGIN) / (2.0 * self.tan_across)
-        camera_z = TABLE_Z + max(CUP_HEIGHT, SHAKER_HEIGHT) + distance
+        camera_z = self.table_z + max(CUP_HEIGHT, SHAKER_HEIGHT) + distance
 
         # Where to stop along the way. Neighbouring images share a strip wider
         # than anything on the table, so a cup cut off by the edge of one
@@ -490,7 +502,7 @@ class Planner(Node):
         xs = [x_start + stop for stop in sweep_stops(length, seen, shared)]
         y = TABLE_CENTER[1]
         self.get_logger().info(
-            f'Sweeping in {len(xs)} stops with the camera {camera_z - TABLE_Z:.2f} m up')
+            f'Sweeping in {len(xs)} stops with the camera {camera_z - self.table_z:.2f} m up')
 
         self.streaming = True
         for x in xs:
@@ -519,7 +531,8 @@ class Planner(Node):
             yaw = math.atan2(y, x) - mount_angle
             yaw = (yaw + math.pi) % (2.0 * math.pi) - math.pi
             self.job_queue.append(self._camera_move(
-                x, y, TABLE_Z + REFINE_HEIGHT, yaw, f'above the thing at ({x:.2f}, {y:.2f})'))
+                x, y, self.table_z + REFINE_HEIGHT, yaw,
+                f'above the thing at ({x:.2f}, {y:.2f})'))
             self.job_queue.append(Refine(x, y))
         self.job_queue.append(StartRecipe())
 
@@ -578,8 +591,8 @@ class Planner(Node):
         quat = tool_down_quat(yaw)
 
         # heights of wrist_3_link
-        grasp_z = TABLE_Z + CUP_HEIGHT - GRASP_DEPTH + GRIPPER_LENGTH
-        hover_z = TABLE_Z + CUP_HEIGHT + HOVER_CLEARANCE + GRIPPER_LENGTH
+        grasp_z = self.table_z + CUP_HEIGHT - GRASP_DEPTH + GRIPPER_LENGTH
+        hover_z = self.table_z + CUP_HEIGHT + HOVER_CLEARANCE + GRIPPER_LENGTH
         carry_z = grasp_z + CARRY_LIFT
 
         above = (pick_x, pick_y, hover_z)      # over the lip, about to come down
@@ -592,7 +605,7 @@ class Planner(Node):
         # above where it stood.
         lip_out = POUR_STANDOFF - CUP_LIP_DIAMETER / 2.0
         pivot = (shaker.x + lip_out * dx, shaker.y + lip_out * dy,
-                 TABLE_Z + CUP_HEIGHT + CARRY_LIFT)
+                 self.table_z + CUP_HEIGHT + CARRY_LIFT)
         toward = ray_angle + math.pi  # from the cup to the shaker
 
         # Can MoveIt get above the lip, and from there follow straight lines
@@ -653,8 +666,8 @@ class Planner(Node):
 
         pick_x = shaker.x - SHAKER_DIAMETER / 2.0 * dx
         pick_y = shaker.y - SHAKER_DIAMETER / 2.0 * dy
-        grasp_z = TABLE_Z + SHAKER_HEIGHT - GRASP_DEPTH + GRIPPER_LENGTH
-        hover_z = TABLE_Z + SHAKER_HEIGHT + HOVER_CLEARANCE + GRIPPER_LENGTH
+        grasp_z = self.table_z + SHAKER_HEIGHT - GRASP_DEPTH + GRIPPER_LENGTH
+        hover_z = self.table_z + SHAKER_HEIGHT + HOVER_CLEARANCE + GRIPPER_LENGTH
         lift_z = grasp_z + MIX_LIFT
 
         above = (pick_x, pick_y, hover_z)
@@ -815,6 +828,21 @@ class Planner(Node):
             lambda: self._give_up('The vision node turned down the find request'))
 
     def _on_found(self, result):
+        # The vision node measures the table height from the depth images of
+        # the sweep. Every height from here on is worked out from it.
+        if not result.table_measured:
+            self.get_logger().warn(
+                f'The vision node did not measure the table height, using TABLE_Z = {TABLE_Z:.3f}')
+        elif abs(result.table_z - TABLE_Z) > TABLE_Z_TRUST:
+            self.get_logger().warn(
+                f'The vision node puts the table top at z = {result.table_z:.3f}, over '
+                f'{TABLE_Z_TRUST:.2f} m from TABLE_Z = {TABLE_Z:.3f}. Not believing it')
+        else:
+            self.table_z = result.table_z
+            self.get_logger().info(
+                f'Table top measured at z = {self.table_z:.3f} (TABLE_Z was {TABLE_Z:.3f})')
+            self._add_table()
+
         # the vision node may pick up things beside the table, which are not ours
         x_reach = TABLE_SIZE[0] / 2.0 + SWEEP_MARGIN
         y_reach = TABLE_SIZE[1] / 2.0 + SWEEP_MARGIN
