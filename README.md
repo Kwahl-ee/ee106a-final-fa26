@@ -659,6 +659,22 @@ solved, the gripper is turned 30, 60 and 90° either way
 3. `Cannot lay the gripper level beside the shaker, at every heading`, or
    `Only N% of the stirring path` at every heading: send the run folder.
 
+### 27. Joint speed limits 1.5 times higher (execution)
+
+The executor's joint limits are all 1.5 times what they were:
+`max_joint_speed` 1.2 rad/s and `max_joint_accel` 3.0 rad/s² (were 0.8 and
+2.0), the speed and acceleration of every move that does not ask for its
+own, and `joint_speed_limit` 2.4 rad/s and `joint_accel_limit` 6.0 rad/s²
+(were 1.6 and 4.0), the most a move may ask for. Moves that set their own
+speed keep it: the sweep (`SWEEP_JOINT_SPEED` 0.40, the vision node needs it
+slow), the cup to cup move (1.6) and the stirring (`MIX_SPEED` 1.0). Not
+tried on the robot.
+
+1. `colcon build --packages-select execution && source install/setup.bash`
+2. A run, hand on the e-stop: the moves are faster, nothing jerks.
+3. Too fast or jerky: lower `max_joint_speed` and `max_joint_accel` (launch
+   parameters of the executor, or their defaults in `arm_executor.py`).
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper
