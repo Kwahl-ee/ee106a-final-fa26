@@ -346,8 +346,8 @@ above and over time. Only tried on a simulated run.
 
 `SHAKER_HEIGHT` is now 0.165 m, as in the vision yaml (was 0.18), which
 lowers the pour, the mixing and the closer looks by 1.5 cm. The cup's lip
-still pours 4.5 cm over the shaker's top (`POUR_ABOVE`), so its wall passes
-about 3 cm over the rim in the model. A nearly full cup is carried in more
+now pours 1.5 cm over the shaker's top (`POUR_ABOVE`, lowered 3 cm from
+4.5), so its wall passes only about 0.1 cm over the rim in the model. A nearly full cup is carried in more
 upright; if its wall would then come lower than `POUR_WALL_CLEARANCE` over
 the rim, its lip is raised just enough (`wall_drop`). Not tried on the
 robot.
@@ -405,6 +405,22 @@ on the robot.
    should be 95% or more `shaker`, the spoon's less.
 5. Shaker taken for the spoon: lower `shaker_min_share`. Spoon still the
    shaker: its readings were steady too; raise it towards 1.0.
+
+### 13. Angle of repose test (planner)
+
+`ros2 run path_planning repose_test` measures `ANGLE_OF_REPOSE_DEG`: hand
+the gripper a cup of beads, type how deep they stand, and press Enter to tip
+it a little more each time; type `p` when the first beads come out. It
+records the tilt and the angle of repose that fits it to
+`~/bartender_runs/repose.csv`. Steps in the
+[path_planning README](src/path_planning/README.md#measuring-the-angle-of-repose).
+Not tried on the robot.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. `ros2 launch path_planning repose.launch.py`, then in another terminal
+   `ros2 run path_planning repose_test`.
+3. A few tries, at two or three bead depths: the angles should agree within
+   a few degrees. Put the mean in `ANGLE_OF_REPOSE_DEG`.
 
 ## Open issues
 

@@ -102,7 +102,7 @@ mixes. Team: Elise, Nathan, Kevin, Jonathan.
 
 | Package | Main files | Does |
 | --- | --- | --- |
-| `src/path_planning` | `planner_node.py`, `moveit_check.py`, `run_logger.py`, `run_events.py`, `launch/bringup.launch.py`, `config/recipes.yaml` | The planner: a queue of jobs (`Move`, `Look`, `Find`, `Refine`, `Ingredient`, `Pour`, `Mix`, `Lid`, ...) worked through one at a time. All tunable constants are at the top of `planner_node.py` |
+| `src/path_planning` | `planner_node.py`, `moveit_check.py`, `run_logger.py`, `run_events.py`, `repose_test.py`, `launch/bringup.launch.py`, `config/recipes.yaml` | The planner: a queue of jobs (`Move`, `Look`, `Find`, `Refine`, `Ingredient`, `Pour`, `Mix`, `Lid`, ...) worked through one at a time. All tunable constants are at the top of `planner_node.py` |
 | `src/execution` | `arm_executor.py`, `ik.py`, `joint_path.py` | Serves `/bartender/goto_pose` and the gripper services. Plans with MoveIt and sends joint trajectories |
 | `src/vision` | `vision_node.py`, `detection.py`, `vision_params.yaml` | Finds cups by bead color and the shaker; serves `/find_cups` and `/refine_cup` |
 | `src/cup_interfaces` | `action/FindCups.action`, `action/RefineCup.action` | planner ↔ vision |
