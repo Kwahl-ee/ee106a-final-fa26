@@ -431,6 +431,25 @@ def height_map(depth, intrinsics, pose, step, with_xy=False):
     return axis(2)
 
 
+def heights_in(depth, mask, intrinsics, pose):
+    """Return the height in the base frame of each pixel of `mask` with a depth reading.
+
+    `depth` is as for height_map, at the size of `mask`. Pixels with no
+    reading (0, or NaN) are left out, so the result can be shorter than the
+    mask: shiny metal often gives none.
+    """
+    fx, fy, cx, cy, info_w, info_h = intrinsics
+    height, width = depth.shape[:2]
+    vs, us = np.nonzero(mask)
+    d = depth[vs, us].astype(np.float64)
+    ok = np.isfinite(d) & (d > 0.0)
+    a = (us[ok] * info_w / width - cx) / fx
+    b = (vs[ok] * info_h / height - cy) / fy
+    origin, rotation = pose
+    row = rotation[2]
+    return origin[2] + d[ok] * (row[0] * a + row[1] * b + row[2])
+
+
 def fit_plane_ls(points):
     """Return (normal, offset) of the least-squares plane through N x 3 points.
 
@@ -615,6 +634,15 @@ def draw_detection(debug, label, u, v, diameter, point):
                 cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 255, 255), 2)
 
 
+def stats_text(stats):
+    """One line of what the spoon test measured on a thing, for the debug image."""
+    text = (f"{stats['across'] * 100:.1f}cm fill {stats['fill']:.2f} "
+            f"dark {stats['dark']:.2f}")
+    if math.isnan(stats['tall']):
+        return text + f" depth {stats['depth_valid']:.2f}"
+    return text + f" tall {stats['tall']:.2f} top {stats['top'] * 100:.0f}cm"
+
+
 class Detector:
     """Finds every cup (by bead color) and the shaker in one image.
 
@@ -657,6 +685,14 @@ class Detector:
     shaker_dark_v over shaker_dark_share of it) and which is at most
     spoon_max_diameter across when taken to be at the spoon's top. It is
     placed at that height.
+    With spoon_by_depth and a depth image, the depth decides instead, as it
+    does not care how the spoon looks from an angle: of the pixels of the
+    thing with a depth reading, at least spoon_tall_share must stand higher
+    than halfway between the shaker's top and the spoon's top (the spoon's
+    bowl does, the open shaker does not). Only if at least depth_min_valid of
+    the thing's pixels have a reading; shiny metal can leave too few, and then
+    the test above is used. A spoon standing inside the shaker would be taken
+    for the spoon: this is for the spoon standing on the table.
     """
 
     def __init__(self, ranges, table_z=0.0, cup_height=0.12, shaker_height=0.165,
@@ -667,7 +703,14 @@ class Detector:
                  table_min_share=0.2, thing_texture=14.0, texture_window=9,
                  empty_cup_share=0.35, max_thing_diameter=0.14, spoon_height=0.25,
                  spoon_max_diameter=0.05, min_spoon_area=800, spoon_min_fill=0.5,
-                 shaker_dark_v=120, shaker_dark_share=0.6):
+                 shaker_dark_v=120, shaker_dark_share=0.6, spoon_by_depth=True,
+                 depth_min_valid=0.2, spoon_tall_share=0.1):
+        self.spoon_by_depth = spoon_by_depth
+        self.depth_min_valid = depth_min_valid
+        self.spoon_tall_share = spoon_tall_share
+        # what was measured on each thing with no beads in the last image, for
+        # the debug image and the run record: see leftovers
+        self.thing_stats = []
         self.spoon_min_fill = spoon_min_fill
         self.spoon_height = spoon_height
         self.spoon_max_diameter = spoon_max_diameter
@@ -701,6 +744,30 @@ class Detector:
         self.bead_close_px = bead_close_px
         self.bead_open_px = bead_open_px
 
+    def wants_depth(self):
+        """True if detect can use a depth image even outside shaker_mode 'depth'."""
+        return self.shaker_mode == 'leftover' and self.spoon_height > 0.0 and self.spoon_by_depth
+
+    def spoon_from_depth(self, depth, inside, intrinsics, pose):
+        """Return (is_spoon, valid, tall, top) for a thing, from the depth image.
+
+        valid: share of the thing's pixels with a depth reading. tall: share of
+        those standing higher than halfway between the shaker's top and the
+        spoon's top. top: the 90th percentile of their heights above the table,
+        m. is_spoon is None if there is no depth image or too few readings.
+        """
+        if depth is None:
+            return None, 0.0, math.nan, math.nan
+        total = int(np.count_nonzero(inside))
+        z = heights_in(depth, inside, intrinsics, pose)
+        valid = z.size / total if total else 0.0
+        if z.size == 0 or valid < self.depth_min_valid:
+            return None, valid, math.nan, math.nan
+        split = self.table_z + (self.shaker_height + self.spoon_height) / 2.0
+        tall = float((z > split).mean())
+        top = float(np.percentile(z, 90)) - self.table_z
+        return tall >= self.spoon_tall_share, valid, tall, top
+
     def top_z(self, label):
         """Height of the middle of the top of a thing: cup lip, shaker mouth, spoon top."""
         if label == SPOON_LABEL:
@@ -721,11 +788,13 @@ class Detector:
 
         bead_height is NaN for the shaker and when it cannot be estimated.
         `depth` is the aligned depth image in meters (0 = no reading), needed to
-        find the shaker in shaker_mode 'depth'. If `debug` is an image, each
+        find the shaker in shaker_mode 'depth', and used to tell the spoon from
+        the shaker in 'leftover' (see wants_depth). If `debug` is an image, each
         detection is drawn on it.
         """
         hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
         height, width = hsv.shape[:2]
+        self.thing_stats = []
         self.table = (table_region(hsv, self.things_range, self.table_min_share)
                       if self.cut_to_table else None)
         if debug is not None and self.table is not None:
@@ -753,9 +822,9 @@ class Detector:
             found += self.place(label, u, v, diameter, area, bead_height, plane_z,
                                 intrinsics, width, height, pose, debug)
 
+        if depth is not None and depth.shape[:2] != (height, width):
+            depth = cv2.resize(depth, (width, height), interpolation=cv2.INTER_NEAREST)
         if self.shaker_mode == 'depth' and depth is not None:
-            if depth.shape[:2] != (height, width):
-                depth = cv2.resize(depth, (width, height), interpolation=cv2.INTER_NEAREST)
             low, high = self.shaker_heights()
             circle = shaker_from_depth(depth, intrinsics, pose, low, high,
                                        self.top_z(SHAKER_LABEL), self.shaker_diameter,
@@ -774,7 +843,8 @@ class Detector:
                                     float('nan'), self.top_z(SHAKER_LABEL), intrinsics, width,
                                     height, pose, debug)
         elif self.shaker_mode == 'leftover':
-            found += self.leftovers(hsv, found, intrinsics, width, height, pose, debug)
+            found += self.leftovers(hsv, found, intrinsics, width, height, pose, debug,
+                                    depth if self.wants_depth() else None)
         return found
 
     def place(self, label, u, v, diameter, area, bead_height, plane_z, intrinsics, width,
@@ -792,7 +862,7 @@ class Detector:
         return [(label, float(point[0]), float(point[1]), float(area), bead_height,
                  float(u), float(v))]
 
-    def leftovers(self, hsv, cups, intrinsics, width, height, pose, debug=None):
+    def leftovers(self, hsv, cups, intrinsics, width, height, pose, debug=None, depth=None):
         """Return a shaker detection for each thing on the table with no beads in it.
 
         The 'things' mask is everything that is not the color of the table.
@@ -820,18 +890,28 @@ class Detector:
             tint = debug[mask > 0]
             debug[mask > 0] = (tint * 0.5 + np.array((127, 0, 127))).astype(debug.dtype)
         found = []
+        self.thing_stats = []
         cup_colored = raw_mask(hsv, self.cup_range) > 0
         smallest = self.min_thing_area
         if self.spoon_height > 0.0:
             smallest = min(smallest, self.min_spoon_area)
         for u, v, diameter, area, fill, inside in round_blobs(mask, smallest):
             label = SHAKER_LABEL
+            stats = {}
             if self.spoon_height > 0.0:
                 dark, _ = opening(hsv, u, v, diameter, self.shaker_dark_v)
-                if fill >= self.spoon_min_fill and dark < self.shaker_dark_share and self.meters(
-                        u, v, diameter, self.top_z(SPOON_LABEL), intrinsics, width, height,
-                        pose) <= self.spoon_max_diameter:
+                across = self.meters(u, v, diameter, self.top_z(SPOON_LABEL), intrinsics,
+                                     width, height, pose)
+                spoon, valid, tall, top = self.spoon_from_depth(depth, inside, intrinsics, pose)
+                by = 'depth'
+                if spoon is None:  # no depth to go by: how it looks from above
+                    by = 'shape'
+                    spoon = (fill >= self.spoon_min_fill and dark < self.shaker_dark_share
+                             and across <= self.spoon_max_diameter)
+                if spoon:
                     label = SPOON_LABEL
+                stats = dict(across=across, fill=fill, dark=dark, depth_valid=valid,
+                             tall=tall, top=top, by=by)
             if label != SPOON_LABEL and area < self.min_thing_area:
                 continue
             has_beads = any(math.hypot(cup[5] - u, cup[6] - v) < diameter / 2.0 for cup in cups)
@@ -840,16 +920,23 @@ class Detector:
             wide = self.max_thing_diameter > 0.0 and self.meters(
                 u, v, diameter, self.top_z('cup'), intrinsics, width, height,
                 pose) > self.max_thing_diameter
+            text = ('too wide' if wide else 'beads' if has_beads
+                    else 'empty cup' if empty_cup else 'no beads')
+            if label == SPOON_LABEL and not (wide or has_beads or empty_cup):
+                text = f'spoon by {stats["by"]}'
+            if stats:
+                self.thing_stats.append(dict(u=u, v=v, label=text, **stats))
             if debug is not None:
                 cv2.circle(debug, (int(u), int(v)), int(diameter / 2), (255, 0, 255), 2)
                 # above the circle, clear of the label drawn in the middle
                 corner = (max(int(u - diameter / 2), 0), max(int(v - diameter / 2) - 10, 30))
-                text = ('too wide' if wide else 'beads' if has_beads
-                        else 'empty cup' if empty_cup else 'no beads')
-                if label == SPOON_LABEL and not (wide or has_beads or empty_cup):
-                    text = f'small, fill {fill:.2f}'
                 cv2.putText(debug, text, corner, cv2.FONT_HERSHEY_SIMPLEX, 1.0,
                             (255, 0, 255), 2)
+                if stats:
+                    # the numbers the spoon test goes by, to tune it from the screen
+                    below = (corner[0], min(int(v + diameter / 2) + 30, debug.shape[0] - 5))
+                    cv2.putText(debug, stats_text(stats), below, cv2.FONT_HERSHEY_SIMPLEX,
+                                0.8, (255, 0, 255), 2)
             if has_beads or empty_cup or wide:
                 continue
             point = pixel_to_plane(u, v, intrinsics, width, height, self.top_z(label), pose)

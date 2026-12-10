@@ -394,7 +394,8 @@ class VisionNode(Node):
                                  qos_profile_sensor_data, callback_group=group)
         self.create_subscription(Image, SWEEP_IMAGE_TOPIC, self.image_callback, 10,
                                  callback_group=group)
-        self.use_depth = shaker_mode == 'depth'
+        # the shaker is found in depth, or the spoon is told from it by height
+        self.use_depth = shaker_mode == 'depth' or self.detector.wants_depth()
         if self.use_depth or self.estimate_table:
             self.create_subscription(Image, depth_topic, self.depth_callback,
                                      qos_profile_sensor_data, callback_group=group)
@@ -432,8 +433,9 @@ class VisionNode(Node):
         if best is None or abs(best[0] - when) > self.max_depth_lag:
             self.get_logger().warn(
                 'No depth image to go with this color image. Is the camera launched with '
-                'align_depth.enable:=true? Without it the table height is not measured, and '
-                'shaker_mode depth finds no shaker', throttle_duration_sec=5.0)
+                'align_depth.enable:=true? Without it the table height is not measured, '
+                'shaker_mode depth finds no shaker and the spoon is told from the shaker '
+                'by its shape only', throttle_duration_sec=5.0)
             return None
         depth = self.bridge.imgmsg_to_cv2(best[1], 'passthrough')
         if depth.dtype == np.uint16:
@@ -487,7 +489,8 @@ class VisionNode(Node):
             self.want_snapshot = False
             self.save_snapshot(bgr, depth, pose, found)
         self.event('seen', phase='refine' if closer_look else 'sweep', camera=pose[0],
-                   things=[(label, x, y, bead_height) for x, y, label, _, _, bead_height in found])
+                   things=[(label, x, y, bead_height) for x, y, label, _, _, bead_height in found],
+                   measured=self.detector.thing_stats)
 
         with self.lock:
             if self.refining is not None:

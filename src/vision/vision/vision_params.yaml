@@ -64,6 +64,18 @@ vision:
     spoon_min_fill: 0.5
     shaker_dark_v: 120
     shaker_dark_share: 0.6
+    # Spoon or shaker by height, from the aligned depth image: a thing is the
+    # spoon if at least spoon_tall_share of its pixels with a depth reading
+    # stand higher than halfway between the shaker's top (shaker_height) and
+    # the spoon's top (spoon_height). Used only where at least depth_min_valid
+    # of the thing's pixels have a reading (shiny metal can leave holes);
+    # otherwise the shape test above decides. The debug image shows, under
+    # each thing with no beads: size at the spoon's top, fill, dark share and
+    # 'tall' and 'top' (90th percentile height above the table), or 'depth'
+    # (the share with a reading) if there were too few. Not tried on the robot.
+    spoon_by_depth: true
+    depth_min_valid: 0.2
+    spoon_tall_share: 0.1
     depth_topic: /camera/camera/aligned_depth_to_color/image_raw
     max_depth_lag_sec: 0.1       # depth must be this close in time to the color image
     # Where things can be: the planner's search area (its TABLE_CENTER and
