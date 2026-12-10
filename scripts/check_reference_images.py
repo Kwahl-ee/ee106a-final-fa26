@@ -90,8 +90,10 @@ def main():
     if args.ranges:
         with open(args.ranges, encoding='utf-8') as f:
             ranges.update(yaml.safe_load(f) or {})
+    # the photos only, not the debug images of an earlier run
     images = args.images or sorted(
-        glob.glob(os.path.join(ROOT, 'reference_images', '*', '*.jpeg')))
+        path for path in glob.glob(os.path.join(ROOT, 'reference_images', '*', '*.jpeg'))
+        if os.path.dirname(os.path.abspath(path)) != os.path.abspath(args.out))
     os.makedirs(args.out, exist_ok=True)
     detector = Detector(ranges, table_z=TABLE_Z, shaker_mode=args.mode)
 
