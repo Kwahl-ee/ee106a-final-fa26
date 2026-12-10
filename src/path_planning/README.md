@@ -198,7 +198,7 @@ Every event line has `t` (Unix time), `source` (`planner` or `vision`) and
 | planner | `gave_up`, `done` | the run ends | `gave_up`: `reason` |
 | vision | `seen` | each image used | `phase` (`sweep` or `refine`), `camera` (position), `things` (`label, x, y, bead_height`) |
 | vision | `table` | the table height is measured | `z`, `images` |
-| vision | `find`, `refine` | each answer | what was kept, a second choice or off the table; the label, position and bead height |
+| vision | `find`, `refine` | each answer | what was kept, a second choice or off the table, and what each place was seen as how often (`labels`); the label, position and bead height |
 
 Both nodes publish on `/bartender/events` (`std_msgs/String`, latched: the
 last 1000 reach a logger that starts late). The file formats and the
@@ -323,9 +323,9 @@ not part of that check.
   table, its height and ends worked out from the table size and the camera
   intrinsics, tool pointing straight down, long side of the image across
   the table. It is one `direct` move through points 5 cm apart on the line
-  (`SWEEP_VIA_STEP`), so it does not stop, with no joint over 0.25 rad/s
+  (`SWEEP_VIA_STEP`), so it does not stop, with no joint over 0.40 rad/s
   (`SWEEP_JOINT_SPEED`). With the placeholder table that is 0.57 m in about
-  5 s at 0.17 m/s at most, the camera 0.61 m above the table; in a model of
+  3 s at 0.27 m/s at most, the camera 0.61 m above the table; in a model of
   the arm the wrist stays within 1 mm of the line and the tool level. The
   vision node reads the images as they come. If `arm_executor` cannot run
   it in one move, the planner logs `going in steps` and sends the line as
@@ -437,7 +437,7 @@ not part of that check.
   low.
 - The table is added to the MoveIt planning scene at startup, and moved to
   the measured height after the sweep.
-- The camera is guarded: at startup a sphere 10 cm across
+- The camera is guarded: at startup a sphere 20 cm across
   (`CAMERA_GUARD_RADIUS`) is fixed to `wrist_3_link` at the camera lens (from
   TF) in the planning scene, as the attached object `camera_guard`. MoveIt's
   IK, plans, straight lines and the executor's direct-move checks then all

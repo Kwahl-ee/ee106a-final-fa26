@@ -97,18 +97,20 @@ SWEEP_MARGIN = 0.03
 SWEEP_EXTRA_HEIGHT = 0.10
 # The sweep is one straight line of the camera along the table, without
 # stopping: the vision node reads the images as they come. This is the top
-# speed of any joint on the way, in rad/s (about 0.15 m/s of the camera).
+# speed of any joint on the way, in rad/s (about 0.25 m/s of the camera;
+# was 0.25 rad/s).
 # Slower gives the vision node more and sharper images of each thing. It only
 # uses sweep images taken slower than its sweep_max_speed and
 # sweep_max_turn_rate_deg, so raise those too if you raise this.
-SWEEP_JOINT_SPEED = 0.25
+SWEEP_JOINT_SPEED = 0.40
 SWEEP_VIA_STEP = 0.05  # the line is held by passing through points this far apart, m
 LOOK_SEC = 1.0        # hold still this long at each end of the sweep
 # A sphere of this radius round the camera lens is fixed to the wrist in
 # MoveIt's planning scene, so nothing is planned that folds the arm onto the
 # camera or its mount, or puts them through the table. The camera fits in a
-# sphere 10 cm across.
-CAMERA_GUARD_RADIUS = 0.05
+# sphere 10 cm across; this one is 20 cm across, for a wider margin. Lower it
+# if moves near the table or the shaker are refused for the camera.
+CAMERA_GUARD_RADIUS = 0.10
 REFINE_HEIGHT = 0.40  # how high the camera is above the table for the closer look
 # The sweep can take more than one place for the same thing (two "shakers",
 # say). The best seen gets the closer look. If that turns out not to be it, or
@@ -1525,6 +1527,14 @@ class Planner(Node):
                 f'The sweep saw the spoon here but the closer look did not: taking the thing '
                 f'at ({p.x:.3f}, {p.y:.3f}) for the spoon. If it is the shaker, raise '
                 'spoon_min_seen in vision_params.yaml')
+        elif job.label == SHAKER_LABEL and result.label == SPOON_LABEL and self.shaker is None:
+            # A few mixed readings on the closer look can make the shaker
+            # look like the spoon; the sweep, from many more images, said shaker
+            self.shaker = p
+            self.get_logger().warn(
+                f'The sweep saw the shaker here but the closer look said spoon: taking the '
+                f'thing at ({p.x:.3f}, {p.y:.3f}) for the shaker. If it is the spoon, raise '
+                'shaker_min_share in vision_params.yaml')
         elif result.label == SHAKER_LABEL and self.shaker is not None:
             # there is one shaker, so this is most likely a cup whose beads were not seen
             self.get_logger().warn(
