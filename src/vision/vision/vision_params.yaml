@@ -24,7 +24,20 @@ vision:
     #   halfway from cup lip to shaker top, and 4 cm above the shaker top), in the
     #   aligned depth image. Launch the camera with align_depth.enable:=true.
     # 'hsv' = by color, which needs a 'shaker' entry in the HSV ranges.
+    # 'metal' = to try: as 'leftover', but each thing with no beads is scored on
+    #   how much like polished metal it looks (low saturation, wide spread of
+    #   brightness, highlights, no depth reading). Under metal_min_score it is
+    #   dropped. By its middle it is the open shaker (dark: a tube) or the
+    #   shaker's lid lying on the table (solid, bright), reported as 'lid'.
+    #   The numbers are on the debug image and logged at each closer look.
+    #   With a depth image, whatever stands over 1.5 cm above the table is a
+    #   thing too, whatever its color: gray metal is the table's hue, and
+    #   without depth the 'things' range does not pick it out at all.
     shaker_mode: leftover
+    lid_height: 0.03             # 'metal' only: top of the lid above the table. MEASURE
+    metal_min_score: 0.0         # 'metal' only: 0 keeps every thing, to read the scores first
+    opening_dark_v: 70           # 'metal' only: darker than this (V, 0-255) counts as dark
+    opening_dark_share: 0.3      # 'metal' only: this much of the middle dark = open shaker
     min_thing_area: 5000         # 'leftover' only: a thing is at least this many pixels
     shaker_diameter: 0.0         # top of the shaker in m, to reject other things (0 = any size)
     depth_topic: /camera/camera/aligned_depth_to_color/image_raw

@@ -34,6 +34,7 @@ DEFAULT_RANGES = {
 }
 
 SHAKER_LABEL = 'shaker'
+LID_LABEL = 'lid'  # the shaker's lid, lying on the table (shaker_mode 'metal' only)
 
 # For shaker_mode 'leftover': what separates the things on the table from the
 # table. H 0-31 with any S and V is the table (from an hsv_tuner run), and
@@ -103,6 +104,14 @@ def round_blobs(mask, min_area):
         blobs.append((float(cu + x), float(cv_ + y), 2.0 * radius, int(area),
                       float(area / (math.pi * radius * radius))))
     return blobs
+
+
+# How much each metal feature counts toward the score, in the order
+# (1 - saturation), spread of V, highlights, no depth. Starting guesses: print
+# the features of every blob in a few images (ros2 run vision metal_check, or
+# the debug image in shaker_mode metal) and tune them until the shaker wins
+# by a clear margin.
+METAL_WEIGHTS = (1.0, 2.0, 3.0, 2.0)
 
 
 # A bead blob is measured by the circle its outline lies on only if at least
@@ -515,6 +524,98 @@ def shaker_from_depth(depth, intrinsics, pose, low_z, high_z, top_z, diameter=0.
     return best
 
 
+def differs_from(bgr, background, threshold=30, close_px=15):
+    """Return the mask of pixels that differ from an image of the empty table.
+
+    Both images must be taken from the same place in the same light. This does
+    not go by color, so a shiny shaker shows whatever it reflects. A closing
+    joins what reflections split apart.
+    """
+    diff = cv2.absdiff(cv2.GaussianBlur(bgr, (5, 5), 0), cv2.GaussianBlur(background, (5, 5), 0))
+    mask = (diff.max(axis=2) > threshold).astype(np.uint8) * 255
+    return cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((close_px, close_px), np.uint8))
+
+
+def filled_blobs(mask, min_area):
+    """Return [(contour, filled)] for each blob in a mask, holes filled in.
+
+    `filled` is a boolean image, true inside the blob's outer outline:
+    reflections punch holes in the mask of a shiny thing, and those count as
+    the thing. Blobs under min_area pixels (noise, shadows) are left out.
+    """
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    blobs = []
+    for contour in contours:
+        if cv2.contourArea(contour) < min_area:
+            continue
+        filled = np.zeros(mask.shape[:2], dtype=np.uint8)
+        cv2.drawContours(filled, [contour], -1, 255, -1)
+        blobs.append((contour, filled > 0))
+    return blobs
+
+
+def disc_mask(shape, u, v, diameter):
+    """Return the boolean image that is true inside the circle at (u, v)."""
+    mask = np.zeros(shape[:2], dtype=np.uint8)
+    cv2.circle(mask, (int(round(u)), int(round(v))), max(1, int(diameter / 2.0)), 255, -1)
+    return mask > 0
+
+
+def metal_features(hsv, inside, depth=None):
+    """Return what tells polished metal from a colored cup, over the pixels in `inside`.
+
+        saturation  mean S, 0 to 1: low for metal, high for a colored cup
+        spread      spread (standard deviation) of V, 0 to 1: high for metal,
+                    which shows bright highlights next to dark reflections
+        highlights  share of pixels with V over 240: near 0 for a cup
+        no_depth    share of pixels the depth camera gave no reading for, if a
+                    depth image (meters, 0 = no reading) is given, else NaN:
+                    metal often gives none
+        score       (1 - saturation) + 2 spread + 3 highlights, plus
+                    2 no_depth if there is one. Higher is more like metal.
+    The weights are first guesses: see METAL_WEIGHTS.
+    """
+    s, v = hsv[..., 1][inside], hsv[..., 2][inside]
+    if s.size == 0:
+        return None
+    features = {
+        'saturation': float(s.mean()) / 255.0,
+        'spread': float(v.std()) / 255.0,
+        'highlights': float((v > 240).mean()),
+        'no_depth': math.nan,
+    }
+    if depth is not None and depth.shape[:2] == inside.shape:
+        d = depth[inside]
+        features['no_depth'] = float(((d <= 0.0) | ~np.isfinite(d)).mean())
+    w_s, w_v, w_h, w_d = METAL_WEIGHTS
+    no_depth = 0.0 if math.isnan(features['no_depth']) else features['no_depth']
+    features['score'] = (w_s * (1.0 - features['saturation']) + w_v * features['spread']
+                         + w_h * features['highlights'] + w_d * no_depth)
+    return features
+
+
+def opening(hsv, u, v, diameter, dark_v=70):
+    """Return (dark, brightness) of the middle of a round thing seen from above.
+
+    Over the circle of half the thing's diameter about its middle: `dark` is
+    the share of pixels with V under dark_v, `brightness` the mean V, 0 to 1.
+    Looking down into the open shaker the middle is dark: it is a tube. A lid
+    is solid, bright and reflective there.
+    """
+    v_inside = hsv[..., 2][disc_mask(hsv.shape, u, v, diameter / 2.0)]
+    if v_inside.size == 0:
+        return 0.0, 0.0
+    return float((v_inside < dark_v).mean()), float(v_inside.mean()) / 255.0
+
+
+def describe_metal(features, dark):
+    """Return the features as one short line, for logs and the debug image."""
+    depth = '' if math.isnan(features['no_depth']) else f" nodepth {features['no_depth']:.2f}"
+    return (f"S {features['saturation']:.2f} sdV {features['spread']:.2f} "
+            f"hi {features['highlights']:.2f}{depth} dark {dark:.2f} "
+            f"score {features['score']:.2f}")
+
+
 def draw_detection(debug, label, u, v, diameter, point):
     """Draw one detection on the debug image (does nothing if there is none)."""
     if debug is None:
@@ -542,14 +643,29 @@ class Detector:
     image passed to detect), 'hsv' (by color, with the 'shaker' range) or
     'leftover' (the thing on the table with no beads of a known color in it;
     things are what the 'things' range picks out, at least min_thing_area
-    pixels big).
+    pixels big), or 'metal': as 'leftover', but each such thing is scored on
+    how much like polished metal it looks (see metal_features), dropped if it
+    scores under metal_min_score, and told apart by its middle: dark in at
+    least opening_dark_share of it (V under opening_dark_v) is the open
+    shaker, anything else is its lid, whose top is lid_height above the table.
+    In that mode a depth image, if there is one, adds everything standing
+    over thing_min_height above the table to the things, whatever its color.
     """
 
     def __init__(self, ranges, table_z=0.0, cup_height=0.12, shaker_height=0.165,
                  d_top=0.085, d_bottom=0.05, floor_thickness=0.01, height_margin=0.02,
                  min_blob_area=1500, bead_close_px=21, bead_open_px=9,
                  shaker_mode='depth', shaker_diameter=0.0, table_box=None,
-                 min_thing_area=5000, bead_size_slack=0.15):
+                 min_thing_area=5000, bead_size_slack=0.15, lid_height=0.03,
+                 metal_min_score=0.0, opening_dark_v=70, opening_dark_share=0.3,
+                 thing_min_height=0.015):
+        self.thing_min_height = thing_min_height
+        self.lid_height = lid_height
+        self.metal_min_score = metal_min_score
+        self.opening_dark_v = opening_dark_v
+        self.opening_dark_share = opening_dark_share
+        # shaker_mode 'metal': what each thing with no beads in the last image looked like
+        self.last_metal = []
         self.ranges = ranges
         self.bead_size_slack = bead_size_slack
         self.things_range = ranges.get(THINGS_LABEL, DEFAULT_THINGS_RANGE)
@@ -570,7 +686,9 @@ class Detector:
         self.bead_open_px = bead_open_px
 
     def top_z(self, label):
-        """Height of the middle of the top of a thing: the lip of a cup or the shaker's mouth."""
+        """Height of the middle of the top of a thing: a cup's lip, the shaker's mouth, the lid."""
+        if label == LID_LABEL:
+            return self.table_z + self.lid_height
         return self.table_z + (self.shaker_height if label == SHAKER_LABEL else self.cup_height)
 
     def shaker_heights(self):
@@ -643,11 +761,14 @@ class Detector:
             found.append((label, float(point[0]), float(point[1]), float(area),
                           bead_height, float(u), float(v)))
             draw_detection(debug, label, u, v, diameter, point)
-        if self.shaker_mode == 'leftover':
-            found += self.leftovers(hsv, found, intrinsics, width, height, pose, debug)
+        if self.shaker_mode in ('leftover', 'metal'):
+            if depth is not None and depth.shape[:2] != (height, width):
+                depth = cv2.resize(depth, (width, height), interpolation=cv2.INTER_NEAREST)
+            found += self.leftovers(hsv, found, intrinsics, width, height, pose, debug,
+                                    depth=depth)
         return found
 
-    def leftovers(self, hsv, cups, intrinsics, width, height, pose, debug=None):
+    def leftovers(self, hsv, cups, intrinsics, width, height, pose, debug=None, depth=None):
         """Return a shaker detection for each thing on the table with no beads in it.
 
         The 'things' mask is everything that is not the color of the table.
@@ -661,10 +782,17 @@ class Detector:
         toward the middle of the image. Straight above it, on the closer look,
         that goes away.
 
+        In shaker_mode 'metal' each thing with no beads is scored on how
+        much like metal it looks, and is the shaker or its lid by its middle
+        (see the class). What each looked like is kept in self.last_metal.
+
         If `debug` is an image, the mask is tinted magenta on it and every
         thing gets its circle and whether beads were found in it.
         """
+        self.last_metal = []
         mask = clean_mask(raw_mask(hsv, self.things_range))
+        if self.shaker_mode == 'metal':
+            mask = self.metal_things(mask, intrinsics, pose, depth)
         if debug is not None:
             tint = debug[mask > 0]
             debug[mask > 0] = (tint * 0.5 + np.array((127, 0, 127))).astype(debug.dtype)
@@ -679,14 +807,54 @@ class Detector:
                             cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 0, 255), 2)
             if has_beads:
                 continue
-            point = pixel_to_plane(u, v, intrinsics, width, height,
-                                   self.top_z(SHAKER_LABEL), pose)
+            label = SHAKER_LABEL
+            if self.shaker_mode == 'metal':
+                # the blob's own pixels and the holes reflections left in it
+                features = metal_features(hsv, disc_mask(hsv.shape, u, v, 0.9 * diameter), depth)
+                if features is None:
+                    continue
+                dark, _ = opening(hsv, u, v, diameter, self.opening_dark_v)
+                label = SHAKER_LABEL if dark >= self.opening_dark_share else LID_LABEL
+                keep = features['score'] >= self.metal_min_score
+                text = describe_metal(features, dark)
+                self.last_metal.append((label if keep else 'not metal', text))
+                if debug is not None:
+                    corner = (max(int(u - diameter / 2), 0),
+                              min(int(v + diameter / 2) + 30, height - 5))
+                    cv2.putText(debug, text if keep else 'not metal: ' + text, corner,
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 0, 255), 2)
+                if not keep:
+                    continue
+            point = pixel_to_plane(u, v, intrinsics, width, height, self.top_z(label), pose)
             if point is None:
                 continue
-            found.append((SHAKER_LABEL, float(point[0]), float(point[1]), float(area),
+            found.append((label, float(point[0]), float(point[1]), float(area),
                           float('nan'), float(u), float(v)))
-            draw_detection(debug, SHAKER_LABEL, u, v, diameter, point)
+            draw_detection(debug, label, u, v, diameter, point)
         return found
+
+    def metal_things(self, mask, intrinsics, pose, depth):
+        """Return the things mask for shaker_mode 'metal': `mask` plus what color misses.
+
+        Polished metal has no color of its own: where it reflects the table it
+        is the table's color, and the 'things' range does not pick it out. So
+        with a depth image, everything standing more than thing_min_height
+        above the table is a thing too, whatever its color. This takes the
+        place of comparing with an image of the empty table, which needs a
+        camera that does not move. Then each blob is filled in: reflections,
+        and the pixels the depth camera gave nothing for, leave holes.
+        """
+        if depth is not None:
+            step = 4
+            z = height_map(depth, intrinsics, pose, step)
+            tall = (np.nan_to_num(z, nan=-np.inf) > self.table_z + self.thing_min_height)
+            tall = cv2.resize(tall.astype(np.uint8) * 255, (mask.shape[1], mask.shape[0]),
+                              interpolation=cv2.INTER_NEAREST)
+            mask = clean_mask(cv2.bitwise_or(mask, tall))
+        filled = np.zeros_like(mask)
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cv2.drawContours(filled, contours, -1, 255, -1)
+        return filled
 
     def rim_px(self, u, v, intrinsics, width, height, pose):
         """Return how many pixels wide the inside of a cup's rim is when seen at (u, v).

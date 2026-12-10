@@ -58,7 +58,8 @@ from sensor_msgs.msg import CameraInfo, Image
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from vision.detection import DEFAULT_RANGES, SHAKER_LABEL, Detector, cluster, table_plane
+from vision.detection import (DEFAULT_RANGES, LID_LABEL, SHAKER_LABEL, Detector, cluster,
+                              table_plane)
 
 BASE_FRAME = 'base_link'
 SWEEP_IMAGE_TOPIC = '/sweep/image_raw'
@@ -128,14 +129,17 @@ def thing_label(labels):
     Beads of a color are something we saw; "shaker" can just mean no beads
     were seen there in that image. So the group is a cup of its most-seen
     color if that color is in at least BEADS_SHARE of its detections, and the
-    shaker only if not.
+    shaker only if not. In shaker_mode metal a thing with no beads is the
+    shaker or its lid: whichever it was taken for more often.
     """
-    colors = {label: n for label, n in labels.items() if label != SHAKER_LABEL}
+    no_beads = {label: n for label, n in labels.items() if label in (SHAKER_LABEL, LID_LABEL)}
+    colors = {label: n for label, n in labels.items() if label not in no_beads}
+    other = max(no_beads, key=no_beads.get) if no_beads else SHAKER_LABEL
     if not colors:
-        return SHAKER_LABEL
+        return other
     color = max(colors, key=colors.get)
-    if SHAKER_LABEL in labels and colors[color] < BEADS_SHARE * sum(labels.values()):
-        return SHAKER_LABEL
+    if no_beads and colors[color] < BEADS_SHARE * sum(labels.values()):
+        return other
     return color
 
 
@@ -262,6 +266,14 @@ class VisionNode(Node):
         shaker_mode = str(self.declare_parameter('shaker_mode', 'leftover').value)
         # 'leftover' only: a thing on the table is at least this many pixels
         min_thing_area = int(self.declare_parameter('min_thing_area', 5000).value)
+        # shaker_mode metal: see Detector. Top of the lid above the table when it lies
+        # on it; things scoring under metal_min_score are not the shaker or the lid;
+        # the middle of the open shaker is darker than opening_dark_v (V, 0-255) over
+        # at least opening_dark_share of it, the lid's is not.
+        lid_height = float(self.declare_parameter('lid_height', 0.03).value)
+        metal_min_score = float(self.declare_parameter('metal_min_score', 0.0).value)
+        opening_dark_v = int(self.declare_parameter('opening_dark_v', 70).value)
+        opening_dark_share = float(self.declare_parameter('opening_dark_share', 0.3).value)
         # Measure the table height from the depth images of the sweep, instead
         # of trusting table_z. Needs the camera launched with
         # align_depth.enable:=true; without depth images table_z is used.
@@ -328,9 +340,9 @@ class VisionNode(Node):
                 ranges.update(yaml.safe_load(f) or {})
         if shaker_mode == 'hsv' and SHAKER_LABEL not in ranges:
             self.get_logger().error('No HSV range for the shaker: it will never be found')
-        elif shaker_mode not in ('hsv', 'depth', 'leftover'):
+        elif shaker_mode not in ('hsv', 'depth', 'leftover', 'metal'):
             self.get_logger().error(
-                f'shaker_mode must be leftover, depth or hsv, not {shaker_mode}')
+                f'shaker_mode must be leftover, metal, depth or hsv, not {shaker_mode}')
 
         self.detector = Detector(
             ranges, table_z=table_z, cup_height=cup_height, shaker_height=shaker_height,
@@ -338,7 +350,9 @@ class VisionNode(Node):
             height_margin=height_margin, min_blob_area=min_blob_area,
             bead_close_px=bead_close_px, bead_open_px=bead_open_px,
             shaker_mode=shaker_mode, shaker_diameter=shaker_diameter, table_box=table_box,
-            min_thing_area=min_thing_area, bead_size_slack=bead_size_slack)
+            min_thing_area=min_thing_area, bead_size_slack=bead_size_slack,
+            lid_height=lid_height, metal_min_score=metal_min_score,
+            opening_dark_v=opening_dark_v, opening_dark_share=opening_dark_share)
 
         self.bridge = CvBridge()
         self.lock = threading.Lock()
@@ -370,7 +384,8 @@ class VisionNode(Node):
         self.create_subscription(Image, SWEEP_IMAGE_TOPIC, self.image_callback, 10,
                                  callback_group=group)
         self.use_depth = shaker_mode == 'depth'
-        if self.use_depth or self.estimate_table:
+        self.depth_helps = shaker_mode == 'metal'  # used if it is there, not needed
+        if self.use_depth or self.depth_helps or self.estimate_table:
             self.create_subscription(Image, depth_topic, self.depth_callback,
                                      qos_profile_sensor_data, callback_group=group)
         self.find_server = ActionServer(
@@ -450,7 +465,8 @@ class VisionNode(Node):
         bgr = self.bridge.imgmsg_to_cv2(msg, 'bgr8')
         debug = bgr.copy() if self.debug_image else None
         measuring = self.estimate_table and not self.table_frozen
-        depth = self.depth_for(stamp) if self.use_depth or measuring else None
+        wanted = self.use_depth or self.depth_helps or measuring
+        depth = self.depth_for(stamp) if wanted else None
         if measuring and depth is not None:
             self.measure_table(depth, pose)  # before detect, which casts onto the table
         # with where the camera was, to count the positions a thing was seen from
@@ -643,6 +659,9 @@ class VisionNode(Node):
                 f'{self.detector.bead_diameter(bead_height) * 100:.1f} cm across')
             self.get_logger().info(f'Refine ({rough[0]:.3f}, {rough[1]:.3f}): {label} '
                                    f'at ({x:.3f}, {y:.3f}){beads}')
+            # shaker_mode metal: the numbers the last image gave, to tune the score by
+            for taken_for, text in self.detector.last_metal:
+                self.get_logger().info(f'  thing with no beads, taken for {taken_for}: {text}')
         else:
             self.get_logger().warn(f'Refine ({rough[0]:.3f}, {rough[1]:.3f}): nothing there')
         goal_handle.succeed()  # always end with a result, the planner has no timeout

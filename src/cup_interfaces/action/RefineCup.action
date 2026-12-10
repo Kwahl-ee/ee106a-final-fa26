@@ -9,7 +9,8 @@ geometry_msgs/Point rough
 # False if there turned out to be nothing there.
 bool found
 # What it is: a cup's color as written in recipes.yaml ("red", "blue", ...),
-# or "shaker".
+# "shaker", or "lid" (the shaker's lid lying on the table; only the vision
+# node's shaker_mode metal reports it).
 string label
 # The middle of its top. base_link frame, meters. Only x and y are used.
 geometry_msgs/Point position
