@@ -284,11 +284,13 @@ SPOON_LABEL = 'spoon'
 # from the disc it stands on to the tip of the bowl; spoon_height in the
 # vision yaml must match. MEASURE
 SPOON_LENGTH = 0.225
-SPOON_GRIP_HEIGHT = 0.08  # the fingers close on the stem this high above the table
+# The fingers close on the stem this high above the table. Was 0.08: lower
+# than about 15 cm, a shoulder of the arm ran at the table's edge on the robot
+SPOON_GRIP_HEIGHT = 0.15
 # If MoveIt cannot lay the gripper level that low (the wrist meets the table),
 # the grip is tried this much higher each time, up to SPOON_GRIP_MAX_HEIGHT:
 # keep that under where the bowl starts
-SPOON_GRIP_STEP = 0.02
+SPOON_GRIP_STEP = 0.01
 SPOON_GRIP_MAX_HEIGHT = 0.16
 SPOON_SHORT = 0.03        # the level gripper comes in with its fingertips this far short of it
 SPOON_PAST = 0.02         # and closes once they are this far past it
