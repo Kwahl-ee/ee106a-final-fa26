@@ -485,6 +485,15 @@ def tool_down_quat(yaw=0.0):
     return (-math.sin(yaw / 2.0), math.cos(yaw / 2.0), 0.0, 0.0)
 
 
+def finger_yaw(angle):
+    """Return the tool turn that has the fingers close along `angle` (radians in base_link).
+
+    The two fingers are interchangeable, so of the two turns that work this
+    is the smaller, -90 to 90 degrees.
+    """
+    return (angle - FINGER_ANGLE_AT_ZERO_YAW + math.pi / 2.0) % math.pi - math.pi / 2.0
+
+
 def tilted_pose(wrist, yaw, pivot, toward, angle):
     """Return ((x, y, z), quat) of wrist_3_link with the held cup tipped by `angle`.
 
@@ -508,6 +517,14 @@ def line_points(start, end):
     count = max(1, math.ceil(math.dist(start, end) / LINE_STEP))
     return [tuple(a + (b - a) * i / count for a, b in zip(start, end))
             for i in range(1, count + 1)]
+
+
+def line_moves(start, end, label, **pose):
+    """Return the Moves along the straight line from start to end, at most LINE_STEP apart.
+
+    `pose` is passed to each Move: yaw=... for the tool pointing down, or quat=...
+    """
+    return [Move(*point, label, **pose) for point in line_points(start, end)]
 
 
 class Planner(Node):
@@ -786,7 +803,7 @@ class Planner(Node):
     def _closer_look(self, x, y, label):
         """Return the jobs that put the camera above (x, y) and ask what is there."""
         # Where the camera sits from the wrist, seen from above, tool not turned
-        mount_x, mount_y, _ = Rotation.from_quat(tool_down_quat()).apply(self.camera_mount)
+        mount_x, mount_y, _ = self.camera_offset(tool_down_quat())
         # Turn the tool so the camera is on the far side of the wrist from the
         # robot. The arm then reaches less far to look at something than it
         # will to pick it up.
@@ -813,8 +830,12 @@ class Planner(Node):
 
     def _camera_move(self, x, y, z, yaw, label, optional=False, **kwargs):
         """Return the Move that puts the camera lens at (x, y, z), looking straight down."""
-        dx, dy, dz = Rotation.from_quat(tool_down_quat(yaw)).apply(self.camera_mount)
+        dx, dy, dz = self.camera_offset(tool_down_quat(yaw))
         return Move(x - dx, y - dy, z - dz, label, yaw=yaw, optional=optional, **kwargs)
+
+    def camera_offset(self, quat):
+        """Return (x, y, z) of the camera lens from wrist_3_link, in base_link, for a tool turn."""
+        return tuple(float(v) for v in Rotation.from_quat(quat).apply(self.camera_mount))
 
     def queue_recipe(self):
         if self.shaker is None:
@@ -870,9 +891,8 @@ class Planner(Node):
         along = CUP_LIP_DIAMETER / 2.0 if far else -CUP_LIP_DIAMETER / 2.0
         pick_x, pick_y = cup.x + along * dx, cup.y + along * dy
 
-        # Turn the tool so the fingers close along the ray. The two fingers are
-        # interchangeable, so of the two turns that work this takes the smaller.
-        yaw = (ray_angle - FINGER_ANGLE_AT_ZERO_YAW + math.pi / 2.0) % math.pi - math.pi / 2.0
+        # Turn the tool so the fingers close along the ray
+        yaw = finger_yaw(ray_angle)
         quat = tool_down_quat(yaw)
 
         # heights of wrist_3_link
@@ -897,13 +917,9 @@ class Planner(Node):
 
         # Can MoveIt get above the lip, and from there follow straight lines
         # down and up with the tool vertical all the way?
-        start = self.moveit.compute_ik(self.joint_state, *above, quat)
-        if start is None:
-            raise NoPath(f'Cannot reach above the {side} lip of {name}')
-        solved = self.moveit.straight_line_fraction(start, [hold, lifted], quat)
-        if solved < 0.999:
-            raise NoPath(f'Only {solved:.0%} of the straight-line lift of {name} '
-                         f'by its {side} lip can be solved')
+        self._check_path(above, [hold, lifted], quat,
+                         f'Cannot reach above the {side} lip of {name}',
+                         f'the straight-line lift of {name} by its {side} lip')
 
         # Can the arm tip the cup where it was lifted, hold it like that over
         # the shaker, and tip it there as far as this amount needs?
@@ -918,23 +934,20 @@ class Planner(Node):
                 raise NoPath(f'Cannot tip {name} {math.degrees(angle):.0f} degrees '
                              f'when holding it by its {side} lip')
 
-        def line(start, end, label):
-            return [Move(*point, label, yaw=yaw) for point in line_points(start, end)]
-
         return [
             # pick it up
             Grip(open=True),
             Move(*above, f'above the {side} lip of {name}', yaw=yaw, direct=True),
-            *line(above, hold, f'the {side} lip of {name}'),
+            *line_moves(above, hold, f'the {side} lip of {name}', yaw=yaw),
             Grip(open=False),
-            *line(hold, lifted, f'lift {name}'),
+            *line_moves(hold, lifted, f'lift {name}', yaw=yaw),
             # tip it, carry it to the shaker, pour, and bring it back upright
             Pour(color, amount, toward=toward, wrist=lifted, yaw=yaw, pivot=pivot,
                  pour_pivot=pour_pivot, bead_height=bead_height),
             # put it back where it was
-            *line(lifted, hold, f'set {name} down'),
+            *line_moves(lifted, hold, f'set {name} down', yaw=yaw),
             Grip(open=True),
-            *line(hold, above, f'let go of {name}'),
+            *line_moves(hold, above, f'let go of {name}', yaw=yaw),
         ]
 
     def plan_mix(self):
@@ -953,7 +966,7 @@ class Planner(Node):
             raise NoPath('The shaker is at the robot base')
         dx, dy = shaker.x / reach, shaker.y / reach  # from the robot out to the shaker
         out = math.atan2(dy, dx)
-        yaw = (out - FINGER_ANGLE_AT_ZERO_YAW + math.pi / 2.0) % math.pi - math.pi / 2.0
+        yaw = finger_yaw(out)
         quat = tool_down_quat(yaw)
 
         pick_x = shaker.x - SHAKER_DIAMETER / 2.0 * dx
@@ -968,6 +981,7 @@ class Planner(Node):
         # The circle goes through `lifted`, so the shaker starts and ends where
         # it stood, and its middle is MIX_RADIUS off to one side. Take the
         # side that leaves the most room to the nearest cup.
+
         def room(side):
             middle = (shaker.x + MIX_RADIUS * math.cos(side),
                       shaker.y + MIX_RADIUS * math.sin(side))
@@ -987,29 +1001,22 @@ class Planner(Node):
             circle.append((pick_x + MIX_RADIUS * (math.cos(side) + math.cos(angle)),
                            pick_y + MIX_RADIUS * (math.sin(side) + math.sin(angle)), lift_z))
 
-        start = self.moveit.compute_ik(self.joint_state, *above, quat)
-        if start is None:
-            raise NoPath('Cannot reach above the lip of the shaker')
-        solved = self.moveit.straight_line_fraction(start, [hold, lifted, *circle], quat)
-        if solved < 0.999:
-            raise NoPath(f'Only {solved:.0%} of the mixing path can be solved')
-
-        def line(start, end, label):
-            return [Move(*point, label, yaw=yaw) for point in line_points(start, end)]
+        self._check_path(above, [hold, lifted, *circle], quat,
+                         'Cannot reach above the lip of the shaker', 'the mixing path')
 
         return [
             Grip(open=True),
             Move(*above, 'above the lip of the shaker', yaw=yaw, direct=True),
-            *line(above, hold, 'the lip of the shaker'),
+            *line_moves(above, hold, 'the lip of the shaker', yaw=yaw),
             Grip(open=False),
-            *line(hold, lifted, 'lift the shaker'),
+            *line_moves(hold, lifted, 'lift the shaker', yaw=yaw),
             # One move through every point of the circles, without stopping.
             # If the executor cannot do it, carry on and put the shaker down.
             Move(*lifted, 'swirl the shaker', yaw=yaw, optional=True, direct=True,
                  speed=MIX_SPEED, accel=MIX_ACCEL, via=tuple(circle[:-1])),
-            *line(lifted, hold, 'set the shaker down'),
+            *line_moves(lifted, hold, 'set the shaker down', yaw=yaw),
             Grip(open=True),
-            *line(hold, above, 'let go of the shaker'),
+            *line_moves(hold, above, 'let go of the shaker', yaw=yaw),
         ]
 
     def plan_lid(self):
@@ -1028,10 +1035,9 @@ class Planner(Node):
                          f'the open gripper {GRIPPER_OPENING * 100:.1f} cm')
         # Turn the tool so the fingers close square to the line from the lid
         # to the shaker: either finger is then clear of the shaker as the lid
-        # comes down on it. The two fingers are interchangeable, so of the two
-        # turns that work this takes the smaller.
+        # comes down on it.
         across = math.atan2(shaker.y - lid.y, shaker.x - lid.x) + math.pi / 2.0
-        yaw = (across - FINGER_ANGLE_AT_ZERO_YAW + math.pi / 2.0) % math.pi - math.pi / 2.0
+        yaw = finger_yaw(across)
         quat = tool_down_quat(yaw)
 
         # heights of wrist_3_link: the fingertips are LID_GRASP_DEPTH below the lid's top
@@ -1048,29 +1054,35 @@ class Planner(Node):
         over = (shaker.x, shaker.y, carry_z)
         seated = (shaker.x, shaker.y, seat_z)
 
-        start = self.moveit.compute_ik(self.joint_state, *above, quat)
-        if start is None:
-            raise NoPath('Cannot reach above the lid')
-        solved = self.moveit.straight_line_fraction(start, [hold, lifted, over, seated, over],
-                                                    quat)
-        if solved < 0.999:
-            raise NoPath(f'Only {solved:.0%} of the path that puts the lid on can be solved')
-
-        def line(start, end, label):
-            return [Move(*point, label, yaw=yaw) for point in line_points(start, end)]
+        self._check_path(above, [hold, lifted, over, seated, over], quat,
+                         'Cannot reach above the lid', 'the path that puts the lid on')
 
         return [
             Grip(open=True),
             Move(*above, 'above the middle of the lid', yaw=yaw, direct=True),
-            *line(above, hold, 'the lid'),
+            *line_moves(above, hold, 'the lid', yaw=yaw),
             Grip(open=False),
-            *line(hold, lifted, 'lift the lid'),
+            *line_moves(hold, lifted, 'lift the lid', yaw=yaw),
             # the tool points down at both ends, so it stays level on the way
             Move(*over, 'above the middle of the shaker with the lid', yaw=yaw, direct=True),
-            *line(over, seated, 'lower the lid onto the shaker'),
+            *line_moves(over, seated, 'lower the lid onto the shaker', yaw=yaw),
             Grip(open=True),
-            *line(seated, over, 'let go of the lid'),
+            *line_moves(seated, over, 'let go of the lid', yaw=yaw),
         ]
+
+    def _check_path(self, start, points, quat, cannot_reach, path):
+        """Raise NoPath unless MoveIt can reach `start` and go in straight lines through `points`.
+
+        The tool keeps the orientation `quat` all the way. `cannot_reach` is
+        the NoPath message if `start` has no IK solution; `path` names the
+        lines in the message if only part of them can be solved.
+        """
+        state = self.moveit.compute_ik(self.joint_state, *start, quat)
+        if state is None:
+            raise NoPath(cannot_reach)
+        solved = self.moveit.straight_line_fraction(state, points, quat)
+        if solved < 0.999:
+            raise NoPath(f'Only {solved:.0%} of {path} can be solved')
 
     # -----------------------------------------------------------------------
     # Working through the job queue
@@ -1410,8 +1422,7 @@ class Planner(Node):
                             for i in range(1, count))
             end.direct = True
             # if the executor cannot do that, go along the same line in stops
-            end.fallback = tuple(Move(*point, label, yaw=job.yaw, quat=end.quat)
-                                 for point in line_points(a, b))
+            end.fallback = tuple(line_moves(a, b, label, yaw=job.yaw, quat=end.quat))
             return end
 
         cup = f'the {job.color} cup'
@@ -1452,7 +1463,6 @@ class Planner(Node):
                 f'Mixing: {MIX_TURNS} circles of {MIX_RADIUS * 100:.0f} cm in one move')
         self.job_queue = jobs + self.job_queue
         self.execute_jobs()
-
 
     # ---- Lid ---------------------------------------------------------------
     def _lid(self):
