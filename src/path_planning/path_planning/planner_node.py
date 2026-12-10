@@ -182,8 +182,7 @@ CARRY_VIA_STEP = 0.05   # the tipped carry passes through points this far apart,
 POUR_VIA_DEG = 5.0
 POUR_STEP_DEG = 15.0
 # The lip the cup pours over is this far inside the shaker's rim, and this far
-# above its top. SHAKER_HEIGHT going from 0.18 to 0.165 already lowered the
-# pour 1.5 cm; lower this if the beads should fall less far.
+# above its top (was 0.045; lowered 3 cm so the beads fall less far).
 # Further inside needs more height: carried in tipped less than 90 degrees,
 # the cup's wall runs down and away from that lip, so it passes over the rim
 # lower than the lip. Where that would put the wall less than
@@ -191,7 +190,7 @@ POUR_STEP_DEG = 15.0
 # the lip is raised just enough (see wall_drop). The wall's thickness is not
 # in that model: raise POUR_WALL_CLEARANCE if the cup scrapes the rim.
 POUR_INSIDE = 0.035
-POUR_ABOVE = 0.045
+POUR_ABOVE = 0.015
 POUR_WALL_CLEARANCE = 0.0
 # The fallback pour, for when the pour above cannot be planned by either lip,
 # or one of its moves fails on the arm even in steps: the cup is always
