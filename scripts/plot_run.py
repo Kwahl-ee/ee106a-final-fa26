@@ -31,8 +31,8 @@ sys.path.insert(0, os.path.join(ROOT, 'src', 'path_planning'))
 
 from path_planning.run_events import read_run  # noqa: E402
 
-COLORS = {'red': '#d62728', 'green': '#2ca02c', 'blue': '#1f77b4', 'yellow': '#e6b800',
-          'purple': '#9467bd', 'shaker': '#555555', 'lid': '#000000', 'spoon': '#8c564b'}
+COLORS = {'red': '#d62728', 'green': '#2ca02c', 'blue': '#1f77b4', 'shaker': '#555555',
+          'lid': '#000000', 'spoon': '#8c564b'}
 
 
 def color(label):
@@ -89,6 +89,9 @@ def summary(events, rows):
             lines.append(at + f"pour {e.get('amount')} of {e.get('color')}: carry tipped "
                               f"{e.get('carry_tilt_deg'):.0f} deg, pour at "
                               f"{e.get('tilt_deg'):.0f} deg for {e.get('hold_sec'):.1f} s")
+        elif kind == 'pour_recover':
+            which = 'fallback pour' if e.get('fallback') else 'pour'
+            lines.append(at + f"POUR RECOVERY for the {e.get('color')} {which}: {e.get('then')}")
         elif kind == 'gave_up':
             lines.append(at + f"GAVE UP: {e.get('reason')}")
         elif kind == 'done':

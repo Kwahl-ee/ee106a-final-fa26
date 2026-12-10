@@ -78,7 +78,7 @@ CUP_INNER_TOP = 0.085     # across the inside at the lip
 CUP_INNER_BOTTOM = 0.05   # across the inside floor
 CUP_INNER_DEPTH = 0.11    # from the inside floor up to the lip
 SHAKER_DIAMETER = 0.085  # across the rim of the shaker, measured
-SHAKER_HEIGHT = 0.18     # from the table to the top of the shaker
+SHAKER_HEIGHT = 0.165    # from the table to the top of the shaker, as the vision yaml has it
 
 # ---------------------------------------------------------------------------
 # Looking at the table. How high the sweep runs, how far from the base and
@@ -176,10 +176,25 @@ CARRY_VIA_STEP = 0.05   # the tipped carry passes through points this far apart,
 POUR_VIA_DEG = 5.0
 POUR_STEP_DEG = 15.0
 # The lip the cup pours over is this far inside the shaker's rim, and this far
-# above its top. Further inside needs more height: the tipped cup's wall
-# passes over the rim on the way in.
+# above its top. SHAKER_HEIGHT going from 0.18 to 0.165 already lowered the
+# pour 1.5 cm; lower this if the beads should fall less far.
+# Further inside needs more height: carried in tipped less than 90 degrees,
+# the cup's wall runs down and away from that lip, so it passes over the rim
+# lower than the lip. Where that would put the wall less than
+# POUR_WALL_CLEARANCE over the rim (a nearly full cup, carried more upright),
+# the lip is raised just enough (see wall_drop). The wall's thickness is not
+# in that model: raise POUR_WALL_CLEARANCE if the cup scrapes the rim.
 POUR_INSIDE = 0.035
 POUR_ABOVE = 0.045
+POUR_WALL_CLEARANCE = 0.0
+# The fallback pour, for when the pour above cannot be planned by either lip,
+# or one of its moves fails on the arm even in steps: the cup is always
+# poured from this side of the shaker, the direction (radians in base_link)
+# from the shaker to the cup as it pours. 0 = +x, the robot's right, where
+# the arm reaches over the shaker most easily. The cup is held and tipped
+# along that direction, carried over the shaker at the height it was lifted
+# to, and lowered to the pouring point.
+FALLBACK_POUR_SIDE = 0.0
 
 # ---------------------------------------------------------------------------
 # Mixing, after the last ingredient: stir with the spoon that stands in the
@@ -291,6 +306,7 @@ class Move:
     # Jobs to do instead if this move cannot be done. Only for a move that
     # leaves the arm where it was when it fails, as a direct move with via does.
     fallback: tuple = ()
+    group: str = ''  # the pour (or set-down) it belongs to: see Recover
 
 
 @dataclass
@@ -304,6 +320,7 @@ class Wait:
 
     seconds: float
     label: str
+    group: str = ''  # as for Move
 
 
 @dataclass
@@ -331,6 +348,7 @@ class Ingredient:
 
     color: str
     amount: float  # 0 to 1, from the recipe
+    fallback: bool = False  # True: only the fallback pour, from FALLBACK_POUR_SIDE
 
 
 @dataclass
@@ -355,6 +373,27 @@ class Pour:
     pivot: tuple   # (x, y, z) of the point of the lip the cup is turned about
     pour_pivot: tuple  # where that point of the lip is carried to for the pouring itself
     bead_height: float = math.nan  # how deep the beads stand in the cup, NaN if not known
+    # points the lip passes through between pivot and pour_pivot (the
+    # fallback pour goes over the shaker, then down to the pouring point)
+    carry_via: tuple = ()
+    fallback: bool = False  # this is the fallback pour (see FALLBACK_POUR_SIDE)
+
+
+@dataclass
+class Recover:
+    """A move of a pour failed even in steps: undo it and try the fallback pour.
+
+    The rest of that pour is dropped. `back` is every pose the cup reached
+    in the pour so far, first to last: the cup is taken back through them to
+    upright where it was lifted (once poured, `back` is only the pose it is
+    at), and the set-down that follows puts it down.
+    Unless `poured` (the beads are out already) or this was the fallback
+    pour, the color is then picked up again for the fallback pour.
+    """
+
+    pour: Pour
+    back: tuple
+    poured: bool
 
 
 @dataclass
@@ -494,6 +533,43 @@ def pre_tilt(tilt, first):
     """
     return max(0.0, min(math.radians(CARRY_TILT_DEG), tilt,
                         first - math.radians(SPILL_MARGIN_DEG)))
+
+
+def tilt_steps(start, end, apart):
+    """Return the tilts from start to end, `apart` degrees apart, without start itself."""
+    count = max(1, math.ceil(math.degrees(abs(end - start)) / apart - 1e-9))
+    return [start + (end - start) * i / count for i in range(1, count + 1)]
+
+
+def path_points(points, step):
+    """Return points along the polyline through `points`, at most `step` apart, not the first."""
+    out = []
+    for a, b in zip(points, points[1:]):
+        count = max(1, math.ceil(math.dist(a, b) / step))
+        out += [tuple(p + (q - p) * i / count for p, q in zip(a, b)) for i in range(1, count + 1)]
+    return out
+
+
+def pour_group(color):
+    """Return the group name of the moves and waits of one color's pour."""
+    return f'pour {color}'
+
+
+def wall_drop(tilt):
+    """Return how far below the pouring lip the cup's wall is, POUR_INSIDE from it.
+
+    The cup is tipped `tilt` radians about that lip toward the shaker. The
+    wall on the lip's side runs from the lip (CUP_LIP_DIAMETER across) to the
+    edge of the floor (about CUP_INNER_BOTTOM across), CUP_HEIGHT lower.
+    Tipped under 90 degrees it runs down and away from the lip, so at the
+    rim, POUR_INSIDE out from the lip, it is this much lower. 0 if it rises.
+    """
+    taper = (CUP_LIP_DIAMETER - CUP_INNER_BOTTOM) / 2.0
+    out = taper * math.cos(tilt) + CUP_HEIGHT * math.sin(tilt)  # away from the lip
+    down = CUP_HEIGHT * math.cos(tilt) - taper * math.sin(tilt)
+    if out <= 0.0 or down <= 0.0:
+        return 0.0
+    return down / out * POUR_INSIDE
 
 
 def shifted(point, start, end):
@@ -936,7 +1012,7 @@ class Planner(Node):
         if MIX_TURNS > 0:
             self.job_queue.append(Mix())
 
-    def plan_ingredient(self, color, amount, far):
+    def plan_ingredient(self, color, amount, far, fallback=False):
         """Return the jobs that add one color, holding the cup by its far or near lip.
 
         Picture a ray on the table from the shaker through the middle of the
@@ -944,11 +1020,15 @@ class Planner(Node):
         and on the side facing away (the far lip). The gripper holds the cup
         at one of those two points, one finger inside and one outside.
 
+        With `fallback`, the ray is not from the shaker to the cup but
+        FALLBACK_POUR_SIDE: the cup is held and tipped along it, and poured
+        from that side of the shaker (see FALLBACK_POUR_SIDE).
         Raises NoPath if MoveIt cannot solve the moves. Nothing moves in here.
         """
         cup, shaker = self.cups[color], self.shaker
         side = 'far' if far else 'near'
         name = f'the {color} cup'
+        set_down = f'set down {color}'  # Recover puts the fallback pour after these
 
         # the ray from the shaker to the cup
         dx, dy = cup.x - shaker.x, cup.y - shaker.y
@@ -956,6 +1036,9 @@ class Planner(Node):
         if distance == 0.0:
             raise NoPath(f'The {color} cup is in the same place as the shaker')
         dx, dy = dx / distance, dy / distance
+        if fallback:
+            dx, dy = math.cos(FALLBACK_POUR_SIDE), math.sin(FALLBACK_POUR_SIDE)
+            side = f'{side} (fallback)'
         ray_angle = math.atan2(dy, dx)
 
         # where the gripper is, along the ray from the middle of the cup
@@ -982,9 +1065,22 @@ class Planner(Node):
         toward = ray_angle + math.pi  # from the cup to the shaker
         # Tipped, it is carried until that point of the lip is here, just
         # inside the shaker's rim and just above its top
+        bead_height = self.bead_heights.get(color, math.nan)
+        tilt, _, first = pour_settings(amount, bead_height)
+        # high enough that the cup's wall, carried in at the carry tilt, clears the rim
+        lip_above = max(POUR_ABOVE, wall_drop(pre_tilt(tilt, first)) + POUR_WALL_CLEARANCE)
+        if lip_above > POUR_ABOVE + 0.001:
+            self.get_logger().info(
+                f'Pouring {name} with its lip {lip_above * 100:.1f} cm over the shaker, not '
+                f'{POUR_ABOVE * 100:.1f}: carried in more upright, its wall would hit the rim')
         lip_in = SHAKER_DIAMETER / 2.0 - POUR_INSIDE
         pour_pivot = (shaker.x + lip_in * dx, shaker.y + lip_in * dy,
-                      self.table_z + SHAKER_HEIGHT + POUR_ABOVE)
+                      self.table_z + SHAKER_HEIGHT + lip_above)
+        # The fallback pour may come from the far side of the shaker: over it
+        # at the lifted height, then straight down to the pouring point
+        carry_via = ()
+        if fallback:
+            carry_via = ((pour_pivot[0], pour_pivot[1], max(pivot[2], pour_pivot[2])),)
 
         # Can MoveIt get above the lip, and from there follow straight lines
         # down and up with the tool vertical all the way?
@@ -994,12 +1090,12 @@ class Planner(Node):
 
         # Can the arm tip the cup where it was lifted, hold it like that over
         # the shaker, and tip it there as far as this amount needs?
-        bead_height = self.bead_heights.get(color, math.nan)
-        tilt, _, first = pour_settings(amount, bead_height)
         over_shaker = shifted(lifted, pivot, pour_pivot)
-        for wrist, about, angle in [(lifted, pivot, pre_tilt(tilt, first)),
-                                    (over_shaker, pour_pivot, pre_tilt(tilt, first)),
-                                    (over_shaker, pour_pivot, tilt)]:
+        checks = [(lifted, pivot, pre_tilt(tilt, first)),
+                  (over_shaker, pour_pivot, pre_tilt(tilt, first)),
+                  (over_shaker, pour_pivot, tilt)]
+        checks += [(shifted(lifted, pivot, via), via, pre_tilt(tilt, first)) for via in carry_via]
+        for wrist, about, angle in checks:
             tipped, tipped_quat = tilted_pose(wrist, yaw, about, toward, angle)
             if self.moveit.compute_ik(self.joint_state, *tipped, tipped_quat) is None:
                 raise NoPath(f'Cannot tip {name} {math.degrees(angle):.0f} degrees '
@@ -1014,11 +1110,12 @@ class Planner(Node):
             *line_moves(hold, lifted, f'lift {name}', yaw=yaw),
             # tip it, carry it to the shaker, pour, and bring it back upright
             Pour(color, amount, toward=toward, wrist=lifted, yaw=yaw, pivot=pivot,
-                 pour_pivot=pour_pivot, bead_height=bead_height),
+                 pour_pivot=pour_pivot, bead_height=bead_height, carry_via=carry_via,
+                 fallback=fallback),
             # put it back where it was
-            *line_moves(lifted, hold, f'set {name} down', yaw=yaw),
+            *line_moves(lifted, hold, f'set {name} down', yaw=yaw, group=set_down),
             Grip(open=True),
-            *line_moves(hold, above, f'let go of {name}', yaw=yaw),
+            *line_moves(hold, above, f'let go of {name}', yaw=yaw, group=set_down),
         ]
 
     def plan_mix(self):
@@ -1233,6 +1330,8 @@ class Planner(Node):
             self._grip(job)
         elif isinstance(job, Pour):
             self._pour(job)
+        elif isinstance(job, Recover):
+            self._recover(job)
         elif isinstance(job, Wait):
             self._wait(job)
         elif isinstance(job, Mix):
@@ -1321,8 +1420,11 @@ class Planner(Node):
         self._event('move_failed', label=job.label, why=why,
                     then='fallback' if job.fallback else 'skip' if job.optional else 'give up')
         if job.fallback:
-            self.get_logger().warn(
-                f'Could not reach {job.label} in one move ({why}), going in steps')
+            if isinstance(job.fallback[0], Recover):
+                self.get_logger().warn(f'Could not reach {job.label} ({why})')
+            else:
+                self.get_logger().warn(
+                    f'Could not reach {job.label} in one move ({why}), going in steps')
             self.job_queue = list(job.fallback) + self.job_queue
             self._finish_current()
             return
@@ -1474,19 +1576,30 @@ class Planner(Node):
     # ---- Ingredient --------------------------------------------------------
     def _start_ingredient(self, job):
         # Holding the far lip is what we want: the cup then pours inward, into
-        # the shaker. If MoveIt cannot solve that, hold the near lip instead.
-        try:
-            jobs = self.plan_ingredient(job.color, job.amount, far=True)
-        except NoPath as error:
-            self._event('no_path', what=f'{job.color} by the far lip', why=str(error))
-            self.get_logger().warn(f'{error}. Trying the near lip instead')
+        # the shaker. If MoveIt cannot solve that, hold the near lip instead,
+        # and if not that either, pour from FALLBACK_POUR_SIDE of the shaker.
+        tries = [(False, True), (False, False), (True, True), (True, False)]
+        if job.fallback:
+            tries = tries[2:]
+        jobs = []
+        for fallback, far in tries:
+            what = f"{job.color} by the {'far' if far else 'near'} lip" + (
+                ' from the fallback side' if fallback else '')
             try:
-                jobs = self.plan_ingredient(job.color, job.amount, far=False)
+                jobs = self.plan_ingredient(job.color, job.amount, far=far, fallback=fallback)
             except NoPath as error:
-                self._event('no_path', what=f'{job.color} by the near lip', why=str(error),
-                            then=f'leaving {job.color} out')
-                self.get_logger().error(f'{error}. Leaving {job.color} out')
-                jobs = []
+                self._event('no_path', what=what, why=str(error))
+                self.get_logger().warn(f'{error}')
+                continue
+            if fallback:
+                self.get_logger().warn(
+                    f'Pouring {what}: the cup goes over the shaker to its '
+                    f'{math.degrees(FALLBACK_POUR_SIDE):.0f} degree side and pours from there')
+            break
+        else:
+            self._event('no_path', what=job.color, why='no pour can be planned',
+                        then=f'leaving {job.color} out')
+            self.get_logger().error(f'No pour of {job.color} can be planned. Leaving it out')
 
         self.job_queue = jobs + self.job_queue
         self.execute_jobs()
@@ -1532,63 +1645,120 @@ class Planner(Node):
                     carry_tilt_deg=math.degrees(first), tilt_deg=math.degrees(tilt),
                     hold_sec=hold, first_out_deg=math.degrees(spills))
 
-        def steps(start, end, apart):
-            """Return the tilts from start to end, `apart` degrees apart, without start itself."""
-            count = max(1, math.ceil(math.degrees(abs(end - start)) / apart - 1e-9))
-            return [start + (end - start) * i / count for i in range(1, count + 1)]
-
-        # the cup upright with its lip at pour_pivot: where the tilts over the shaker start from
-        over_shaker = shifted(job.wrist, job.pivot, job.pour_pivot)
-
-        def tipped(angle, over, label):
-            wrist, pivot = (over_shaker, job.pour_pivot) if over else (job.wrist, job.pivot)
-            position, quat = tilted_pose(wrist, job.yaw, pivot, job.toward, angle)
-            return Move(*position, label, yaw=job.yaw, quat=quat)
-
-        def tip(start, end, over, label):
-            """Return the one Move that turns the cup about its lip from one tilt to another."""
-            move = tipped(end, over, label)
-            on_the_way = [tipped(a, over, label) for a in steps(start, end, POUR_VIA_DEG)[:-1]]
-            move.via = tuple((m.x, m.y, m.z, m.quat) for m in on_the_way)
-            move.direct = True
-            move.fallback = tuple(tipped(a, over, label)
-                                  for a in steps(start, end, POUR_STEP_DEG))
-            return move
-
-        def carry(over, label):
-            """Return the one Move that takes the tipped cup to the shaker, or back from it."""
-            start = tipped(first, not over, label)
-            end = tipped(first, over, label)
-            a, b = (start.x, start.y, start.z), (end.x, end.y, end.z)
-            # A direct move only keeps the tool as it is at its two ends, so
-            # give it points close together on the straight line to pass
-            # through: the cup then stays tipped as it is all the way.
-            count = max(1, math.ceil(math.dist(a, b) / CARRY_VIA_STEP))
-            end.via = tuple(tuple(p + (q - p) * i / count for p, q in zip(a, b))
-                            for i in range(1, count))
-            end.direct = True
-            # if the executor cannot do that, go along the same line in stops
-            end.fallback = tuple(Move(*point, label, yaw=job.yaw, quat=end.quat)
-                                 for point in line_points(a, b))
-            return end
-
+        group = pour_group(job.color)
         cup = f'the {job.color} cup'
+        deg = math.degrees
+        # every pose the cup gets to on the way, so a Recover can take it back
+        self.pour_trail = [self._tipped(job, job.pivot, 0.0, 'upright')]
         jobs = [
             # tip it where it was lifted, then carry it over the shaker like that
-            tip(0.0, first, False, f'tip {cup} {math.degrees(first):.0f} degrees'),
-            carry(True, f'carry {cup} to the shaker'),
+            self._tip(job, job.pivot, 0.0, first, f'tip {cup} {deg(first):.0f} degrees',
+                      group, False),
+            self._carry(job, [job.pivot, *job.carry_via, job.pour_pivot], first,
+                        f'carry {cup} to the shaker', group, False),
         ]
         if tilt > first:
-            jobs.append(tip(first, tilt, True, f'tip {cup} {math.degrees(tilt):.0f} degrees'))
-        jobs.append(Wait(hold, f'let the {job.color} beads pour'))
+            jobs.append(self._tip(job, job.pour_pivot, first, tilt,
+                                  f'tip {cup} {deg(tilt):.0f} degrees', group, False))
+        jobs.append(Wait(hold, f'let the {job.color} beads pour', group=group))
         # back the way it came, ending upright where it was lifted
         if tilt > first:
-            jobs.append(tip(tilt, first, True,
-                            f'tip {cup} back to {math.degrees(first):.0f} degrees'))
-        jobs += [carry(False, f'carry {cup} back'),
-                 tip(first, 0.0, False, f'{cup} upright')]
+            jobs.append(self._tip(job, job.pour_pivot, tilt, first,
+                                  f'tip {cup} back to {deg(first):.0f} degrees', group, True))
+        jobs += [self._carry(job, [job.pour_pivot, *reversed(job.carry_via), job.pivot], first,
+                             f'carry {cup} back', group, True),
+                 self._tip(job, job.pivot, first, 0.0, f'{cup} upright', group, True)]
+        del self.pour_trail
 
         self.job_queue = jobs + self.job_queue
+        self.execute_jobs()
+
+    def _tipped(self, pour, pivot, angle, label, group=''):
+        """Return the Move that has the cup tipped `angle` about its lip at `pivot`."""
+        wrist = shifted(pour.wrist, pour.pivot, pivot)  # the cup upright, lip at pivot
+        position, quat = tilted_pose(wrist, pour.yaw, pivot, pour.toward, angle)
+        return Move(*position, label, yaw=pour.yaw, quat=quat, group=group)
+
+    def _stops(self, pour, poses, group, poured):
+        """Return `poses` as Moves one after the other, each falling back to a Recover.
+
+        The Recover of each knows every pose reached before it (pour_trail),
+        or once `poured` only the last one.
+        """
+        stops = []
+        for pose in poses:
+            pose.group = group
+            # once poured, the poses behind are the pour itself: go straight home
+            back = self.pour_trail[-1:] if poured else self.pour_trail
+            pose.fallback = (Recover(pour, tuple(back), poured),)
+            stops.append(pose)
+            self.pour_trail.append(pose)
+        return tuple(stops)
+
+    def _tip(self, pour, pivot, start, end, label, group, poured):
+        """Return the one Move that turns the cup about its lip at `pivot`, start to end.
+
+        It passes through poses POUR_VIA_DEG apart, so the cup turns about its
+        lip rather than swinging through whatever joint-space path MoveIt
+        picks. If the executor cannot do that, the tilt goes in stops
+        POUR_STEP_DEG apart, and if one of those fails too, Recover.
+        """
+        move = self._tipped(pour, pivot, end, label, group)
+        on_the_way = tilt_steps(start, end, POUR_VIA_DEG)[:-1]
+        move.via = tuple((m.x, m.y, m.z, m.quat)
+                         for m in (self._tipped(pour, pivot, a, label) for a in on_the_way))
+        move.direct = True
+        move.fallback = self._stops(
+            pour, [self._tipped(pour, pivot, a, label)
+                   for a in tilt_steps(start, end, POUR_STEP_DEG)], group, poured)
+        return move
+
+    def _carry(self, pour, lips, angle, label, group, poured):
+        """Return the one Move that takes the tipped cup's lip through the points `lips`."""
+        wrists = [shifted(pour.wrist, pour.pivot, lip) for lip in lips]
+        move = self._tipped(pour, lips[-1], angle, label, group)
+        # A direct move only keeps the tool as it is at its two ends, so give
+        # it points close together on the way to pass through: the cup then
+        # stays tipped as it is all the way.
+        pa, pb = self._tipped(pour, lips[0], angle, label), move
+        offset = [b - w for b, w in zip((pb.x, pb.y, pb.z), wrists[-1])]
+        path = [tuple(w + o for w, o in zip(wrist, offset)) for wrist in wrists]
+        assert math.dist(path[0], (pa.x, pa.y, pa.z)) < 1e-9
+        move.via = tuple(path_points(path, CARRY_VIA_STEP)[:-1])
+        move.direct = True
+        # if the executor cannot do that, go along the same path in stops
+        move.fallback = self._stops(
+            pour, [Move(*point, label, yaw=pour.yaw, quat=move.quat)
+                   for point in path_points(path, LINE_STEP)], group, poured)
+        return move
+
+    # ---- Recover -----------------------------------------------------------
+    def _recover(self, job):
+        pour = job.pour
+        group = pour_group(pour.color)
+        self.job_queue = [j for j in self.job_queue if getattr(j, 'group', '') != group]
+        again = not (job.poured or pour.fallback)
+        then = ('taking the cup back, then pouring it from the fallback side' if again
+                else 'taking the cup back' + ('' if job.poured else
+                                              f', and leaving {pour.color} out'))
+        self._event('pour_recover', color=pour.color, poured=job.poured,
+                    fallback=pour.fallback, then=then)
+        self.get_logger().warn(f'The {pour.color} pour cannot go on as planned: {then}')
+        # back through every pose reached so far, to upright where it was lifted
+        back = list(reversed(job.back))
+        home = Move(*pour.wrist, f'the {pour.color} cup back upright', yaw=pour.yaw,
+                    direct=True)
+        home.via = tuple((m.x, m.y, m.z, m.quat) for m in back[:-1])
+        home.fallback = tuple(Move(m.x, m.y, m.z, f'the {pour.color} cup back',
+                                   yaw=pour.yaw, quat=m.quat) for m in back[:-1]) + (
+            Move(*pour.wrist, f'the {pour.color} cup back upright', yaw=pour.yaw),)
+        self.job_queue.insert(0, home)
+        if again:
+            # after the cup is set down and let go of
+            set_down = f'set down {pour.color}'
+            last = max((i for i, j in enumerate(self.job_queue)
+                        if getattr(j, 'group', '') == set_down), default=0)
+            self.job_queue.insert(last + 1, Ingredient(pour.color, pour.amount, fallback=True))
         self.execute_jobs()
 
     # ---- Wait --------------------------------------------------------------
