@@ -154,7 +154,7 @@ ros2 run path_planning repose_test            # terminal 3: it reads the keyboar
    beads back, and go again from 2; at different depths is a good check
    of the model.
 5. `q` goes upright and opens the gripper when you press Enter (hold the
-   cup). It prints the mean: put it in `ANGLE_OF_REPOSE_DEG`.
+   cup). It prints the mean: put it in `BEAD_REPOSE_DEG` for those beads.
 
 For example: `ros2 run path_planning repose_test --ros-args -p step_deg:=1.0`.
 The table is not in the planning scene in this test, so keep `lip_height`
@@ -186,9 +186,12 @@ high enough that the tipped cup and wrist clear it.
   measured. The cup is measured: 9 cm across the top, 5.5 cm at the bottom,
   12 cm tall (`CUP_LIP_DIAMETER`, `CUP_HEIGHT`, `CUP_INNER_*`, and the vision
   yaml's `cup_height` and `cup_inner_*`); the 1 cm floor is a guess.
-- **Pouring:** `ANGLE_OF_REPOSE_DEG` (30) is a guess: measure it with
-  `repose_test` (see [Measuring the angle of repose](#measuring-the-angle-of-repose)),
-  or heap the beads on a flat surface and measure the slope of the heap's side. `CUP_INNER_TOP`,
+- **Pouring:** each color's angle of repose is in `BEAD_REPOSE_DEG`, measured
+  with `repose_test` in a cup filled level to the brim (see
+  [Measuring the angle of repose](#measuring-the-angle-of-repose)): 55 for
+  the big beads (red, green: 50, 58, 58), 41 for the small ones (blue: 40,
+  48, 34), good to about 5 degrees. `ANGLE_OF_REPOSE_DEG` (55) is for any
+  other color. `WALL_SLIDE_DEG` (1) is a guess from one reading. `CUP_INNER_TOP`,
   `CUP_INNER_BOTTOM` and `CUP_INNER_DEPTH` have to match the vision node's
   cup parameters. `POUR_TABLE` is only used for a cup with no bead height.
   `CUP_GRIP_TILT_DEG` (12, measured) is how far the lifted cup hangs off
@@ -405,7 +408,7 @@ not part of that check.
   goes first, then each time the cup left that is nearest to the one before
   it (`cup_order`; the log says `Pouring in this order: ...`).
 - Lip grasp: pick up at the lip furthest from the shaker with the fingertips
-  1 cm below the lip (`GRASP_DEPTH`), carry to the shaker, set the cup back. Falls back to the nearest lip, then skips the
+  9 cm above the table (`GRASP_DEPTH`), carry to the shaker, set the cup back. Falls back to the nearest lip, then skips the
   color, if MoveIt cannot solve the path.
 - The cup's tilt, not the gripper's: the fingers press the cup's slanted
   wall flat, so the lifted cup hangs `CUP_GRIP_TILT_DEG` (12, measured) off the
@@ -443,7 +446,17 @@ not part of that check.
   says `Pouring red by the far lip from the fallback side` or `The red pour
   cannot go on as planned`, and the run record has a `pour_recover` event.
   Only if no pour at all can be planned is the color left out.
-- How far to tip: a recipe amount is the share of what is in the cup. The
+- **For now every cup is poured out whole** (`DUMP_WHOLE_CUP`): tipped to
+  120° (`DUMP_TILT_DEG`) and held 3 s (`DUMP_HOLD_SEC`), whatever the
+  recipe's amount; the log says `Pouring all of red`. With the measured
+  angles of repose the model below cannot measure out part of a cup: past
+  a cup tilt of about 82° the wall below the pouring lip slopes down to it
+  and the beads roll out along it however low they stand (`wall_out`,
+  `WALL_SLIDE_DEG`; 3 cm of big beads came out at 82°), and the heap's
+  surface reaches the lip before that only in a nearly full cup. A recipe
+  amount above 0 says which cups to pour. Set `DUMP_WHOLE_CUP = False` to
+  tip by the model again.
+- How far to tip, with `DUMP_WHOLE_CUP = False`: a recipe amount is the share of what is in the cup. The
   vision node reports how deep the beads stand (`cup at ..., beads 6.6 cm
   deep`). In a tipped cup beads run out until their surface, at the angle
   of repose to the horizontal, just reaches the pouring lip; with the cup's
@@ -504,9 +517,12 @@ not part of that check.
 - The sweep height is worked out from `TABLE_Z`, since the table is only
   measured during the sweep. If the real table is lower than `TABLE_Z` says,
   the camera is that much further from it.
-- Cups are gripped with the fingertips 1 cm below the lip (`GRASP_DEPTH`; at 2 cm
-  the fingers caught on the cup, at 0 they were too high), on the cup's
-  measured 12 cm height (`CUP_HEIGHT`, as the vision node's `cup_height`).
+- Cups are gripped with the fingertips 9 cm above the table, where they
+  gripped well before (`GRASP_DEPTH` 0.03 under the 12 cm `CUP_HEIGHT`).
+  With 0.01 they stopped 2 to 3 cm above the lip: in the arm's frame the
+  lip sits about 2 cm lower than 12 cm, so `GRIPPER_LENGTH` (0.14) may be
+  2 cm long or the table measured 2 cm high. Measure the fingertips from
+  `wrist_3_link`.
 - The swirl has not been run on the robot. Whether the grip on the shaker's
   lip holds at that pace is not known: lower `MIX_ACCEL` if it slips.
 - Whether beads stay in a cup carried tipped 60° has not been tried: lower
