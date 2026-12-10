@@ -119,7 +119,16 @@ its beads:
 4. A thing with a bead disc of a known color inside it is that cup.
 5. A thing with no beads that is at least `empty_cup_share` (35%) cup-colored
    (the `cup` range) is an empty cup and is left out.
-6. Any other thing is reported as `shaker`, at the middle of its circle.
+6. A small thing (from `min_spoon_area`, 800 pixels) that fills at least half
+   its circle (`spoon_min_fill`), is not dark in the middle (the open
+   shaker is: `shaker_dark_v`, `shaker_dark_share`) and is at most
+   `spoon_max_diameter` (5 cm) across when taken to be at the top of the
+   standing spoon (`spoon_height`, which must match the planner's
+   `SPOON_LENGTH`) is the spoon standing on its disc, bowl up. It is
+   reported as `spoon`, placed at that height. A spoon lying down or already
+   in the shaker is not labeled: the planner then looks for it in the shaker.
+   `spoon_height: 0` turns this off.
+7. Any other thing is reported as `shaker`, at the middle of its circle.
 
 So during the sweep every thing on the table gets a rough position whatever
 is in it, and on the closer look it is a cup if beads of a known color show
@@ -194,7 +203,8 @@ that is the setting to try.
 
 On the photos (top-down ones, the curve and the green hue): every cup with
 beads and every shaker is found, once, and nothing else; empty cups are left
-out. The settings this section names are not hand-tuned: check them on the
+out. The spoon standing on the table (2397) is found as `spoon`, once, and
+nothing else is. The settings this section names are not hand-tuned: check them on the
 debug image.
 
 ## Tuning

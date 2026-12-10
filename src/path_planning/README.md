@@ -13,8 +13,9 @@ moving and the vision node does the looking. A run goes:
    color, or the shaker) and exactly where.
 4. **Recipe.** Each cup in the recipe is picked up by its lip, tipped, carried
    to the shaker, tipped further to pour and put back.
-5. **Mix.** The gripper catches the spoon standing in the shaker and stirs
-   with it.
+5. **Mix.** If the spoon stands on the table, the gripper picks it up,
+   turns it bowl down high above everything and drops it in the shaker. Then
+   it catches the spoon's handle sticking out of the shaker and stirs.
 
 Camera images are passed to the vision node all through steps 1 to 3.
 
@@ -186,7 +187,7 @@ list and hands it to that job's handler. When the handler is done it calls
 | `Ingredient(color, amount)` | expands into the jobs for one cup | `_start_ingredient` |
 | `Grip(open=True)` | open or close the gripper | `_grip` |
 | `Pour(color, amount, toward, wrist, yaw, pivot)` | expands into tilted `Move`s about the lip, a `Wait` and the way back | `_pour` |
-| `Mix()` | expands into the jobs that catch the spoon in the shaker and stir with it | `_mix` |
+| `Mix()` | expands into the jobs that put the spoon from the table in the shaker, if it is there, then catch it and stir with it | `_mix` |
 
 ### Queue a job that already exists
 
@@ -322,10 +323,31 @@ not part of that check.
   (`Move.fallback`): 15° apart for a tipping, 20 cm for a carry.
 - The moves to above a cup's lip and above the shaker's lip are `direct`
   too.
+- Spoon on the table (`plan_spoon_drop`): if the vision node reported a
+  `spoon` (standing on its disc, bowl up), mixing starts with it. The level
+  gripper, camera on top, comes in to the stem 8 cm above the table
+  (`SPOON_GRIP_HEIGHT`) the way the stirring comes in to the handle, closes,
+  and goes straight up until the spoon turned end over end about the
+  fingers, and the camera's guard sphere turned with it, would clear the
+  tallest thing on the table by 5 cm (`SPOON_CLEARANCE`). There it turns the
+  tool half a turn about its own axis in one `direct` move through a pose
+  every 30° (`SPOON_TURN_STEP_DEG`): the bowl is down and the camera under
+  the gripper. At that height it goes over the shaker, comes down until the
+  bowl's tip is 2 cm above the shaker's top (`SPOON_DROP_GAP`), or higher if
+  the camera's sphere would come within `SPOON_CLEARANCE` of the shaker, and
+  lets go. It goes back up, turns the camera back on top with the hand
+  empty, waits 1 s (`SPOON_SETTLE_SEC`) and stirs as below. So the camera is
+  only under the gripper high up, never near the shaker or the table. In a
+  model with the lens 8 cm off the tool's axis, the spoon is let go 41 cm
+  above the table (wrist) and the bowl falls about 6 cm. If the moves cannot
+  be solved the mixing is left out. With no spoon on the table it is taken
+  to be in the shaker already.
 - Mixing: a spoon stands in the shaker, leaning on the rim somewhere. The
   open gripper is laid level, pointing away from the robot, fingers closing
   sideways and the camera on top (the side is taken from the camera's TF),
-  with its middle 3 cm above the shaker's top (`STIR_ABOVE`). It sweeps
+  with its middle 3 cm above the shaker's top (`STIR_ABOVE`), or higher if
+  the camera's guard sphere would not clear the shaker, which then needs the
+  handle to stand that much higher (`SPOON_LENGTH`). It sweeps
   across the top from 3 cm short of the near rim until the fingertips are
   2 cm past the far rim (`STIR_PAST`), so the fingers pass either side of the
   handle wherever it is, and closes there. It pulls the handle back to the
@@ -338,7 +360,7 @@ not part of that check.
   low.
 - The table is added to the MoveIt planning scene at startup, and moved to
   the measured height after the sweep.
-- The camera is guarded: at startup a sphere 10 cm across
+- The camera is guarded: at startup a sphere of 10 cm radius
   (`CAMERA_GUARD_RADIUS`) is fixed to `wrist_3_link` at the camera lens (from
   TF) in the planning scene, as the attached object `camera_guard`. MoveIt's
   IK, plans, straight lines and the executor's direct-move checks then all
@@ -370,6 +392,17 @@ not part of that check.
   the fingers caught on the cup, at 0 they were too high). The heights may
   not agree: the vision node's `cup_height` says 0.12,
   `CUP_HEIGHT` 0.10. Measure the cup.
+- Nothing with the spoon on the table has been run on the robot, and the
+  spoon is not measured: `SPOON_LENGTH` (0.25) and `SPOON_GRIP_HEIGHT` are
+  guesses, and the vision node's `spoon_height` must match `SPOON_LENGTH`.
+  Whether the dropped spoon lands bowl down and leans so the handle can be
+  caught is a guess; raise `SPOON_DROP_GAP` only if the bowl catches the
+  rim. The half turn is checked with MoveIt only at its start and end
+  poses. The spoon itself is not in the planning scene: the gripper is
+  taken to swing it clear by the heights alone.
+- The camera's guard sphere was 5 cm and is now 10 cm (`CAMERA_GUARD_RADIUS`).
+  Moves near the table that passed before may now be refused: watch for
+  `Cannot reach` in the log.
 - The stirring has not been run on the robot. The spoon's handle has to
   stand more than 3 cm above the shaker's top and within the open fingers'
   width (the rim is 8.5 cm across). A handle the fingers do not pass is

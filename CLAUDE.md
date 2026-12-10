@@ -42,7 +42,7 @@ mixes. Team: Elise, Nathan, Kevin, Jonathan.
 | Branch | What it is |
 | --- | --- |
 | `swirl-pour-model` | Current work. Mixing = pick the shaker up and swirl it. Has the metal shaker mode and the lid placement |
-| `stir-pour-model` | Same up to the lid work, but mixing = catch a spoon standing in the shaker and stir |
+| `stir-pour-model` | Same up to the lid work, but mixing = stir with a spoon: picked off the table, flipped bowl down high up, dropped in the shaker, then caught and stirred. Or caught in the shaker if it is not on the table |
 | `vision-pour-mix` | Rewound to the state of 2026-12-09 14:40. Older code |
 | `main`, `Kevin-Planning-Node`, `Elise` | Teammates' and merged work. Read with `git show`, do not check out over local work |
 
@@ -127,6 +127,8 @@ the lab machine: say so when it happens.
    and back. The tilt comes from the bead level, the cup's inside shape and
    the beads' angle of repose (`pour_tilt`).
 5. **Mix.** Swirl the shaker (or stir with the spoon on `stir-pour-model`).
+   The camera is a sphere of 10 cm radius (`CAMERA_GUARD_RADIUS`) for
+   collision checks: keep it clear of the table and the shaker.
 6. **Lid.** If vision reported a `lid` (`shaker_mode: metal`), put it on the
    shaker.
 

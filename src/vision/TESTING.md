@@ -190,3 +190,5 @@ above the table:
 | The shaker | one magenta disc with a circle | lower `thing_texture` |
 | An empty cup | labeled `empty cup` | add a `cup` entry (hsv_tuner on the cup's inside) |
 | Bead discs | as before | the bead ranges were not changed |
+| The spoon standing on its disc, bowl up | one disc labeled `spoon` | `small, fill X` under 0.5: lower `spoon_min_fill`; too wide: measure `spoon_max_diameter`, and check `spoon_height` |
+| The open shaker | `shaker`, never `spoon` | raise `shaker_dark_v` (120) |

@@ -98,8 +98,11 @@ flowchart LR
    tip it until it is 30° above lying flat, carry it like that to the
    shaker's mouth in one move, tip it the rest of the way to pour, and the
    same back. Each step is a `/bartender/goto_pose` goal.
-5. **Mix.** Lay the open gripper level, sweep it across the top of the
-   shaker to catch the spoon standing in it, close, and stir in circles.
+5. **Mix.** If the spoon stands on the table: grip it level, lift it high,
+   turn it bowl down (the camera goes under the gripper only up there) and
+   drop it into the shaker, then turn the camera back on top. Then lay the
+   open gripper level, sweep it across the top of the shaker to catch the
+   spoon standing in it, close, and stir in circles.
 
 ## Interfaces
 
@@ -182,6 +185,99 @@ what is complete and incomplete.
   space, which keeps a tool that points down pointing down.
 - Reports success only once TF shows the wrist within 1 cm of the goal.
 - The gripper driver only toggles, so the node tracks open and closed itself.
+
+## Recent changes, and how to test each
+
+None of these has run on the robot yet. Test them one at a time, in this
+order, after `git pull` and `colcon build && source install/setup.bash`.
+Keep `ros2 run ur7e_utils enable_comms` running in a terminal of its own.
+
+### 1. Colcon output no longer tracked
+
+`build/`, `install/`, `log/` were removed from git (generated files only, no
+source). Test: after `git pull`, run `colcon build`. If it complains about a
+stale workspace, `rm -rf build install log` and build again.
+
+### 2. Reference photos and the offline check
+
+iPhone photos of the real table are in [reference_images/](reference_images).
+[scripts/check_reference_images.py](scripts/check_reference_images.py) runs
+the detector on them without ROS, after mapping the phone's brightness to the
+RealSense's.
+
+1. On any computer with Python: `pip install numpy opencv-python pyyaml`.
+2. `python3 scripts/check_reference_images.py`
+3. Expect each top-down photo to list every cup with beads once, the shaker
+   once, and in `IMG_2397` one `spoon`. Debug images go to
+   `reference_images/checked/`.
+
+### 3. Table outline, metal, empty cups (vision)
+
+Everything outside the table is ignored; polished metal is found by its
+texture; empty cups and blobs over 14 cm are dropped. Hand-tuned bead ranges
+are unchanged.
+
+1. `ros2 launch path_planning bringup.launch.py stop_after:=sweep debug_image:=true`
+2. Second terminal: `ros2 run rqt_image_view rqt_image_view /vision/debug_image`
+3. Go down the table in
+   [src/vision/TESTING.md](src/vision/TESTING.md#the-robustness-settings-on-the-realsense)
+   ("The robustness settings, on the RealSense"): green outline on the table
+   edge, no magenta on bare table, one magenta disc on the shaker, `empty cup`
+   on an empty cup.
+4. The launch log must still list every cup and the shaker.
+
+### 4. Spoon standing on the table (vision)
+
+1. Measure the spoon standing on its disc, table to top. Put it in
+   `spoon_height` ([vision_params.yaml](src/vision/vision/vision_params.yaml))
+   and `SPOON_LENGTH` (top of
+   [planner_node.py](src/path_planning/path_planning/planner_node.py)).
+   Measure the bowl's width; `spoon_max_diameter` must be a little more.
+2. Stand the spoon on the table, bowl up, away from the cups and shaker.
+3. `ros2 launch path_planning bringup.launch.py stop_after:=refine debug_image:=true`
+4. Expect `spoon standing at (x, y)` in the log, within 2 cm of the real
+   spoon, and the shaker still labeled `shaker`. If not, see the spoon rows
+   in [src/vision/TESTING.md](src/vision/TESTING.md).
+
+### 5. Camera guard 10 cm radius (planner)
+
+`CAMERA_GUARD_RADIUS` went from 0.05 to 0.10.
+
+1. `ros2 launch path_planning bringup.launch.py stop_after:=refine`
+2. Expect the same moves as before. A `Cannot reach` that was not there
+   before means the bigger sphere refuses a low move: note which one.
+
+### 6. Spoon pick, flip and drop (planner)
+
+`plan_spoon_drop`: grip the stem level 8 cm up, lift until the flipped spoon
+and the camera sphere clear everything by 5 cm, roll half a turn (bowl down,
+camera under), carry over the shaker, drop, roll back, catch and stir.
+
+1. Do test 4 first. Shaker on the table with no lid; no cups needed.
+2. Hand on the e-stop. Run mixing only (a recipe of nothing to pour):
+
+   ```bash
+   ros2 launch path_planning bringup.launch.py custom_recipe:="{red: 0.0}"
+   ```
+
+3. Watch, in order: grip low on the stem, straight up, the half turn high
+   above everything, over the shaker, the spoon dropped bowl first, back up,
+   camera back on top, then the catch and the stir.
+4. If the bowl hits the rim, raise `SPOON_DROP_GAP`. If the grip misses the
+   stem, check `SPOON_GRIP_HEIGHT`. `Putting the spoon from the table in the
+   shaker, bowl first` in the log means the moves were solved; `Leaving the
+   mixing out` means they were not: send the log.
+
+### 7. Catch with the camera clear of the shaker (planner)
+
+The catch height is raised so the camera sphere clears the shaker top.
+
+1. Stand the spoon in the shaker yourself, handle up; nothing on the table.
+2. Run the command of test 6.
+3. Expect the open gripper to pass over the shaker with the camera above its
+   rim, catch the handle and stir. `does not stand high enough out of the
+   shaker` in the log means the spoon is too short for the camera to clear
+   the shaker: a longer spoon, or check `SPOON_LENGTH`.
 
 ## Open issues
 
