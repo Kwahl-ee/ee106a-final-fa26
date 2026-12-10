@@ -236,6 +236,27 @@ The open shaker is dark inside (V under `opening_dark_v`, now 120, over
    [Stage 5 of the planner tests](src/path_planning/TESTING.md) for putting
    the lid on.
 
+### 5. Simpler code, same behaviour
+
+Repeated planner code is now shared (`finger_yaw`, `line_moves`,
+`_check_path`, `camera_offset`); the vision node reads every `Detector`
+setting from the parameter of the same name; `cup_vision`, `bead_level`,
+`metal_check` and `ArmExecutor.move_to_joints` are gone. Checked offline: the
+same jobs for every pick, pour, swirl and lid, and the same detections on
+every photo. In `shaker_mode: metal` the magenta on the debug image no
+longer covers the holes inside a thing (they still count).
+
+1. `rm -rf build install log`, then `colcon build`: the removed executables
+   must not be left installed.
+2. `ros2 pkg executables vision` lists only `hsv_tuner` and `vision_node`.
+3. `ros2 launch path_planning bringup.launch.py stop_after:=refine`: no
+   parameter errors at startup, and the same things found as before the
+   pull. `ros2 param dump /vision` shows every setting the node took.
+4. One small pour, `custom_recipe:="{red: 0.25}"`: same moves as before.
+5. Snapshots: `ros2 service call /vision/save_snapshot std_srvs/srv/Trigger`,
+   copy the `.npz` off, `python3 scripts/check_reference_images.py
+   <file>.npz --mode metal` gives what the node logged.
+
 ## Open issues
 
 - Colors: only red, green and blue have tuned HSV ranges. The recipes also use

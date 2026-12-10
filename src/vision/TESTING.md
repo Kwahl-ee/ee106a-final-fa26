@@ -24,38 +24,29 @@ above the table:
 
 ## 1. Saved images, no robot
 
-Save an image of the empty table and one with the things on it, from the same
-camera position (the arm must not move in between), then:
-
-```bash
-ros2 run vision metal_check scene.npz --empty empty_table.npz
-```
-
-Each can be a picture file or a snapshot from the node (below). It prints one line per blob, best score first, and saves `scene_metal.png` next to the scene:
-
-```
-1. at (900, 300), 162 px across: S 0.01 sdV 0.30 hi 0.02 dark 1.00 score 1.65 -> shaker
-2. at (1100, 550), 112 px across: S 0.02 sdV 0.14 hi 0.10 dark 0.00 score 1.57 -> lid
-3. at (300, 300), 141 px across: S 0.80 sdV 0.01 hi 0.00 dark 0.00 score 0.22 -> not metal
-```
-
-| Check | Expect | If not |
-| --- | --- | --- |
-| The shaker and the lid are each one blob | one circle each on `scene_metal.png` | split in pieces or missing: `--threshold` lower (default 30) |
-| They outscore every cup by a clear margin | cups near 0.2, metal over 1 in the made-up scene | change `METAL_WEIGHTS` in `detection.py`: the order is (1 − S), spread of V, highlights, no depth |
-| `dark` tells them apart | near 1 for the open shaker, near 0 for the lid | `opening_dark_v` (70) and `opening_dark_share` (0.3) in the yaml |
-
-Without `--empty` it uses the table's color instead, as the node does when it
-has no depth. A gray shaker is the table's hue and will be missing: that is
-the case the depth image is for.
-
-To get the two images from the running node (bring-up below), with the camera
+Save snapshots from the running node (bring-up in section 2), with the camera
 pointing down:
 
 ```bash
 # saves /tmp/vision_snapshot_HHMMSS.npz; the vision node logs the name
 ros2 service call /vision/save_snapshot std_srvs/srv/Trigger
 ```
+
+Then, on any computer with numpy, opencv-python and pyyaml:
+
+```bash
+python3 scripts/check_reference_images.py /tmp/vision_snapshot_*.npz --mode metal
+```
+
+It prints each thing found and writes the debug image to
+`reference_images/checked/`, with each thing's numbers under it
+(`S 0.29 sdV 0.19 hi 0.02 dark 0.58 score 1.13`).
+
+| Check | Expect | If not |
+| --- | --- | --- |
+| The shaker and the lid are each one thing | one circle each | split in pieces or missing: lower `thing_texture`, check the green table outline |
+| They outscore every cup by a clear margin | metal over 1 | change `METAL_WEIGHTS` in `detection.py`: the order is (1 − S), spread of V, highlights, no depth |
+| `dark` tells them apart | near 1 for the open shaker, under 0.6 for the lid | `opening_dark_v` (120) and `opening_dark_share` (0.6) in the yaml |
 
 ## 2. The node on its own
 

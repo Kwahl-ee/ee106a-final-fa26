@@ -106,9 +106,9 @@ default). As `leftover` below, with three things added:
 
 1. *What is a thing.* Polished metal has no color of its own, and where it is
    gray or reflects the table the `things` range misses it. So with a depth
-   image, everything standing more than 1.5 cm above the table is a thing too,
-   whatever its color, and each blob is filled in (reflections and missing
-   depth leave holes). This stands in for comparing with an image of the
+   image, everything standing more than 1.5 cm (`thing_min_height`) above
+   the table is a thing too, whatever its color, and each blob is filled in
+   (reflections and missing depth leave holes). This stands in for comparing with an image of the
    empty table, which needs a camera that does not move; ours is on the wrist.
    Without a depth image, only color is used.
 2. *How much like metal.* Each thing with no beads in it is scored:
@@ -119,24 +119,17 @@ default). As `leftover` below, with three things added:
    read the scores first.
 3. *Shaker or lid.* Seen from above, the middle of the open shaker is dark
    (a tube); a lid is solid and bright. If at least `opening_dark_share`
-   (0.3) of the middle half of the thing is darker than `opening_dark_v`
-   (70), it is the `shaker`, else the `lid`, whose top is `lid_height` above
+   (0.6) of the middle half of the thing is darker than `opening_dark_v`
+   (120), it is the `shaker`, else the `lid`, whose top is `lid_height` above
    the table. The planner puts a `lid` on the shaker at the end.
 
 The numbers are drawn under each thing on the debug image and logged at each
 closer look (`thing with no beads, taken for shaker: S 0.01 sdV 0.30 hi 0.02
-dark 1.00 score 1.65`). To try it on saved images without the robot, as the
-snapshots from `/vision/save_snapshot`:
-
-```bash
-ros2 run vision metal_check scene.npz --empty empty_table.npz   # differs from the empty table
-ros2 run vision metal_check scene.png                           # not the table's color
-```
-
-It prints every blob's features, best score first, and saves
-`scene_metal.png`. With `--empty` both images must be from the same camera
-position. On a made-up scene the shaker and lid scored 1.65 and 1.57 and two
-cups 0.22 and 0.20; none of this has been tried on the real shaker. A shaker
+dark 1.00 score 1.65`). To try it on saved images without the robot, run
+[the photo check](#reference-photos-and-the-iphone) on a snapshot from
+`/vision/save_snapshot` with `--mode metal`. On the iPhone photos the shaker
+and its strainer lid are told apart in every top-down photo; in one the lid's
+dark share is 0.58, just under 0.6. A shaker
 with beads in it is no longer dark in the middle and reads as a lid, so the
 labels are only right before pouring, which is when the looking happens.
 
@@ -213,7 +206,13 @@ spoon. To run the detector on them, without ROS:
 ```bash
 python3 scripts/check_reference_images.py            # needs numpy, opencv-python, pyyaml
 python3 scripts/check_reference_images.py --mode metal
+python3 scripts/check_reference_images.py /tmp/vision_snapshot_*.npz --mode metal
 ```
+
+A `.npz` from `/vision/save_snapshot` is run as the node saw it: the
+RealSense image and depth, the real camera pose and intrinsics, and the
+hand-tuned ranges with no brightness curve. OpenCV's own threads can change a
+blob by a pixel from one run to the next; nothing else in it is random.
 
 It prints what each photo gives and writes the debug images to
 `reference_images/checked/` (not committed). The camera is taken to look
@@ -245,7 +244,11 @@ spoon standing on the table is smaller than `min_thing_area` and is ignored.
 ## Tuning
 
 Parameters are in [vision_params.yaml](vision/vision_params.yaml), each with a
-comment. The ones that matter most:
+comment. Every setting of `Detector` (in `detection.py`) is a parameter of
+the same name with the same default, so a new one needs no change in
+`vision_node.py`; the cup's inside is `cup_inner_top_diameter`,
+`cup_inner_bottom_diameter` and `cup_floor_thickness`. The ones that matter
+most:
 
 | Parameter | Must match |
 | --- | --- |
@@ -305,8 +308,11 @@ gets, so it must match the color names in
 | Executable | What it is |
 | --- | --- |
 | `hsv_tuner` | the slider tool above |
-| `cup_vision` | the older node, serving the `GetCupPositions` service. Not used by the planner |
-| `bead_level` | bead height in each cup from the point cloud. Not used by the planner |
+
+The older `cup_vision`, `bead_level` and `metal_check` were removed: the
+vision node does what they did. `msg/CupPositions.msg` and
+`srv/GetCupPositions.srv` in `cup_interfaces` were only for them and are now
+unused.
 
 ## Complete
 
