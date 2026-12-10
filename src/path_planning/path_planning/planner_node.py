@@ -68,14 +68,16 @@ TABLE_Z_TRUST = 0.30        # a measured height further than this from TABLE_Z i
 # The vision node gives us the (x, y) of the middle of each one. The heights
 # and widths come from here.
 # ---------------------------------------------------------------------------
-CUP_LIP_DIAMETER = 0.08  # across the top of a cup
-CUP_HEIGHT = 0.10        # from the table to the lip
+CUP_LIP_DIAMETER = 0.09  # across the top of a cup, measured
+CUP_HEIGHT = 0.12        # from the table to the lip, measured
 # The inside of a cup, for working out how far to tip it. They must match the
 # vision node's cup_inner_top_diameter, cup_inner_bottom_diameter and
 # cup_height - cup_floor_thickness: the bead height it reports is in a cup
 # of that shape.
-CUP_INNER_TOP = 0.085     # across the inside at the lip
-CUP_INNER_BOTTOM = 0.05   # across the inside floor
+# From the cup's measured 9 cm top, 5.5 cm bottom and 12 cm height: the
+# walls are taken as thin, and the floor as 1 cm thick (cup_floor_thickness)
+CUP_INNER_TOP = 0.09      # across the inside at the lip
+CUP_INNER_BOTTOM = 0.055  # across the inside floor
 CUP_INNER_DEPTH = 0.11    # from the inside floor up to the lip
 SHAKER_DIAMETER = 0.085  # across the rim of the shaker, measured
 SHAKER_HEIGHT = 0.165    # from the table to the top of the shaker, as the vision yaml has it
@@ -154,14 +156,13 @@ LINE_STEP = 0.20
 # beads on a flat surface and take the slope of the heap's side.
 ANGLE_OF_REPOSE_DEG = 30.0
 # The cup's walls lean out (about 9 degrees with CUP_INNER_*). The fingers
-# press the gripped wall flat against them, so the lifted cup hangs this far
-# off the gripper: held by the lip across from the pouring lip it hangs
-# tipped toward that lip, held by the pouring lip itself, away from it. The
-# pour model wants the cup's own tilt, so the gripper is tipped this much
-# less (or more), and the pouring lip, which hangs lower, is taken where it
-# is. MEASURE: the angle between the gripper and the lifted cup's axis; 0 if
-# the cup hangs straight.
-CUP_GRIP_TILT_DEG = 9.0
+# press the gripped wall flat against them, and the lifted cup hangs this
+# far off the gripper (measured): held by the lip across from the pouring
+# lip it hangs tipped toward that lip, held by the pouring lip itself, away
+# from it. The pour model wants the cup's own tilt, so the gripper is tipped
+# this much less (or more), and the pouring lip, which hangs lower, is taken
+# where it is. It is the angle between the gripper and the lifted cup's axis.
+CUP_GRIP_TILT_DEG = 12.0
 POUR_HOLD_SEC = 2.0       # how long the cup is held tipped for the beads to run out
 # The cup is carried tipped at least this many degrees short of the tilt at
 # which the first beads would come out

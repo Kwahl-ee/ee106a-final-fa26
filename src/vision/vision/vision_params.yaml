@@ -13,7 +13,7 @@ vision:
     table_z: -0.175              # what was measured on the lab table
     estimate_table: true
     table_max_change: 0.30       # a flat surface further than this from table_z is not the table
-    cup_height: 0.12             # table to the lip, same as the planner's CUP_HEIGHT
+    cup_height: 0.12             # table to the lip, same as the planner's CUP_HEIGHT, measured
     shaker_height: 0.165         # same as the planner's SHAKER_HEIGHT
 
     # How the shaker is found:
@@ -88,10 +88,12 @@ vision:
     table_margin: 0.03
     snapshot_dir: /tmp           # ros2 service call /vision/save_snapshot std_srvs/srv/Trigger
 
-    # MEASURE THESE on your cup (inside dimensions). They turn the size of the
-    # bead circle into a bead height, which places the cup more exactly.
-    cup_inner_top_diameter: 0.085
-    cup_inner_bottom_diameter: 0.05
+    # The cup's inside, from its measured 9 cm top, 5.5 cm bottom and 12 cm
+    # height (walls taken as thin; the floor thickness is a guess). They turn
+    # the size of the bead circle into a bead height, which places the cup
+    # more exactly. Same as the planner's CUP_INNER_*.
+    cup_inner_top_diameter: 0.09
+    cup_inner_bottom_diameter: 0.055
     cup_floor_thickness: 0.01
     height_margin: 0.02
 
