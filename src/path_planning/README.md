@@ -13,8 +13,8 @@ moving and the vision node does the looking. A run goes:
    color, or the shaker) and exactly where.
 4. **Recipe.** Each cup in the recipe is picked up by its lip, tipped, carried
    to the shaker, tipped further to pour and put back.
-5. **Mix.** The gripper catches the spoon standing in the shaker and stirs
-   with it.
+5. **Mix.** The shaker is picked up by its lip, swirled round circles in one
+   move and put back.
 
 Camera images are passed to the vision node all through steps 1 to 3.
 
@@ -95,7 +95,7 @@ transform are up. Then `Sweeping L m along the table in one move with the camera
 H m up`, `Moving to the start of the sweep`, `Moving to the end of the
 sweep`, `N things on the table to look at more closely`, the position of each cup and the shaker as it is refined, then for
 each color in the recipe its moves and `Pouring 0.56 of red: tipping N degrees
-for S s`, then `Stirring: 4 circles of 2 cm with the spoon`. It ends with
+for S s`, then `Mixing: 4 circles of 4 cm in one move`. It ends with
 `No jobs left, shutting down.`
 
 ### Testing the looking only
@@ -186,7 +186,7 @@ list and hands it to that job's handler. When the handler is done it calls
 | `Ingredient(color, amount)` | expands into the jobs for one cup | `_start_ingredient` |
 | `Grip(open=True)` | open or close the gripper | `_grip` |
 | `Pour(color, amount, toward, wrist, yaw, pivot)` | expands into tilted `Move`s about the lip, a `Wait` and the way back | `_pour` |
-| `Mix()` | expands into the jobs that catch the spoon in the shaker and stir with it | `_mix` |
+| `Mix()` | expands into the jobs that pick up, swirl and put back the shaker | `_mix` |
 
 ### Queue a job that already exists
 
@@ -322,20 +322,15 @@ not part of that check.
   (`Move.fallback`): 15° apart for a tipping, 20 cm for a carry.
 - The moves to above a cup's lip and above the shaker's lip are `direct`
   too.
-- Mixing: a spoon stands in the shaker, leaning on the rim somewhere. The
-  open gripper is laid level, pointing away from the robot, fingers closing
-  sideways and the camera on top (the side is taken from the camera's TF),
-  with its middle 3 cm above the shaker's top (`STIR_ABOVE`). It sweeps
-  across the top from 3 cm short of the near rim until the fingertips are
-  2 cm past the far rim (`STIR_PAST`), so the fingers pass either side of the
-  handle wherever it is, and closes there. It pulls the handle back to the
-  middle (`STIR_BACK`) and moves it round four circles of 2 cm
-  (`MIX_TURNS`, `MIX_RADIUS`) in one `direct` move through 16 points a
-  circle, then lets go and goes straight up. In a model of the arm the
-  circles take about 9 s; `MIX_ACCEL` and `MIX_SPEED` set the pace. If the
-  executor cannot run the circles, the spoon is let go. The planner warns
-  if a cup stands between the robot and the shaker, where the arm comes in
-  low.
+- Mixing: the shaker is lifted 5 cm and swirled round four circles of 4 cm
+  radius in one `direct` move through 16 points a circle, without stopping.
+  In a model of the arm that takes about 6.5 s, with the shaker doing about
+  0.2 m/s. `MIX_ACCEL` (3 rad/s²) sets the pace, with `MIX_RADIUS` and
+  `MIX_TURNS`. The circle goes through where the shaker stands and bulges to
+  the side with the most room to the nearest cup; the planner warns if the
+  shaker would still touch one. If the executor cannot run the swirl, the
+  shaker is put straight back down. The shaker is gripped
+  `SHAKER_GRASP_DEPTH` (4 cm) below its lip.
 - The table is added to the MoveIt planning scene at startup, and moved to
   the measured height after the sweep.
 - The camera is guarded: at startup a sphere 10 cm across
@@ -370,12 +365,8 @@ not part of that check.
   the fingers caught on the cup, at 0 they were too high). The heights may
   not agree: the vision node's `cup_height` says 0.12,
   `CUP_HEIGHT` 0.10. Measure the cup.
-- The stirring has not been run on the robot. The spoon's handle has to
-  stand more than 3 cm above the shaker's top and within the open fingers'
-  width (the rim is 8.5 cm across). A handle the fingers do not pass is
-  pushed along by the palm: `STIR_PAST` has to stay under the length of the
-  fingers, or the palm pushes the shaker over. The shaker is not held while
-  stirring: lower `MIX_RADIUS` or `MIX_ACCEL` if it is dragged about.
+- The swirl has not been run on the robot. Whether the grip on the shaker's
+  lip holds at that pace is not known: lower `MIX_ACCEL` if it slips.
 - Whether beads stay in a cup carried tipped 60° has not been tried: lower
   `CARRY_TILT_DEG` if they spill on the way.
 - The pour has only been checked in a model: with the constants as they are

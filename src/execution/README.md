@@ -74,7 +74,7 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
   no joint goes over the acceleration limit. If any pose has no IK, a joint
   would turn more than 0.5 rad between two of them, or something is in the
   way, the goal fails and the arm does not move. The planner uses this to
-  stir the shaker, and to tip and carry a cup for pouring.
+  swirl the shaker, and to tip and carry a cup for pouring.
 - A `goto_pose` goal can be cancelled, which stops the arm.
 - Any orientation can be asked for, so the planner pours and mixes with plain
   `goto_pose` goals.
