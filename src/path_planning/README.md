@@ -127,10 +127,8 @@ ros2 launch path_planning bringup.launch.py stop_after:=refine debug_image:=true
   shaker, each other and the table edge, and keep cups of unknown colors off
   the table: each one is reported as a shaker. A run with no shaker ends with
   `The shaker was not found, nowhere to pour`.
-- **Colors:** the vision node only knows red, green and blue. Yellow is
-  skipped with `Recipe wants yellow but that cup was not found`. A purple cup
-  is labeled red and can be poured in place of the red one, so keep it off the
-  table. See the [vision README](../vision/README.md).
+- **Colors:** only red, green and blue cups are used. A cup of any other
+  color would be taken for the shaker, so keep such cups off the table.
 - **Table height:** `TABLE_Z` (-0.175, as measured on the lab table) is only
   a first guess, used for the sweep. Keep it and the vision node's `table_z`
   close to the real height: with it 17 cm too high the sweep ran that much
@@ -142,9 +140,10 @@ ros2 launch path_planning bringup.launch.py stop_after:=refine debug_image:=true
   0.30 m from `TABLE_Z` is not believed.
 - **Measurements:** the table's place and size, and the cup, shaker and gripper
   sizes at the top of
-  [planner_node.py](path_planning/planner_node.py) are placeholders. The cup
-  and shaker heights there (0.10 and 0.18 m) disagree with
-  [vision_params.yaml](../vision/vision/vision_params.yaml) (0.12 and 0.165 m).
+  [planner_node.py](path_planning/planner_node.py) are placeholders. The
+  shaker's height (0.165 m) now matches
+  [vision_params.yaml](../vision/vision/vision_params.yaml), but is not
+  measured; the cup's height (0.10 m) still disagrees with the yaml's 0.12 m.
 - **Pouring:** `ANGLE_OF_REPOSE_DEG` (30) is a guess: heap the beads on a flat
   surface and measure the slope of the heap's side. `CUP_INNER_TOP`,
   `CUP_INNER_BOTTOM` and `CUP_INNER_DEPTH` have to match the vision node's
@@ -358,8 +357,28 @@ not part of that check.
   that lip is its lowest point on the shaker's side, and the cup is carried
   like that in a straight line until the lip is 3.5 cm inside the shaker's
   rim (`POUR_INSIDE`), which is 1 cm from the shaker's middle, and 4.5 cm
-  above its top (`POUR_ABOVE`). The rest of the tipping, the hold and the
-  tipping back happen there.
+  above its top (`POUR_ABOVE`). Carried in tipped under
+  90°, the cup's wall runs down and away from that lip and passes over the
+  rim lower than it; for a nearly full cup, carried more upright, the lip is
+  raised just enough that the wall clears the rim by `POUR_WALL_CLEARANCE`
+  (`wall_drop`; the log says `Pouring ... with its lip N cm over the
+  shaker`). The rest of the tipping, the hold and the tipping back happen
+  there.
+- **Fallback pour**, so a pour that cannot be done does not end the run.
+  If neither lip can be planned, the cup is poured from the shaker's right
+  (+x in `base_link`, `FALLBACK_POUR_SIDE`), where the arm reaches over the
+  shaker most easily: it is held by its +x lip (else its -x lip), tipped
+  toward -x, carried at the height it was lifted to over the shaker to its
+  +x side, lowered to the usual pouring point there and tipped toward -x,
+  then brought back the same way. If a move of the pour fails while running
+  (even in steps, for example the executor finds a collision), the rest of
+  that pour is dropped (`Recover`): the cup goes back through the poses it
+  already reached, ending upright where it was lifted, is set down and let
+  go of, and is picked up again for the fallback pour. If the beads were
+  already out, it only goes straight back upright and is set down. The log
+  says `Pouring red by the far lip from the fallback side` or `The red pour
+  cannot go on as planned`, and the run record has a `pour_recover` event.
+  Only if no pour at all can be planned is the color left out.
 - How far to tip: a recipe amount is the share of what is in the cup. The
   vision node reports how deep the beads stand (`cup at ..., beads 6.6 cm
   deep`). In a tipped cup beads run out until their surface, at the angle
@@ -469,7 +488,8 @@ not part of that check.
 - Whether beads stay in a cup carried tipped 60° has not been tried: lower
   `CARRY_TILT_DEG` if they spill on the way.
 - The pour has only been checked in a model: with the constants as they are
-  the cup comes within 2.8 cm of the shaker's rim, the tilt strays 0.05° on
+  the cup's wall passes about 0.1 cm over the shaker's rim (the wall's
+  thickness not counted), the tilt strays 0.05° on
   a carry, and a pour takes about 11 s plus the hold. Tipping to 130° came
   close to the executor's 0.5 rad limit between via poses (0.42); past it,
   the tipping goes in steps. `SHAKER_DIAMETER`,

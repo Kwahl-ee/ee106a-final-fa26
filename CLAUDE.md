@@ -130,7 +130,10 @@ the lab machine: say so when it happens.
 4. **Recipe.** Furthest cup from the robot first. Each cup: grip the lip,
    lift, tip, carry tipped to the shaker in one move, tip further to pour,
    and back. The tilt comes from the bead level, the cup's inside shape and
-   the beads' angle of repose (`pour_tilt`).
+   the beads' angle of repose (`pour_tilt`). If that pour cannot be planned,
+   or one of its moves fails, the cup is set back down and poured from the
+   shaker's +x side instead (`FALLBACK_POUR_SIDE`), where the arm reaches
+   most easily, rather than ending the run.
 5. **Mix.** Swirl the shaker (or stir with the spoon on `stir-pour-model`).
    The camera is a sphere 10 cm across (`CAMERA_GUARD_RADIUS` 0.05) for
    collision checks: keep it clear of the table and the shaker.
@@ -163,11 +166,11 @@ READMEs.
 - Cup: `CUP_HEIGHT` is 0.10 in the planner and `cup_height` 0.12 in the vision
   yaml. They must agree. Also `CUP_INNER_TOP`, `CUP_INNER_BOTTOM`,
   `CUP_INNER_DEPTH` against the yaml's cup parameters.
-- `ANGLE_OF_REPOSE_DEG` (30), `GRIPPER_LENGTH`, `SHAKER_HEIGHT` (0.18 planner,
-  0.165 yaml), the lid's `LID_*` constants.
+- `ANGLE_OF_REPOSE_DEG` (30), `GRIPPER_LENGTH`, `SHAKER_HEIGHT` (0.165 in both,
+  not measured), the lid's `LID_*` constants.
 - `SHAKER_DIAMETER = 0.085` was measured.
-- Only red, green and blue have HSV ranges. A yellow or purple cup is taken
-  for a shaker.
+- Only red, green and blue cups are used (yellow and purple were dropped). A
+  cup of any other color is taken for a shaker.
 - In the default `shaker_mode: leftover`, anything that is not the table's
   color and has no beads is a shaker candidate, and a gray shaker (the
   table's hue) may be missed. `shaker_mode: metal` uses depth for that and is

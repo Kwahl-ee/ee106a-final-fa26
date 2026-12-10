@@ -342,10 +342,51 @@ above and over time. Only tried on a simulated run.
    the wrist path is what the arm did. `summary.txt` lists the jobs in order.
    What each file holds: [Run records](src/path_planning/README.md#run-records).
 
+### 10. Shaker height, pour clearance (planner)
+
+`SHAKER_HEIGHT` is now 0.165 m, as in the vision yaml (was 0.18), which
+lowers the pour, the mixing and the closer looks by 1.5 cm. The cup's lip
+still pours 4.5 cm over the shaker's top (`POUR_ABOVE`), so its wall passes
+about 3 cm over the rim in the model. A nearly full cup is carried in more
+upright; if its wall would then come lower than `POUR_WALL_CLEARANCE` over
+the rim, its lip is raised just enough (`wall_drop`). Not tried on the
+robot.
+
+1. Measure the shaker, table to top. If it is not 0.165 m, set
+   `SHAKER_HEIGHT` in planner_node.py and `shaker_height` in
+   vision_params.yaml to it.
+2. `colcon build --packages-select path_planning && source install/setup.bash`
+3. One small pour, slow on the pendant: `custom_recipe:="{red: 0.25}"`.
+4. Watch the cup come in over the shaker: its wall must not touch the rim.
+   If it scrapes, raise `POUR_WALL_CLEARANCE` (0); if the beads miss the
+   shaker, check `SHAKER_HEIGHT`.
+
+### 11. Fallback pour from the shaker's right (planner)
+
+When a pour cannot be planned by either lip, the cup is poured from the
+shaker's right side (+x in `base_link`, `FALLBACK_POUR_SIDE`) instead of
+being left out: held by its +x lip, carried over the shaker at the lift
+height to its +x side, lowered and tipped toward -x. When a move of any pour
+fails on the arm (even in steps), the cup goes back the way it came to
+upright, is set down, and is picked up again for the fallback pour; if the
+beads were already out it only comes straight back and is set down. Not
+tried on the robot.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. Put a cup where its pour failed before (close to the robot, like the
+   green cup at (0.05, 0.42) that was left out), and run a recipe with it.
+3. Expect `Pouring green by the far lip from the fallback side: the cup goes
+   over the shaker to its 0 degree side and pours from there`; the cup is
+   carried over the shaker, lowered on its +x side, tips toward -x, comes
+   back and is set down, and the run goes on.
+4. A move failing mid-pour logs `The green pour cannot go on as planned`,
+   the cup is set down and picked up again; `plot_run.py` shows
+   `POUR RECOVERY` in the summary.
+5. Watch the carry over the shaker: the cup's bottom must clear its rim at
+   the lift height (`CARRY_LIFT`).
+
 ## Open issues
 
-- Colors: only red, green and blue have tuned HSV ranges. The recipes also use
-  yellow and purple.
 - Measurements: the table's place and size, and the cup, shaker and gripper
   sizes in the planner are placeholders, and the cup and shaker heights
   disagree between the planner and the vision parameters. (The table's height

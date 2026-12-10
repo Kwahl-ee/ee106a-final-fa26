@@ -275,7 +275,7 @@ The default ranges are `DEFAULT_RANGES` at the top of
 [detection.py](vision/detection.py). To find the range of a color:
 
 ```bash
-ros2 run vision hsv_tuner --ros-args -p name:=yellow
+ros2 run vision hsv_tuner --ros-args -p name:=red
 ```
 
 Drag the sliders until only the beads are white, press `p` to print the entry
@@ -283,10 +283,10 @@ and `q` to quit. Collect the entries in a file:
 
 ```yaml
 # hsv_ranges.yaml. OpenCV hues go 0-179, s and v 0-255.
-yellow:
-  h: [[23, 35]]      # one or more [min, max] hue intervals
-  s_min: 100
-  v_min: 70          # s_max and v_max are optional
+red:
+  h: [[124, 179]]    # one or more [min, max] hue intervals
+  s_min: 113
+  v_min: 106         # s_max and v_max are optional
 ```
 
 and set `hsv_ranges_file` to its full path in the parameter file. Entries in
@@ -325,10 +325,8 @@ what they did. `msg/CupPositions.msg` and `srv/GetCupPositions.srv` in
 
 - **`shaker_mode: leftover` has not seen a real image.** Known limits, from
   the check:
-  - A cup whose bead color has no range (yellow, purple) counts as a
-    `shaker`. Only the best seen one is reported, and in the check the real
-    shaker beat a yellow cup by only 7 camera positions to 6. Tune those
-    colors before putting such cups on the table.
+  - A cup whose bead color has no range (anything but red, green and blue)
+    counts as a `shaker`. Keep such cups off the table.
   - Anything on the table that is not its color and has no beads in it is a
     shaker candidate too, and wins if it is seen from more camera positions
     than the shaker. In the check a 16 cm patch tied with the shaker and won.
@@ -351,14 +349,11 @@ what they did. `msg/CupPositions.msg` and `srv/GetCupPositions.srv` in
   is noisier than the check's, and has holes on shiny things. If more than
   about half of an image is floor, the floor is the bigger plane: the 0.30 m
   limit is what stops it being taken for the table.
-- **Yellow and purple have no range** (commented out in `DEFAULT_RANGES`), but
-  the recipes use them. A yellow cup is not seen. A purple cup is labeled
-  `red`, and can take the real red cup's place in the planner.
 - **In `depth` mode an open-top shaker with a thin rim is rejected.** In the
   check, rims of 2 mm and 4 mm were not found and 8 mm was. The 30% fill limit (`min_fill` in
   `shaker_from_depth`) is the cause, and it is not a parameter.
-- **Heights disagree with the planner:** 0.12 / 0.165 m here, 0.10 / 0.18 m
-  there. Measure and set both.
+- **Cup height disagrees with the planner:** 0.12 m here, 0.10 m there
+  (the shaker's 0.165 m now agrees). Measure and set both.
 - Red (hue 124–179) and blue (109–151) overlap.
 - At the closer look the shaker top is about 23 cm from the camera, which may
   be under the D435's minimum depth range. Not checked on the camera.
