@@ -108,8 +108,8 @@ SWEEP_JOINT_SPEED = 0.40
 SWEEP_VIA_STEP = 0.05  # the line is held by passing through points this far apart, m
 LOOK_SEC = 1.0        # hold still this long at each end of the sweep
 # The empty gripper's move from one cup (or the end of the closer looks) to
-# above the next cup's lip: twice the executor's own max_joint_speed (0.8) and
-# max_joint_accel (2.0), so it takes about half as long. Lower both if it is
+# above the next cup's lip: twice what the executor's own max_joint_speed and
+# max_joint_accel were (0.8 and 2.0; now 1.2 and 3.0). Lower both if it is
 # too fast. The executor caps them at its joint_speed_limit and joint_accel_limit.
 CUP_TO_CUP_SPEED = 1.6
 CUP_TO_CUP_ACCEL = 4.0
