@@ -346,11 +346,11 @@ Not tried on the robot.
 
 The cup's walls lean out about 9 degrees, and the fingers press the gripped
 wall flat, so the lifted cup hangs that far off the gripper
-(`CUP_GRIP_TILT_DEG`). In the angle of repose test the cup was at about 89
-degrees when the gripper was at 80. Now every tilt the pour model and the
-test use is the cup's own: the planner tips the gripper 9 degrees less
+(`CUP_GRIP_TILT_DEG`, measured at 12 degrees). In the angle of repose
+test the cup was at about 92 degrees when the gripper was at 80. Now every tilt the pour model and the
+test use is the cup's own: the planner tips the gripper 12 degrees less
 when held by the far lip (more by the near lip), and takes the pouring lip
-where it hangs, 1.3 cm lower. `repose_test` adds the 9 degrees to the
+where it hangs, 1.9 cm lower. `repose_test` adds the 12 degrees to the
 gripper's tilt and shows both. Not tried on the robot.
 
 1. `colcon build --packages-select path_planning && source install/setup.bash`
@@ -360,6 +360,32 @@ gripper's tilt and shows both. Not tried on the robot.
 3. Run `repose_test` again: `p` prints the cup's tilt (gripper plus
    `CUP_GRIP_TILT_DEG`) and the angle of repose from it.
 4. A pour: the first beads should come out at about the tilt the log gives.
+
+### 11. Measured cup (planner, vision)
+
+The cup is 9 cm across the top, 5.5 cm at the bottom and 12 cm tall. The
+planner's `CUP_LIP_DIAMETER` (0.09), `CUP_HEIGHT` (0.12), `CUP_INNER_TOP`
+(0.09) and `CUP_INNER_BOTTOM` (0.055), and the vision yaml's
+`cup_inner_top_diameter` and `cup_inner_bottom_diameter`, are set from it.
+`cup_height` was already 0.12; the planner's `CUP_HEIGHT` was 0.10, so cups
+are now gripped 2 cm higher. The walls are taken as thin and the floor as
+1 cm (`CUP_INNER_DEPTH` 0.11): measure the inside depth if you can. The
+walls lean 9 degrees; the cup was measured hanging 12 degrees off the
+gripper (`CUP_GRIP_TILT_DEG`). Not tried on the robot.
+
+The first repose test (beads 3 cm deep, out with the gripper at 70
+degrees, so the cup at 82) gives an angle of repose of 17 degrees with
+these sizes, too low for beads: with so few beads they most likely rolled
+out along the wall on the pouring side, which at that tilt already slopes
+down to the lip (past 81 degrees it does), before the heap's surface
+reached the lip. Round
+beads roll on a nearly level smooth wall at the arm's slightest jolt. Test with the cup filled level to the brim instead: the first
+beads then come out when the cup's tilt is the angle of repose, whatever
+the cup's shape.
+
+1. `colcon build --packages-select path_planning vision && source install/setup.bash`
+2. A run: the fingers close 1 cm under the lip of the 12 cm cup.
+3. `repose_test` with a brim-full cup (12 cm less the floor: type 11).
 
 ## Open issues
 

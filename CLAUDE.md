@@ -164,10 +164,12 @@ READMEs.
 
 - Table: `TABLE_CENTER`, `TABLE_SIZE` (planner) and `table_center`,
   `table_size` (vision yaml) are placeholders. `TABLE_Z = -0.175` was measured.
-- Cup: `CUP_HEIGHT` is 0.10 in the planner and `cup_height` 0.12 in the vision
-  yaml. They must agree. Also `CUP_INNER_TOP`, `CUP_INNER_BOTTOM`,
-  `CUP_INNER_DEPTH` against the yaml's cup parameters.
-- `ANGLE_OF_REPOSE_DEG` (30), `CUP_GRIP_TILT_DEG` (9), `GRIPPER_LENGTH`, `SHAKER_HEIGHT` (0.165 in both,
+- Cup: measured 9 cm across the top, 5.5 cm at the bottom, 12 cm tall
+  (`CUP_LIP_DIAMETER`, `CUP_HEIGHT`, `CUP_INNER_*` in the planner, `cup_height`
+  and `cup_inner_*` in the vision yaml: keep them in step). The 1 cm floor
+  (`cup_floor_thickness`, so `CUP_INNER_DEPTH` 0.11) is a guess. The lifted
+  cup hangs 12 degrees off the gripper (`CUP_GRIP_TILT_DEG`, measured).
+- `ANGLE_OF_REPOSE_DEG` (30), `GRIPPER_LENGTH`, `SHAKER_HEIGHT` (0.165 in both,
   not measured), the lid's `LID_*` constants.
 - `SHAKER_DIAMETER = 0.085` was measured.
 - Only red, green and blue cups are used (yellow and purple were dropped). A
