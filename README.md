@@ -307,7 +307,12 @@ On the robot the spoon was never labeled `spoon`: from the sweep it looked
 too wide and not round enough, so it was taken for a second shaker and
 dropped. Now the aligned depth image decides by height (the spoon's bowl
 stands above the shaker's top), and the shape test is only the fallback
-when shiny metal leaves too few depth readings. Not tried on the robot.
+when shiny metal leaves too few depth readings. And since the spoon test
+misses the spoon but has never taken anything else for it, one `spoon`
+sighting makes a place the spoon (`spoon_min_seen: 1`), on the sweep and on
+the closer look; if the closer look still says `shaker` where the sweep saw
+the spoon, the planner takes it for the spoon (with a warning). Not tried on
+the robot.
 
 1. `colcon build --packages-select vision && source install/setup.bash`
 2. Spoon on the table, bowl up, apart from the shaker and the cups.
