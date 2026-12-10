@@ -156,13 +156,24 @@ LINE_STEP = 0.20
 # of the tipping happens there. So: tip, carry, tip.
 # How much comes out is worked out, not measured. The vision node reports how
 # high the beads stand in each cup. Beads in a tipped cup run out until their
-# surface, which settles at ANGLE_OF_REPOSE_DEG to the horizontal, just
-# reaches the pouring lip. With the shape of the cup that gives what is left
+# surface, which settles at the beads' angle of repose to the horizontal,
+# just reaches the pouring lip, or the wall below that lip slopes down to it
+# (see WALL_SLIDE_DEG). With the shape of the cup that gives what is left
 # in it at any tilt, and so the tilt that leaves 1 - amount of what was there
 # (see beads_left and pour_tilt).
-# MEASURE the angle of repose with repose_test (see the README), or heap the
-# beads on a flat surface and take the slope of the heap's side.
-ANGLE_OF_REPOSE_DEG = 30.0
+# The angle of repose of each color's beads, measured with repose_test in a
+# cup filled level to the brim (the cup's tilt when the first beads spilt):
+# the big craft beads 50, 58, 58; the small ones 40, 48, 34. Beads this big
+# cannot be levelled exactly, so a reading is good to about 5 degrees.
+BEAD_REPOSE_DEG = {'red': 55.0, 'green': 55.0, 'blue': 41.0}
+ANGLE_OF_REPOSE_DEG = 55.0  # for a color not in BEAD_REPOSE_DEG
+# Past the tilt at which the wall below the pouring lip slopes down to it
+# (90 degrees less the wall's lean, about 81), the beads roll out along it
+# however low they stand: 3 cm of big beads in the full cup came out at a
+# cup tilt of 82, where the heap's surface would not reach the lip until
+# about 120. So the model takes the cup to be empty by this many degrees past
+# that point. A guess from that one reading: MEASURE with pours.
+WALL_SLIDE_DEG = 1.0
 # The cup's walls lean out (about 9 degrees with CUP_INNER_*). The fingers
 # press the gripped wall flat against them, and the lifted cup hangs this
 # far off the gripper (measured): held by the lip across from the pouring
@@ -450,6 +461,22 @@ def beads_in_cup(height):
     return math.pi * h * (bottom * bottom + bottom * top + top * top) / 3.0
 
 
+def repose_for(color):
+    """Return the angle of repose in degrees of the beads of `color` (BEAD_REPOSE_DEG)."""
+    return BEAD_REPOSE_DEG.get(color, ANGLE_OF_REPOSE_DEG)
+
+
+def wall_out():
+    """Return the cup tilt in radians by which the beads have rolled out along the wall.
+
+    The wall below the pouring lip leans out by atan of the cup's taper; it
+    is level at 90 degrees less that, and the beads are out WALL_SLIDE_DEG
+    later.
+    """
+    lean = math.atan((CUP_INNER_TOP - CUP_INNER_BOTTOM) / 2.0 / CUP_INNER_DEPTH)
+    return math.pi / 2.0 - lean + math.radians(WALL_SLIDE_DEG)
+
+
 def beads_left(tilt, slices=200, repose_deg=None):
     """Return the most beads a cup tipped by `tilt` (radians from upright) can hold, in m^3.
 
@@ -457,10 +484,12 @@ def beads_left(tilt, slices=200, repose_deg=None):
     `repose_deg` (ANGLE_OF_REPOSE_DEG if None) down from it into the cup. Seen from the cup, that
     plane is tipped tilt - repose from the plane of the lip. The cup is cut
     into `slices` discs from the floor to the lip: of each, the part behind
-    the plane still holds beads.
+    the plane still holds beads. Past wall_out() it holds none.
     """
     if repose_deg is None:
         repose_deg = ANGLE_OF_REPOSE_DEG
+    if tilt >= wall_out():
+        return 0.0
     slope = tilt - math.radians(repose_deg)
     if slope <= 0.0:
         return beads_in_cup(CUP_INNER_DEPTH)  # the surface is above the lip all round
@@ -507,6 +536,8 @@ def repose_from_first_out(first_out, bead_height):
     """
     there = beads_in_cup(bead_height)
     low, high = 1.0, 89.0
+    if first_out >= wall_out() - 1e-6:
+        return math.nan  # they rolled out along the wall: says nothing of the heap
     if not (tilt_that_leaves(there, low) <= first_out <= tilt_that_leaves(there, high)):
         return math.nan
     for _ in range(30):  # a steeper heap holds the beads in longer
@@ -518,26 +549,29 @@ def repose_from_first_out(first_out, bead_height):
     return (low + high) / 2.0
 
 
-def pour_tilt(bead_height, amount):
+def pour_tilt(bead_height, amount, repose_deg=None):
     """Return (tilt, first) in radians to pour `amount` (0 to 1) of the beads in a cup.
 
-    `bead_height` is how deep the beads stand in it, in meters. `tilt` leaves
+    `bead_height` is how deep the beads stand in it, in meters, `repose_deg`
+    their angle of repose (ANGLE_OF_REPOSE_DEG if None). `tilt` leaves
     1 - amount of them in the cup. `first` is the tilt at which the first
     beads come out: short of it, nothing is spilt.
     """
     there = beads_in_cup(bead_height)
     amount = min(max(amount, 0.0), 1.0)
-    return tilt_that_leaves(there * (1.0 - amount)), tilt_that_leaves(there)
+    return (tilt_that_leaves(there * (1.0 - amount), repose_deg),
+            tilt_that_leaves(there, repose_deg))
 
 
-def pour_settings(amount, bead_height=math.nan):
+def pour_settings(amount, bead_height=math.nan, repose_deg=None):
     """Return (tilt in radians, hold in seconds, first) for a recipe amount.
 
-    From the bead height if there is one (see pour_tilt), and from POUR_TABLE
-    if it is NaN. `first` is the tilt at which the first beads come out.
+    From the bead height if there is one (see pour_tilt; `repose_deg` is the
+    beads' angle of repose), and from POUR_TABLE if it is NaN. `first` is the
+    tilt at which the first beads come out.
     """
     if not math.isnan(bead_height):
-        tilt, first = pour_tilt(bead_height, amount)
+        tilt, first = pour_tilt(bead_height, amount, repose_deg)
         return tilt, POUR_HOLD_SEC, first
     tilt, hold = table_settings(amount)
     return tilt, hold, math.radians(POUR_TABLE[0][1])
@@ -1111,7 +1145,7 @@ class Planner(Node):
         # Tipped, it is carried until that point of the lip is here, just
         # inside the shaker's rim and just above its top
         bead_height = self.bead_heights.get(color, math.nan)
-        tilt, _, first = pour_settings(amount, bead_height)
+        tilt, _, first = pour_settings(amount, bead_height, repose_for(color))
         # high enough that the cup's wall, carried in at the carry tilt, clears the rim
         lip_above = max(POUR_ABOVE, wall_drop(pre_tilt(tilt, first)) + POUR_WALL_CLEARANCE)
         if lip_above > POUR_ABOVE + 0.001:
@@ -1618,12 +1652,13 @@ class Planner(Node):
         through poses POUR_VIA_DEG apart, so the cup turns about its lip
         rather than swinging through whatever joint-space path MoveIt picks.
         """
-        tilt, hold, spills = pour_settings(job.amount, job.bead_height)
+        tilt, hold, spills = pour_settings(job.amount, job.bead_height, repose_for(job.color))
         first = pre_tilt(tilt, spills)
         if math.isnan(job.bead_height):
             how = 'the bead height is not known, so the tilt is from POUR_TABLE'
         else:
-            how = (f'beads {job.bead_height * 100:.1f} cm deep, '
+            how = (f'beads {job.bead_height * 100:.1f} cm deep, angle of repose '
+                   f'{repose_for(job.color):.0f}, '
                    f'{beads_in_cup(job.bead_height) * 1e6:.0f} ml, first out at '
                    f'{math.degrees(spills):.0f} degrees')
             self.bead_heights.pop(job.color, None)  # no longer what is in the cup

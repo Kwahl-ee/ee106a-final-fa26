@@ -24,8 +24,8 @@ Keys, each followed by Enter:
     q          back upright, hand the cup back, and stop
 
 Each try is added to ~/bartender_runs/repose.csv (the `csv` parameter). At
-the end the mean is printed: put it in ANGLE_OF_REPOSE_DEG in
-planner_node.py. Parameters: hold_x, hold_y (where the gripped lip is, m in
+the end the mean is printed: put it in BEAD_REPOSE_DEG in planner_node.py
+for that color of beads. Parameters: hold_x, hold_y (where the gripped lip is, m in
 base_link, default (0, 0.40)), lip_height (how high the lip is held above the table),
 toward_deg (the direction the cup pours toward, in base_link; NaN = straight
 away from the robot), step_deg, speed (top joint speed, rad/s).
@@ -231,7 +231,7 @@ class ReposeTest(Node):
             mean = sum(self.results) / len(self.results)
             print(f'{len(self.results)} tries, angle of repose {mean:.1f} degrees on average '
                   f'({", ".join(f"{r:.1f}" for r in self.results)}). Put it in '
-                  'ANGLE_OF_REPOSE_DEG in planner_node.py.')
+                  'BEAD_REPOSE_DEG in planner_node.py for these beads.')
 
 
 def main(args=None):
