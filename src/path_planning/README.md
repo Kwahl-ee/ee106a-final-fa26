@@ -469,7 +469,13 @@ not part of that check.
   (if MoveIt cannot lay the gripper level that low, the grip is tried 2 cm
   higher at a time up to 16 cm, `SPOON_GRIP_STEP` and
   `SPOON_GRIP_MAX_HEIGHT`; the log says `Gripping the spoon N cm above the
-  table`),
+  table`). It points along the line from the robot's base to the spoon if
+  it can; at each height, if that cannot be solved, or only with the arm
+  reaching back over its shoulder (base more than `IK_MAX_BASE_OFF` from
+  facing the spoon, which the executor refuses), it comes in turned 30, 60
+  or 90° either way instead (`SPOON_HEADINGS_DEG`; the log says `Coming at
+  the spoon turned N degrees`). The camera stays on top whatever the
+  heading,
   and goes straight up until the spoon turned end over end about the
   fingers, and the camera's guard sphere turned with it, would clear the
   tallest thing on the table by 5 cm (`SPOON_CLEARANCE`). There it turns the

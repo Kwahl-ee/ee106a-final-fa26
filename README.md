@@ -565,6 +565,24 @@ shaker. Not tried on the robot.
 3. With both on the table: still one `shaker` and one `spoon`. If the real
    shaker is now missed, lower `shaker_fallback_share`.
 
+### 21. The spoon from other sides (planner)
+
+The level gripper still comes at the spoon along the line from the robot's
+base to the spoon first. If MoveIt cannot solve that, or only with the arm
+reaching back over its shoulder (the base more than `IK_MAX_BASE_OFF`, 1.2
+rad, from facing the spoon, which the executor now refuses), it is tried
+turned 30, 60 and 90° either way (`SPOON_HEADINGS_DEG`), at each grip
+height from the lowest up. The camera stays on top for all of them. Not
+tried on the robot.
+
+1. `colcon build --packages-select path_planning execution && source install/setup.bash`
+2. Just the spoon and the shaker, `custom_recipe:="{red: 0}"`, hand on the
+   e-stop. The arm turns the short way to the spoon. If it does not come in
+   straight out from the base, the log says `Coming at the spoon turned N
+   degrees`.
+3. `Cannot lay the gripper level beside the spoon with the spoon gripped 8
+   to 16 cm above the table`: no heading works. Send the log.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper
