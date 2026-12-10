@@ -120,6 +120,10 @@ HOVER_CLEARANCE = 0.10  # fingertips stop this far above a lip before coming dow
 # have it. At 0.02 the fingers went too deep and caught on the cup, at 0 they
 # were too high. If this is still off, measure CUP_HEIGHT and GRIPPER_LENGTH.
 GRASP_DEPTH = 0.01
+# The same for the shaker. Deeper than for a cup: at 0.02 the fingers closed
+# above its lip and missed it. If they still miss, raise this, or measure
+# SHAKER_HEIGHT again.
+SHAKER_GRASP_DEPTH = 0.04
 CARRY_LIFT = 0.15       # how far the cup is lifted for the carry: its lip must clear the shaker
 # Which way the fingers close when the tool points down and has not been
 # turned, as an angle from the base_link x axis. Check this on the gripper.
@@ -178,32 +182,21 @@ POUR_INSIDE = 0.035
 POUR_ABOVE = 0.045
 
 # ---------------------------------------------------------------------------
-# Mixing, after the last ingredient: stir with the spoon that stands in the
-# shaker. Where on the rim the spoon leans is not known, so the open gripper
-# is laid level, pointing away from the robot with the camera on top, and
-# swept across the top of the shaker from the near side to the far side. The
-# fingers pass either side of the spoon's handle, wherever it is. They close
-# on it, bring it back to the middle and move it round in circles.
-# Set MIX_TURNS to 0 to leave mixing out. Placeholders: try these on the robot!
+# Mixing, after the last ingredient: hold the shaker by the point of its lip
+# nearest the robot, lift it a little, swirl it round horizontal circles in
+# one move without stopping, then put it back. The circle goes through where
+# the shaker stands and bulges to the side with the most room, so the shaker
+# strays up to twice MIX_RADIUS that way. Set MIX_TURNS to 0 to leave mixing
+# out.
 # ---------------------------------------------------------------------------
 MIX_TURNS = 4
-MIX_RADIUS = 0.02         # of the circle the gripper moves the handle round, in meters
+MIX_RADIUS = 0.04         # of the circle traced by the shaker, in meters
 MIX_POINTS_PER_TURN = 16  # poses per circle that the executor passes through
-STIR_ABOVE = 0.03         # the middle of the level gripper is this far above the shaker's top
-STIR_SHORT = 0.03         # the sweep starts with the fingertips this far short of the rim
-# The sweep ends once the fingertips are this far past the rim on the far
-# side, and the gripper closes there. A handle the fingers did not pass is
-# pushed along by the palm, so keep this under the length of the fingers:
-# the palm then stops short of the far rim, with the handle resting on the
-# rim at most, and does not push the shaker over.
-STIR_PAST = 0.02
-# After closing, the handle is taken to be in the fingertips, at the far rim,
-# and is pulled back this far to the middle of the shaker
-STIR_BACK = SHAKER_DIAMETER / 2.0
-STIR_ENTRY = 0.10         # the gripper is laid level this far above where the sweep starts
-STIR_LIFT = 0.10          # and goes straight up this far after letting the spoon go
-# How hard the stirring goes: the most any joint does, in rad/s and rad/s^2.
-# The executor caps them at its joint_speed_limit and joint_accel_limit.
+MIX_LIFT = 0.05           # how far the shaker is lifted off the table to mix
+# How hard the swirl goes: the most any joint does, in rad/s and rad/s^2. On a
+# circle it is the acceleration that sets the pace: 3 gives about 1.6 s a turn
+# at this radius, with the shaker doing about 0.2 m/s. The executor cuts these
+# down to its joint_speed_limit and joint_accel_limit.
 MIX_SPEED = 1.0
 MIX_ACCEL = 3.0
 
@@ -326,7 +319,7 @@ class Pour:
 
 @dataclass
 class Mix:
-    """Stir the shaker. Expands into the jobs that catch the spoon in it and stir with it."""
+    """Swirl the shaker. Expands into the jobs that pick it up, swirl it and put it back."""
 
 
 class NoPath(Exception):
@@ -468,23 +461,6 @@ def tool_down_quat(yaw=0.0):
     With yaw = 0 this is (0, 1, 0, 0), the default from lab 5.
     """
     return (-math.sin(yaw / 2.0), math.cos(yaw / 2.0), 0.0, 0.0)
-
-
-def level_quat(toward, camera_y=1.0):
-    """Return (x, y, z, w) for the tool lying level, pointing along `toward`, camera on top.
-
-    `toward` is an angle in base_link. The fingers close sideways, as they do
-    along base_link x with the tool straight down and not turned. The camera
-    sits off to the tool's y side: `camera_y` is where, in the wrist_3_link
-    frame, and only its sign matters. That side of the tool is turned up.
-    """
-    point = (math.cos(toward), math.sin(toward), 0.0)   # the tool's z axis
-    up = (0.0, 0.0, 1.0 if camera_y >= 0.0 else -1.0)   # the tool's y axis
-    side = (up[1] * point[2] - up[2] * point[1],        # x = y cross z
-            up[2] * point[0] - up[0] * point[2],
-            up[0] * point[1] - up[1] * point[0])
-    matrix = [[side[i], up[i], point[i]] for i in range(3)]
-    return tuple(float(v) for v in Rotation.from_matrix(matrix).as_quat())
 
 
 def tilted_pose(wrist, yaw, pivot, toward, angle):
@@ -936,14 +912,12 @@ class Planner(Node):
         ]
 
     def plan_mix(self):
-        """Return the jobs that catch the spoon in the shaker and stir with it.
+        """Return the jobs that pick the shaker up, swirl it and put it back.
 
-        The gripper lies level, pointing away from the robot, its middle
-        STIR_ABOVE over the shaker's top and the camera on top. Open, it
-        sweeps across the top from the near side to the far side, closes on
-        the spoon's handle, pulls it back to the middle and moves it round
-        MIX_TURNS circles of MIX_RADIUS in one move. Then it lets go and
-        goes straight up.
+        The gripper holds the shaker like a cup, by the point of its lip
+        nearest the robot, one finger inside and one outside. The shaker is
+        lifted MIX_LIFT and its middle traces MIX_TURNS horizontal circles of
+        MIX_RADIUS in one move, with the tool straight down the whole time.
 
         Raises NoPath if MoveIt cannot solve the moves. Nothing moves in here.
         """
@@ -953,57 +927,63 @@ class Planner(Node):
             raise NoPath('The shaker is at the robot base')
         dx, dy = shaker.x / reach, shaker.y / reach  # from the robot out to the shaker
         out = math.atan2(dy, dx)
-        quat = level_quat(out, self.camera_mount[1] if self.camera_mount else 1.0)
-        z = self.table_z + SHAKER_HEIGHT + STIR_ABOVE
-        radius = SHAKER_DIAMETER / 2.0
+        yaw = (out - FINGER_ANGLE_AT_ZERO_YAW + math.pi / 2.0) % math.pi - math.pi / 2.0
+        quat = tool_down_quat(yaw)
 
-        def wrist(tips):
-            """Return where wrist_3_link is with the fingertips `tips` out from the middle."""
-            along = tips - GRIPPER_LENGTH
-            return (shaker.x + along * dx, shaker.y + along * dy, z)
+        pick_x = shaker.x - SHAKER_DIAMETER / 2.0 * dx
+        pick_y = shaker.y - SHAKER_DIAMETER / 2.0 * dy
+        grasp_z = self.table_z + SHAKER_HEIGHT - SHAKER_GRASP_DEPTH + GRIPPER_LENGTH
+        hover_z = self.table_z + SHAKER_HEIGHT + HOVER_CLEARANCE + GRIPPER_LENGTH
+        lift_z = grasp_z + MIX_LIFT
 
-        near = wrist(-radius - STIR_SHORT)   # fingertips just short of the shaker
-        far = wrist(radius + STIR_PAST)      # swept across, the handle between the fingers
-        middle = wrist(radius + STIR_PAST - STIR_BACK)
-        entry = (near[0], near[1], z + STIR_ENTRY)
-        done = (middle[0], middle[1], z + STIR_LIFT)
+        above = (pick_x, pick_y, hover_z)
+        hold = (pick_x, pick_y, grasp_z)
+        lifted = (pick_x, pick_y, lift_z)
+        # The circle goes through `lifted`, so the shaker starts and ends where
+        # it stood, and its middle is MIX_RADIUS off to one side. Take the
+        # side that leaves the most room to the nearest cup.
+        def room(side):
+            middle = (shaker.x + MIX_RADIUS * math.cos(side),
+                      shaker.y + MIX_RADIUS * math.sin(side))
+            return min((math.dist(middle, (cup.x, cup.y)) for cup in self.cups.values()),
+                       default=math.inf)
 
+        side = max((2.0 * math.pi * i / 16 for i in range(16)), key=room)
+        needed = MIX_RADIUS + (SHAKER_DIAMETER + CUP_LIP_DIAMETER) / 2.0
+        if room(side) < needed and MIX_LIFT < CUP_HEIGHT:
+            self.get_logger().warn(
+                f'The swirl leaves {(room(side) - needed) * 100:.0f} cm between the shaker and '
+                'the nearest cup: they will touch. Move the cups apart, or lower MIX_RADIUS')
+        steps = MIX_TURNS * MIX_POINTS_PER_TURN
         circle = []
-        for i in range(MIX_TURNS * MIX_POINTS_PER_TURN + 1):
-            angle = out + 2.0 * math.pi * i / MIX_POINTS_PER_TURN
-            circle.append((middle[0] + MIX_RADIUS * math.cos(angle),
-                           middle[1] + MIX_RADIUS * math.sin(angle), z))
+        for i in range(1, steps + 1):
+            angle = side + math.pi + 2.0 * math.pi * i / MIX_POINTS_PER_TURN
+            circle.append((pick_x + MIX_RADIUS * (math.cos(side) + math.cos(angle)),
+                           pick_y + MIX_RADIUS * (math.sin(side) + math.sin(angle)), lift_z))
 
-        # The wrist and forearm come in low between the robot and the shaker
-        for color, cup in self.cups.items():
-            along = cup.x * dx + cup.y * dy
-            across = abs(cup.x * dy - cup.y * dx)
-            if 0.0 < along < reach and across < 0.15:
-                self.get_logger().warn(
-                    f'The {color} cup stands between the robot and the shaker: the arm may '
-                    'knock it over when it reaches for the spoon')
-
-        start = self.moveit.compute_ik(self.joint_state, *entry, quat)
+        start = self.moveit.compute_ik(self.joint_state, *above, quat)
         if start is None:
-            raise NoPath('Cannot lay the gripper level beside the shaker')
-        solved = self.moveit.straight_line_fraction(
-            start, [near, far, middle, *circle, middle, done], quat)
+            raise NoPath('Cannot reach above the lip of the shaker')
+        solved = self.moveit.straight_line_fraction(start, [hold, lifted, *circle], quat)
         if solved < 0.999:
-            raise NoPath(f'Only {solved:.0%} of the stirring path can be solved')
+            raise NoPath(f'Only {solved:.0%} of the mixing path can be solved')
+
+        def line(start, end, label):
+            return [Move(*point, label, yaw=yaw) for point in line_points(start, end)]
 
         return [
             Grip(open=True),
-            Move(*entry, 'beside the shaker with the gripper level', quat=quat, direct=True),
-            Move(*near, 'level with the top of the shaker', quat=quat),
-            Move(*far, 'sweep across the top of the shaker', quat=quat),
+            Move(*above, 'above the lip of the shaker', yaw=yaw, direct=True),
+            *line(above, hold, 'the lip of the shaker'),
             Grip(open=False),
-            Move(*middle, 'bring the spoon to the middle of the shaker', quat=quat),
-            # One move out to the circle, round it every time and back to the
-            # middle, without stopping. If the executor cannot do it, let go.
-            Move(*middle, 'stir with the spoon', quat=quat, optional=True, direct=True,
-                 speed=MIX_SPEED, accel=MIX_ACCEL, via=tuple(circle)),
+            *line(hold, lifted, 'lift the shaker'),
+            # One move through every point of the circles, without stopping.
+            # If the executor cannot do it, carry on and put the shaker down.
+            Move(*lifted, 'swirl the shaker', yaw=yaw, optional=True, direct=True,
+                 speed=MIX_SPEED, accel=MIX_ACCEL, via=tuple(circle[:-1])),
+            *line(lifted, hold, 'set the shaker down'),
             Grip(open=True),
-            Move(*done, 'let go of the spoon', quat=quat),
+            *line(hold, above, 'let go of the shaker'),
         ]
 
     # -----------------------------------------------------------------------
@@ -1375,7 +1355,7 @@ class Planner(Node):
             jobs = []
         else:
             self.get_logger().info(
-                f'Stirring: {MIX_TURNS} circles of {MIX_RADIUS * 100:.0f} cm with the spoon')
+                f'Mixing: {MIX_TURNS} circles of {MIX_RADIUS * 100:.0f} cm in one move')
         self.job_queue = jobs + self.job_queue
         self.execute_jobs()
 
