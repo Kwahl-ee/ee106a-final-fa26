@@ -101,6 +101,45 @@ its beads:
    to be measured.
 4. Cast the middle of the disc onto the bead surface to get (x, y) in `base_link`.
 
+**Shaker and lid by metal features** (`shaker_mode: metal`, to try; not the
+default). As `leftover` below, with three things added:
+
+1. *What is a thing.* Polished metal has no color of its own, and where it is
+   gray or reflects the table the `things` range misses it. So with a depth
+   image, everything standing more than 1.5 cm above the table is a thing too,
+   whatever its color, and each blob is filled in (reflections and missing
+   depth leave holes). This stands in for comparing with an image of the
+   empty table, which needs a camera that does not move; ours is on the wrist.
+   Without a depth image, only color is used.
+2. *How much like metal.* Each thing with no beads in it is scored:
+   `(1 - mean S) + 2 * spread of V + 3 * share of pixels with V over 240`,
+   plus `2 * share of pixels with no depth reading` if there is depth
+   (`METAL_WEIGHTS` in `detection.py`, first guesses). A thing scoring under
+   `metal_min_score` is dropped. That is 0 for now, so nothing is dropped:
+   read the scores first.
+3. *Shaker or lid.* Seen from above, the middle of the open shaker is dark
+   (a tube); a lid is solid and bright. If at least `opening_dark_share`
+   (0.3) of the middle half of the thing is darker than `opening_dark_v`
+   (70), it is the `shaker`, else the `lid`, whose top is `lid_height` above
+   the table. The planner puts a `lid` on the shaker at the end.
+
+The numbers are drawn under each thing on the debug image and logged at each
+closer look (`thing with no beads, taken for shaker: S 0.01 sdV 0.30 hi 0.02
+dark 1.00 score 1.65`). To try it on saved images without the robot, as the
+snapshots from `/vision/save_snapshot`:
+
+```bash
+ros2 run vision metal_check scene.png --empty empty_table.png   # differs from the empty table
+ros2 run vision metal_check scene.png                           # not the table's color
+```
+
+It prints every blob's features, best score first, and saves
+`scene_metal.png`. With `--empty` both images must be from the same camera
+position. On a made-up scene the shaker and lid scored 1.65 and 1.57 and two
+cups 0.22 and 0.20; none of this has been tried on the real shaker. A shaker
+with beads in it is no longer dark in the middle and reads as a lid, so the
+labels are only right before pouring, which is when the looking happens.
+
 **Shaker** (`shaker_mode: leftover`, the default). No depth image is needed:
 
 1. Everything that is not the color of the table is a thing on it. The table

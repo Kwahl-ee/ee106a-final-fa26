@@ -151,6 +151,8 @@ float64 bead_height
 # no feedback
 ```
 
+- **`label`:** a bead color, `shaker`, or `lid` (the shaker's lid lying on the
+  table, only from the vision node's `shaker_mode: metal`).
 - **`bead_height`:** for a cup, how high the beads stand above its inside
   floor, in meters, from how wide the circle of beads looks. NaN for the
   shaker or if it could not be worked out. The planner works out how far to

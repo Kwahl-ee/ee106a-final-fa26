@@ -288,6 +288,17 @@ not part of that check.
   out to be something else, or cannot be reached, the next best place the
   sweep had for that thing is looked at (`REFINE_BACKUPS`, 2 per thing), with
   `Still no shaker: looking at the next best place for it`.
+- Lid: if the vision node reports a `lid` (its `shaker_mode: metal`), the
+  last thing the planner does, after mixing, is put it on the shaker
+  (`plan_lid`). The gripper goes straight above the middle of the lid, comes
+  down with a finger either side (closing square to the line from the lid to
+  the shaker), closes, lifts, goes in one direct move to straight above the
+  middle of the shaker, lowers the lid until its underside is at the
+  shaker's top (`LID_SEAT`), lets go and goes up. `LID_HEIGHT`,
+  `LID_DIAMETER` and `LID_GRASP_DEPTH` are placeholders: measure the lid. It
+  is not run if no lid was found, and has not been run on the robot. The
+  swirl may leave the shaker a little off where it stood; the lid goes to
+  where the closer look put it.
 - Pour order: not the order of the recipe. The cup furthest from the robot
   goes first, then the others from the nearest to that cup to the furthest
   from it (`Pouring in this order: ...`).
