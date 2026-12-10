@@ -349,7 +349,7 @@ not part of that check.
   `SHAKER_GRASP_DEPTH` (4 cm) below its lip.
 - The table is added to the MoveIt planning scene at startup, and moved to
   the measured height after the sweep.
-- The camera is guarded: at startup a sphere 10 cm across
+- The camera is guarded: at startup a sphere of 10 cm radius
   (`CAMERA_GUARD_RADIUS`) is fixed to `wrist_3_link` at the camera lens (from
   TF) in the planning scene, as the attached object `camera_guard`. MoveIt's
   IK, plans, straight lines and the executor's direct-move checks then all

@@ -183,6 +183,69 @@ what is complete and incomplete.
 - Reports success only once TF shows the wrist within 1 cm of the goal.
 - The gripper driver only toggles, so the node tracks open and closed itself.
 
+## Recent changes, and how to test each
+
+None of these has run on the robot yet. Test them one at a time, in this
+order, after `git pull` and `colcon build && source install/setup.bash`.
+Keep `ros2 run ur7e_utils enable_comms` running in a terminal of its own.
+
+### 1. Colcon output no longer tracked
+
+`build/`, `install/`, `log/` were removed from git (generated files only, no
+source). Test: after `git pull`, run `colcon build`. If it complains about a
+stale workspace, `rm -rf build install log` and build again.
+
+### 2. Reference photos and the offline check
+
+iPhone photos of the real table are in [reference_images/](reference_images).
+[scripts/check_reference_images.py](scripts/check_reference_images.py) runs
+the detector on them without ROS, after mapping the phone's brightness to the
+RealSense's.
+
+1. On any computer with Python: `pip install numpy opencv-python pyyaml`.
+2. `python3 scripts/check_reference_images.py`, then again with
+   `--mode metal`.
+3. Expect each top-down photo to list every cup with beads once and the
+   shaker once; with `--mode metal`, the shaker as `shaker` and the lid as
+   `lid`. Debug images go to `reference_images/checked/`.
+
+### 3. Table outline, metal, empty cups (vision)
+
+Everything outside the table is ignored; polished metal is found by its
+texture; empty cups and blobs over 14 cm are dropped. Hand-tuned bead ranges
+are unchanged.
+
+1. `ros2 launch path_planning bringup.launch.py stop_after:=sweep debug_image:=true`
+2. Second terminal: `ros2 run rqt_image_view rqt_image_view /vision/debug_image`
+3. Go down the table in [src/vision/TESTING.md](src/vision/TESTING.md),
+   section 0: green outline on the table edge, no magenta on bare table, one
+   magenta disc on the shaker, `empty cup` on an empty cup.
+4. The launch log must still list every cup and the shaker.
+
+### 4. Shaker and lid told apart (vision, `shaker_mode: metal`)
+
+The open shaker is dark inside (V under `opening_dark_v`, now 120, over
+`opening_dark_share`, now 0.6, of its middle); the lid is not.
+
+1. Set `shaker_mode: metal` in
+   [vision_params.yaml](src/vision/vision/vision_params.yaml), rebuild.
+2. Lid on the table away from the shaker and the cups.
+3. `ros2 launch path_planning bringup.launch.py stop_after:=refine debug_image:=true`
+4. Expect `Shaker at ...` and `Lid at ...`, each where it is. Both `lid`:
+   raise `opening_dark_v`. Both `shaker`: lower it. Then
+   [Stage 5 of the planner tests](src/path_planning/TESTING.md) for putting
+   the lid on.
+
+### 5. Camera guard 10 cm radius (planner)
+
+`CAMERA_GUARD_RADIUS` went from 0.05 to 0.10.
+
+1. `ros2 launch path_planning bringup.launch.py stop_after:=refine`
+2. Expect `Guarding the camera: a sphere of 20 cm across` and the same moves
+   as before. Then one small pour, `custom_recipe:="{red: 0.25}"`.
+3. A `Cannot reach` that was not there before means the bigger sphere
+   refuses a low move (gripping a cup or the shaker): note which one.
+
 ## Open issues
 
 - Colors: only red, green and blue have tuned HSV ranges. The recipes also use

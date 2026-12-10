@@ -34,7 +34,7 @@ ros2 launch path_planning bringup.launch.py stop_after:=sweep debug_image:=true
 
 | New | Expect | If not |
 | --- | --- | --- |
-| Camera guard | `Guarding the camera: a sphere of 10 cm across ...`, and a sphere on the wrist in RViz | If every move now fails on IK or collisions, the sphere touches a tool link: read the `Could not ask MoveIt for the robot's links` warning, or lower `CAMERA_GUARD_RADIUS` |
+| Camera guard | `Guarding the camera: a sphere of 20 cm across ...`, and a sphere on the wrist in RViz | If every move now fails on IK or collisions, the sphere touches a tool link: read the `Could not ask MoveIt for the robot's links` warning, or lower `CAMERA_GUARD_RADIUS` |
 | Collision check of direct moves | `Moving in one go through N poses` from the executor | `State validity service did not answer` means MoveIt's `/check_state_validity` is not up |
 | Straight sweep in one move | `Sweeping 0.57 m along the table in one move with the camera 0.61 m up`; the camera runs along the table without stopping, about 5 s | `going in steps`: the executor refused the one move, its warning just above says why. Still works, with stops |
 | Table height | `Table top measured at z = ... (TABLE_Z was -0.175)`, the two within a few cm | Set `TABLE_Z` (planner) and `table_z` (vision yaml) to the measured value |
