@@ -179,6 +179,14 @@ WALL_SLIDE_DEG = 1.0
 # where it is. It is the angle between the gripper and the lifted cup's axis.
 CUP_GRIP_TILT_DEG = 12.0
 POUR_HOLD_SEC = 2.0       # how long the cup is held tipped for the beads to run out
+# For now every cup is poured out whole, whatever the recipe's amount: with
+# the measured angles of repose a tilt alone cannot measure out part of a
+# cup (nothing comes out until the wall slides, then all of it; see
+# WALL_SLIDE_DEG). The cup is tipped to DUMP_TILT_DEG and held DUMP_HOLD_SEC.
+# False: tip as far as the model says for the amount.
+DUMP_WHOLE_CUP = True
+DUMP_TILT_DEG = 120.0
+DUMP_HOLD_SEC = 3.0
 # The cup is carried tipped at least this many degrees short of the tilt at
 # which the first beads would come out
 SPILL_MARGIN_DEG = 8.0
@@ -592,8 +600,15 @@ def pour_settings(amount, bead_height=math.nan, repose_deg=None):
 
     From the bead height if there is one (see pour_tilt; `repose_deg` is the
     beads' angle of repose), and from POUR_TABLE if it is NaN. `first` is the
-    tilt at which the first beads come out.
+    tilt at which the first beads come out. With DUMP_WHOLE_CUP the tilt and
+    hold are DUMP_TILT_DEG and DUMP_HOLD_SEC, whatever the amount.
     """
+    if DUMP_WHOLE_CUP:
+        if math.isnan(bead_height):
+            first = math.radians(POUR_TABLE[0][1])
+        else:
+            first = tilt_that_leaves(beads_in_cup(bead_height), repose_deg)
+        return math.radians(DUMP_TILT_DEG), DUMP_HOLD_SEC, first
     if not math.isnan(bead_height):
         tilt, first = pour_tilt(bead_height, amount, repose_deg)
         return tilt, POUR_HOLD_SEC, first
@@ -1805,7 +1820,11 @@ class Planner(Node):
         """
         tilt, hold, spills = pour_settings(job.amount, job.bead_height, repose_for(job.color))
         first = pre_tilt(tilt, spills)
-        if math.isnan(job.bead_height):
+        if DUMP_WHOLE_CUP:
+            how = 'the whole cup: DUMP_WHOLE_CUP, the amount is not measured out'
+            if not math.isnan(job.bead_height):
+                self.bead_heights.pop(job.color, None)
+        elif math.isnan(job.bead_height):
             how = 'the bead height is not known, so the tilt is from POUR_TABLE'
         else:
             how = (f'beads {job.bead_height * 100:.1f} cm deep, angle of repose '
@@ -1814,7 +1833,8 @@ class Planner(Node):
                    f'{math.degrees(spills):.0f} degrees')
             self.bead_heights.pop(job.color, None)  # no longer what is in the cup
         self.get_logger().info(
-            f'Pouring {job.amount:.2f} of {job.color}: tipping {math.degrees(first):.0f} degrees '
+            f'Pouring {"all" if DUMP_WHOLE_CUP else f"{job.amount:.2f}"} of {job.color}: '
+            f'tipping {math.degrees(first):.0f} degrees '
             f'for the carry and {math.degrees(tilt):.0f} degrees for {hold:.1f} s ({how})')
         self._event('pour', color=job.color, amount=job.amount, bead_height=job.bead_height,
                     carry_tilt_deg=math.degrees(first), tilt_deg=math.degrees(tilt),
