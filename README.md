@@ -628,6 +628,19 @@ on the robot.
    fingers open. Watch that the camera clears the shaker's side.
 3. If the bowl hits the rim, raise `SPOON_DROP_GAP`.
 
+### 25. Spoon dropped 5 cm lower (planner)
+
+The spoon was still let go too high. `SPOON_DROP_GAP` is now -0.035: the
+bowl's tip goes 3.5 cm into the shaker, below its top, before the fingers
+open (was 1.5 cm above). The camera then hangs about 9 cm below the
+shaker's top, beside it. Not tried on the robot.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. Just the spoon and the shaker, `custom_recipe:="{red: 0}"`, hand on the
+   e-stop: the bowl goes into the shaker before the fingers open. Watch the
+   camera beside the shaker and the table.
+3. If the bowl hits the rim on the way down, raise `SPOON_DROP_GAP`.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper
