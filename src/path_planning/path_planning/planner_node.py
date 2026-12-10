@@ -305,10 +305,12 @@ SPOON_HEADINGS_DEG = (0.0, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0)
 # (its ik_max_base_off, keep the two the same), so the planner does too
 IK_MAX_BASE_OFF = 1.2
 # The turning spoon, and the camera's guard sphere, stay this far above the
-# tallest thing on the table; the camera's sphere also stays this far above
-# the shaker when the spoon is let go
+# tallest thing on the table
 SPOON_CLEARANCE = 0.05
-SPOON_DROP_GAP = 0.02     # the bowl's tip is let go this far above the shaker's top
+# The bowl's tip is let go this far above the shaker's top: the same as a
+# cup's lip when it pours (POUR_ABOVE). Set from the shaker's height and where
+# the spoon is gripped only, not the camera's place
+SPOON_DROP_GAP = POUR_ABOVE
 # The turn passes through poses this many degrees apart. It is all wrist_3, and
 # the executor refuses a move that turns a joint more than 0.5 rad (29 degrees,
 # its VIA_MAX_STEP) between two poses: keep this well under that. 30 was refused
@@ -1426,8 +1428,7 @@ class Planner(Node):
         SPOON_CLEARANCE, and turns the tool half a turn about its own axis:
         the bowl is now down and the camera under the gripper. At that height
         it goes over the shaker, comes down until the bowl's tip is
-        SPOON_DROP_GAP above the shaker's top (or higher, if the camera's
-        sphere would come closer than SPOON_CLEARANCE to it), lets go, goes
+        SPOON_DROP_GAP above the shaker's top, lets go, goes
         back up and turns the camera back on top with the hand empty.
 
         Raises NoPath if MoveIt cannot solve the moves. Nothing moves in here.
@@ -1460,9 +1461,7 @@ class Planner(Node):
         camera_reach = math.hypot(*self.camera_mount[:2]) + CAMERA_GUARD_RADIUS
         tallest = self.table_z + max(CUP_HEIGHT, SHAKER_HEIGHT)
         shaker_top = self.table_z + SHAKER_HEIGHT
-        drop_z = max(shaker_top + SPOON_DROP_GAP + below,
-                     shaker_top + SPOON_CLEARANCE + CAMERA_GUARD_RADIUS
-                     - self.camera_offset(down_at_shaker)[2])
+        drop_z = shaker_top + SPOON_DROP_GAP + below
         turn_z = max(tallest + SPOON_CLEARANCE + max(below, grip_height, camera_reach),
                      drop_z)
         lifted = (hold[0], hold[1], turn_z)
