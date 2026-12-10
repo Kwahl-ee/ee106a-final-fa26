@@ -295,10 +295,10 @@ SPOON_GRIP_MAX_HEIGHT = 0.16
 SPOON_SHORT = 0.03        # the level gripper comes in with its fingertips this far short of it
 SPOON_PAST = 0.02         # and closes once they are this far past it
 SPOON_ENTRY = 0.10        # it is laid level this far above where it comes in
-# The gripper comes at the stem pointing straight out from the robot if it
-# can, else turned this many degrees from that, tried in this order. The
-# only rule for the level gripper is that the camera is on top; pointing out
-# from the robot is only the first choice.
+# The level gripper comes at the spoon's stem, and at the shaker to stir,
+# pointing straight out from the robot if it can, else turned this many
+# degrees from that, tried in this order. The only rule for the level
+# gripper is that the camera is on top; pointing out is only the first choice.
 SPOON_HEADINGS_DEG = (0.0, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0)
 # An IK answer with the base further than this (rad) from facing the goal is
 # the arm reaching back over its shoulder: the executor refuses those
@@ -1299,7 +1299,34 @@ class Planner(Node):
     def plan_mix(self):
         """Return the jobs that catch the spoon in the shaker and stir with it.
 
-        The gripper lies level, pointing away from the robot, its middle
+        Pointing straight out from the robot if MoveIt can solve that, else
+        turned by each of SPOON_HEADINGS_DEG in turn (see stir_at): the only
+        rule is that the camera is on top. Raises NoPath, with the reason for
+        pointing straight out, if no heading works. Nothing moves in here.
+        """
+        first, errors = None, []
+        for turn in SPOON_HEADINGS_DEG:
+            try:
+                jobs = self.stir_at(math.radians(turn))
+            except NoPath as error:
+                first = first or error
+                errors.append(f'{turn:+.0f} deg: {error}')
+                self._event('no_path', what=f'the stirring turned {turn:+.0f} degrees',
+                            why=str(error))
+                continue
+            if turn:
+                self.get_logger().warn(
+                    f'Stirring with the gripper turned {turn:+.0f} degrees from pointing '
+                    'straight out from the robot, which MoveIt could not do')
+            return jobs
+        self.get_logger().warn(f'No heading works for the stirring ({"; ".join(errors)})')
+        raise NoPath(f'{first}, at every heading')
+
+    def stir_at(self, turn=0.0):
+        """Return the jobs that catch the spoon in the shaker and stir, the gripper turned `turn`.
+
+        The gripper lies level, pointing away from the robot turned by `turn`
+        (rad, counterclockwise seen from above), its middle
         STIR_ABOVE over the shaker's top and the camera on top. Open, it
         sweeps across the top from the near side to the far side, closes on
         the spoon's handle, pulls it back to the middle and moves it round
@@ -1310,8 +1337,8 @@ class Planner(Node):
         """
         shaker = self.shaker
         reach = math.hypot(shaker.x, shaker.y)
-        dx, dy = heading(shaker, 'shaker')  # from the robot out to the shaker
-        out = math.atan2(dy, dx)
+        out = math.atan2(*reversed(heading(shaker, 'shaker'))) + turn
+        dx, dy = math.cos(out), math.sin(out)  # the way the gripper points
         quat = level_quat(out, self.camera_mount[1])
         z = self.table_z + SHAKER_HEIGHT + STIR_ABOVE
         # The camera, on top of the level gripper, passes over the shaker: its
@@ -1356,7 +1383,8 @@ class Planner(Node):
                     'knock it over when it reaches for the spoon')
 
         self._check_path(entry, [near, far, middle, *circle, middle, done], quat,
-                         'Cannot lay the gripper level beside the shaker', 'the stirring path')
+                         'Cannot lay the gripper level beside the shaker', 'the stirring path',
+                         facing=True)
 
         return [
             Grip(open=True),
