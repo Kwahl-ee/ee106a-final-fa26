@@ -361,8 +361,8 @@ not part of that check.
   swirl may leave the shaker a little off where it stood; the lid goes to
   where the closer look put it.
 - Pour order: not the order of the recipe. The cup furthest from the robot
-  goes first, then the others from the nearest to that cup to the furthest
-  from it (`Pouring in this order: ...`).
+  goes first, then each time the cup left that is nearest to the one before
+  it (`cup_order`; the log says `Pouring in this order: ...`).
 - Lip grasp: pick up at the lip furthest from the shaker with the fingertips
   1 cm below the lip (`GRASP_DEPTH`), carry to the shaker, set the cup back. Falls back to the nearest lip, then skips the
   color, if MoveIt cannot solve the path.
