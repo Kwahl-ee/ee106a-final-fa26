@@ -464,10 +464,11 @@ not part of that check.
   too.
 - Spoon on the table (`plan_spoon_drop`): if the vision node reported a
   `spoon` (standing on its disc, bowl up), mixing starts with it. The level
-  gripper, camera on top, comes in to the stem 8 cm above the table
-  (`SPOON_GRIP_HEIGHT`) the way the stirring comes in to the handle, closes,
-  (if MoveIt cannot lay the gripper level that low, the grip is tried 2 cm
-  higher at a time up to 16 cm, `SPOON_GRIP_STEP` and
+  gripper, camera on top, comes in to the stem 15 cm above the table
+  (`SPOON_GRIP_HEIGHT`; lower, a shoulder of the arm ran at the table's
+  edge) the way the stirring comes in to the handle, closes,
+  (if MoveIt cannot lay the gripper level that low, the grip is tried 1 cm
+  higher, up to 16 cm, `SPOON_GRIP_STEP` and
   `SPOON_GRIP_MAX_HEIGHT`; the log says `Gripping the spoon N cm above the
   table`). It points along the line from the robot's base to the spoon if
   it can; at each height, if that cannot be solved, or only with the arm

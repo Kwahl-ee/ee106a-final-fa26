@@ -250,7 +250,7 @@ are unchanged.
 
 ### 5. Spoon pick, flip and drop (planner)
 
-`plan_spoon_drop`: grip the stem level 8 cm up, lift until the flipped spoon
+`plan_spoon_drop`: grip the stem level 15 cm up (was 8, see item 22), lift until the flipped spoon
 and the camera sphere clear everything by 5 cm, roll half a turn (bowl down,
 camera under), carry over the shaker, drop, roll back, catch and stir.
 
@@ -582,6 +582,20 @@ tried on the robot.
    degrees`.
 3. `Cannot lay the gripper level beside the spoon with the spoon gripped 8
    to 16 cm above the table`: no heading works. Send the log.
+
+### 22. Spoon gripped 15 cm up (planner)
+
+Gripping the spoon from 8 cm up, a shoulder of the arm ran at the table's
+edge. The grip now starts at 15 cm (`SPOON_GRIP_HEIGHT`) and is tried at 16
+cm if that cannot be solved (`SPOON_GRIP_STEP` 0.01, `SPOON_GRIP_MAX_HEIGHT`
+0.16, kept under the bowl). Not tried on the robot.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. Just the spoon and the shaker, `custom_recipe:="{red: 0}"`, hand on the
+   e-stop: the fingers close on the stem about 15 cm up, the arm well clear
+   of the table's edge.
+3. If the fingers reach the bowl, lower `SPOON_GRIP_MAX_HEIGHT` (and
+   `SPOON_GRIP_HEIGHT` with it).
 
 ## Open issues
 
