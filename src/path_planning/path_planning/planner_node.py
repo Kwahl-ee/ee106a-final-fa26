@@ -1415,6 +1415,14 @@ class Planner(Node):
                     bead_height=getattr(result, 'bead_height', math.nan))
         if not result.found:
             self.get_logger().warn(f'Nothing at ({job.x:.2f}, {job.y:.2f}) on the closer look')
+        elif job.label == SPOON_LABEL and result.label == SHAKER_LABEL and self.spoon is None:
+            # The vision node's spoon test misses the spoon more often than not
+            # but has never taken anything else for it, so the sweep is trusted
+            self.spoon = p
+            self.get_logger().warn(
+                f'The sweep saw the spoon here but the closer look did not: taking the thing '
+                f'at ({p.x:.3f}, {p.y:.3f}) for the spoon. If it is the shaker, raise '
+                'spoon_min_seen in vision_params.yaml')
         elif result.label == SHAKER_LABEL and self.shaker is not None:
             # there is one shaker, so this is most likely a cup whose beads were not seen
             self.get_logger().warn(

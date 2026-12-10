@@ -129,6 +129,10 @@ vision:
     # the first turns out not to be it.
     cluster_radius: 0.04         # detections closer than this are one thing
     min_observations: 3          # a thing must be seen in this many images
+    # A thing with no beads seen as the spoon in this many images is the spoon,
+    # however often it was taken for the shaker: on the robot the spoon test
+    # misses the spoon in most images but has not mistaken anything for it.
+    spoon_min_seen: 1
     response_delay_sec: 0.3      # wait for the last sweep images before answering
 
     # /refine_cup

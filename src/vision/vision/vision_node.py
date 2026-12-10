@@ -167,18 +167,20 @@ def event_line(kind, **fields):
     return json.dumps(event, separators=(',', ':'))
 
 
-def thing_label(labels):
+def thing_label(labels, spoon_min_seen=1):
     """Return what a group of detections in one place is, from {label: times seen}.
 
     Beads of a color are something we saw; "shaker" can just mean no beads
     were seen there in that image. So the group is a cup of its most-seen
     color if that color is in at least BEADS_SHARE of its detections, and the
-    shaker only if not. A thing with no beads is the shaker or the spoon
-    standing on the table: whichever it was taken for more often.
+    shaker only if not. A thing with no beads is the spoon standing on the
+    table if it was taken for the spoon in at least spoon_min_seen images,
+    else the shaker: on the robot the spoon test misses the spoon in most
+    images, but has not taken anything else for it.
     """
     no_beads = {label: n for label, n in labels.items() if label in (SHAKER_LABEL, SPOON_LABEL)}
     colors = {label: n for label, n in labels.items() if label not in no_beads}
-    other = max(no_beads, key=no_beads.get) if no_beads else SHAKER_LABEL
+    other = SPOON_LABEL if no_beads.get(SPOON_LABEL, 0) >= spoon_min_seen else SHAKER_LABEL
     if not colors:
         return other
     color = max(colors, key=colors.get)
@@ -203,7 +205,7 @@ def views(detections):
                 for d in detections})
 
 
-def rough_positions(detections, radius, min_seen, box=None):
+def rough_positions(detections, radius, min_seen, box=None, spoon_min_seen=1):
     """Turn the sweep detections into one place for each color and one for the shaker.
 
     `detections` is a list of (x, y, label, camera_x, camera_y). Detections
@@ -220,14 +222,16 @@ def rough_positions(detections, radius, min_seen, box=None):
     n_views): n_seen is in how many images the group was seen as `label`,
     n_views from how many camera positions, and labels maps every label seen
     there to how often. Groups seen in fewer than min_seen images are left
-    out of both as noise.
+    out of both as noise. The spoon is placed from its spoon detections only
+    (they are at the spoon's top), but it is enough that the group as a whole
+    was seen in min_seen images (see thing_label).
     """
     things = []
     for group in cluster([d for d in detections if in_box(d[0], d[1], box)], radius):
         labels = dict(collections.Counter(p[2] for p in group))  # logged as a dict
-        label = thing_label(labels)
+        label = thing_label(labels, spoon_min_seen)
         agreed = [p for p in group if p[2] == label]
-        if len(agreed) < min_seen:
+        if (len(group) if label == SPOON_LABEL else len(agreed)) < min_seen:
             continue
         things.append((float(np.median([p[0] for p in agreed])),
                        float(np.median([p[1] for p in agreed])), len(agreed), labels, label,
@@ -241,7 +245,8 @@ def rough_positions(detections, radius, min_seen, box=None):
     return kept, dropped
 
 
-def refine_answer(detections, rough, search_radius, cluster_radius, detector):
+def refine_answer(detections, rough, search_radius, cluster_radius, detector,
+                  spoon_min_seen=1):
     """Pick the thing under the camera from the detections made since arriving.
 
     `detections` is a list of (x, y, label, camera_x, camera_y, bead_height).
@@ -266,7 +271,7 @@ def refine_answer(detections, rough, search_radius, cluster_radius, detector):
 
     group = min(candidates, key=distance)
     labels = collections.Counter(p[2] for p in group)
-    label = thing_label(labels)
+    label = thing_label(labels, spoon_min_seen)
     agreed = [p for p in group if p[2] == label]
     x = float(np.median([p[0] for p in agreed]))
     y = float(np.median([p[1] for p in agreed]))
@@ -341,6 +346,8 @@ class VisionNode(Node):
         # Find: detections closer than this are the same thing
         self.cluster_radius = float(self.declare_parameter('cluster_radius', 0.04).value)
         self.min_observations = int(self.declare_parameter('min_observations', 3).value)
+        # a thing with no beads is the spoon if seen as the spoon in this many images
+        self.spoon_min_seen = int(self.declare_parameter('spoon_min_seen', 1).value)
         # The planner's last Look can end a moment before its last image arrives
         self.response_delay = float(self.declare_parameter('response_delay_sec', 0.3).value)
         # A sweep image this long after the last one means a new run: forget the old one
@@ -591,7 +598,8 @@ class VisionNode(Node):
         with self.lock:
             detections, self.sweep = self.sweep, []
         positions, dropped = rough_positions(
-            detections, self.cluster_radius, self.min_observations, self.table_box)
+            detections, self.cluster_radius, self.min_observations, self.table_box,
+            self.spoon_min_seen)
         # what the sweep saw outside the table area, to tell the user about
         outside = [d for d in detections if not in_box(d[0], d[1], self.table_box)]
         off_table = sum(rough_positions(outside, self.cluster_radius, self.min_observations), [])
@@ -669,7 +677,8 @@ class VisionNode(Node):
                 detections, self.refining = self.refining, None
 
         found, label, (x, y, z), bead_height = refine_answer(
-            detections, rough, self.search_radius, self.cluster_radius, self.detector)
+            detections, rough, self.search_radius, self.cluster_radius, self.detector,
+            self.spoon_min_seen)
         result = RefineCup.Result()
         result.found = found
         result.label = label
