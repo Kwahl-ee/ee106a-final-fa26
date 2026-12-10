@@ -182,6 +182,21 @@ POUR_INSIDE = 0.035
 POUR_ABOVE = 0.045
 
 # ---------------------------------------------------------------------------
+# The lid, last of all, if the vision node found one (its shaker_mode metal):
+# the gripper comes straight down over the middle of the lid, closes across
+# it, carries it over the middle of the shaker and lowers it on.
+# Placeholders: MEASURE the lid!
+# ---------------------------------------------------------------------------
+LID_HEIGHT = 0.03         # top of the lid above the table when it lies on it
+LID_DIAMETER = 0.06       # across the lid where the fingers close on it
+LID_GRASP_DEPTH = 0.015   # how far below the top of the lid the fingertips go
+LID_LIFT = 0.10           # the lid is carried with its underside this far above the shaker
+# The lid is let go with its underside this far above the shaker's top. 0
+# sets it on the rim; below 0 presses it down that far.
+LID_SEAT = 0.0
+GRIPPER_OPENING = 0.085   # between the fingertips when open: the lid must be narrower
+
+# ---------------------------------------------------------------------------
 # Mixing, after the last ingredient: hold the shaker by the point of its lip
 # nearest the robot, lift it a little, swirl it round horizontal circles in
 # one move without stopping, then put it back. The circle goes through where
@@ -224,6 +239,7 @@ CLOSE_GRIPPER_SERVICE = '/bartender/close_gripper'
 
 # What the vision node calls the shaker. Any other label is a cup color.
 SHAKER_LABEL = 'shaker'
+LID_LABEL = 'lid'  # the shaker's lid: only the vision node's shaker_mode metal reports it
 
 
 # ---------------------------------------------------------------------------
@@ -320,6 +336,11 @@ class Pour:
 @dataclass
 class Mix:
     """Swirl the shaker. Expands into the jobs that pick it up, swirl it and put it back."""
+
+
+@dataclass
+class Lid:
+    """Put the lid on the shaker. Expands into the jobs that pick it up and set it down."""
 
 
 class NoPath(Exception):
@@ -520,6 +541,7 @@ class Planner(Node):
         self.cups = {}      # color -> Point, as the vision node refined them
         self.bead_heights = {}  # color -> how deep the beads stand in that cup, m, if known
         self.shaker = None  # Point
+        self.lid = None     # Point, if the vision node found the shaker's lid
         self.backups = {}   # label -> [(x, y)]: other places the sweep took for it, best first
 
         # Worked out from the camera's intrinsics and its mount, once both are known
@@ -779,7 +801,8 @@ class Planner(Node):
 
     def _try_backup(self, label):
         """Queue a closer look at the next place the sweep took for `label`, if we lack it."""
-        have = self.shaker is not None if label == SHAKER_LABEL else label in self.cups
+        have = (self.shaker is not None if label == SHAKER_LABEL
+                else self.lid is not None if label == LID_LABEL else label in self.cups)
         if have or not self.backups.get(label):
             return
         x, y = self.backups[label].pop(0)
@@ -817,6 +840,8 @@ class Planner(Node):
             self.job_queue.append(Ingredient(color, self.recipe[color]))
         if MIX_TURNS > 0:
             self.job_queue.append(Mix())
+        if self.lid is not None:
+            self.job_queue.append(Lid())
 
     def plan_ingredient(self, color, amount, far):
         """Return the jobs that add one color, holding the cup by its far or near lip.
@@ -986,6 +1011,66 @@ class Planner(Node):
             *line(hold, above, 'let go of the shaker'),
         ]
 
+    def plan_lid(self):
+        """Return the jobs that pick the lid up off the table and set it on the shaker.
+
+        The middle of the gripper is put straight above the middle of the
+        lid and comes down with a finger on each side of it. Closed on it, the
+        gripper goes up, across to straight above the middle of the shaker,
+        and down until the lid sits on the shaker's top.
+
+        Raises NoPath if MoveIt cannot solve the moves. Nothing moves in here.
+        """
+        lid, shaker = self.lid, self.shaker
+        if LID_DIAMETER >= GRIPPER_OPENING:
+            raise NoPath(f'The lid is {LID_DIAMETER * 100:.1f} cm across where it is gripped, '
+                         f'the open gripper {GRIPPER_OPENING * 100:.1f} cm')
+        # Turn the tool so the fingers close square to the line from the lid
+        # to the shaker: either finger is then clear of the shaker as the lid
+        # comes down on it. The two fingers are interchangeable, so of the two
+        # turns that work this takes the smaller.
+        across = math.atan2(shaker.y - lid.y, shaker.x - lid.x) + math.pi / 2.0
+        yaw = (across - FINGER_ANGLE_AT_ZERO_YAW + math.pi / 2.0) % math.pi - math.pi / 2.0
+        quat = tool_down_quat(yaw)
+
+        # heights of wrist_3_link: the fingertips are LID_GRASP_DEPTH below the lid's top
+        held = LID_HEIGHT - LID_GRASP_DEPTH   # fingertips above the lid's underside
+        grasp_z = self.table_z + held + GRIPPER_LENGTH
+        hover_z = self.table_z + LID_HEIGHT + HOVER_CLEARANCE + GRIPPER_LENGTH
+        top = self.table_z + SHAKER_HEIGHT
+        carry_z = top + LID_LIFT + held + GRIPPER_LENGTH
+        seat_z = top + LID_SEAT + held + GRIPPER_LENGTH
+
+        above = (lid.x, lid.y, hover_z)
+        hold = (lid.x, lid.y, grasp_z)
+        lifted = (lid.x, lid.y, carry_z)
+        over = (shaker.x, shaker.y, carry_z)
+        seated = (shaker.x, shaker.y, seat_z)
+
+        start = self.moveit.compute_ik(self.joint_state, *above, quat)
+        if start is None:
+            raise NoPath('Cannot reach above the lid')
+        solved = self.moveit.straight_line_fraction(start, [hold, lifted, over, seated, over],
+                                                    quat)
+        if solved < 0.999:
+            raise NoPath(f'Only {solved:.0%} of the path that puts the lid on can be solved')
+
+        def line(start, end, label):
+            return [Move(*point, label, yaw=yaw) for point in line_points(start, end)]
+
+        return [
+            Grip(open=True),
+            Move(*above, 'above the middle of the lid', yaw=yaw, direct=True),
+            *line(above, hold, 'the lid'),
+            Grip(open=False),
+            *line(hold, lifted, 'lift the lid'),
+            # the tool points down at both ends, so it stays level on the way
+            Move(*over, 'above the middle of the shaker with the lid', yaw=yaw, direct=True),
+            *line(over, seated, 'lower the lid onto the shaker'),
+            Grip(open=True),
+            *line(seated, over, 'let go of the lid'),
+        ]
+
     # -----------------------------------------------------------------------
     # Working through the job queue
     # -----------------------------------------------------------------------
@@ -1019,6 +1104,8 @@ class Planner(Node):
             self._wait(job)
         elif isinstance(job, Mix):
             self._mix()
+        elif isinstance(job, Lid):
+            self._lid()
         else:
             self._give_up(f'Do not know how to do {job}')
 
@@ -1195,6 +1282,10 @@ class Planner(Node):
         elif result.label == SHAKER_LABEL:
             self.shaker = p
             self.get_logger().info(f'Shaker at ({p.x:.3f}, {p.y:.3f})')
+        elif result.label == LID_LABEL:
+            if self.lid is None:
+                self.lid = p
+            self.get_logger().info(f'Lid at ({p.x:.3f}, {p.y:.3f})')
         elif result.label in self.cups:
             self.get_logger().warn(
                 f'Another {result.label} cup at ({p.x:.3f}, {p.y:.3f}), keeping the first')
@@ -1219,6 +1310,8 @@ class Planner(Node):
             where = 'not found' if self.shaker is None \
                 else f'at ({self.shaker.x:.3f}, {self.shaker.y:.3f})'
             self.get_logger().info(f'Closer looks done. Shaker {where}')
+            if self.lid is not None:
+                self.get_logger().info(f'  lid at ({self.lid.x:.3f}, {self.lid.y:.3f})')
             for color, p in self.cups.items():
                 self.get_logger().info(f'  {color} cup at ({p.x:.3f}, {p.y:.3f})')
         else:
@@ -1356,6 +1449,20 @@ class Planner(Node):
         else:
             self.get_logger().info(
                 f'Mixing: {MIX_TURNS} circles of {MIX_RADIUS * 100:.0f} cm in one move')
+        self.job_queue = jobs + self.job_queue
+        self.execute_jobs()
+
+
+    # ---- Lid ---------------------------------------------------------------
+    def _lid(self):
+        try:
+            jobs = self.plan_lid()
+        except NoPath as error:
+            self.get_logger().error(f'{error}. Leaving the lid off')
+            jobs = []
+        else:
+            self.get_logger().info(
+                f'Putting the lid at ({self.lid.x:.3f}, {self.lid.y:.3f}) on the shaker')
         self.job_queue = jobs + self.job_queue
         self.execute_jobs()
 
