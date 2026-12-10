@@ -127,7 +127,8 @@ the lab machine: say so when it happens.
 3. **Refine.** A closer look from above each place, left to right.
    `/refine_cup` returns the label, the exact position and, for a cup, how
    deep the beads stand (`bead_height`).
-4. **Recipe.** Furthest cup from the robot first. Each cup: grip the lip,
+4. **Recipe.** Furthest cup from the robot first, then each time the
+   nearest cup left to the last one. Each cup: grip the lip,
    lift, tip, carry tipped to the shaker in one move, tip further to pour,
    and back. The tilt comes from the bead level, the cup's inside shape and
    the beads' angle of repose (`pour_tilt`). If that pour cannot be planned,
