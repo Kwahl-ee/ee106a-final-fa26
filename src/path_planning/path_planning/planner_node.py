@@ -67,6 +67,13 @@ TABLE_Z_TRUST = 0.30        # a measured height further than this from TABLE_Z i
 # ---------------------------------------------------------------------------
 CUP_LIP_DIAMETER = 0.08  # across the top of a cup
 CUP_HEIGHT = 0.10        # from the table to the lip
+# The inside of a cup, for working out how far to tip it. They must match the
+# vision node's cup_inner_top_diameter, cup_inner_bottom_diameter and
+# cup_height - cup_floor_thickness: the bead height it reports is in a cup
+# of that shape.
+CUP_INNER_TOP = 0.085     # across the inside at the lip
+CUP_INNER_BOTTOM = 0.05   # across the inside floor
+CUP_INNER_DEPTH = 0.11    # from the inside floor up to the lip
 SHAKER_DIAMETER = 0.085  # across the rim of the shaker, measured
 SHAKER_HEIGHT = 0.18     # from the table to the top of the shaker
 
@@ -81,15 +88,18 @@ SWEEP_MARGIN = 0.03
 # The sweep runs this much higher than it needs to to take in the table, so a
 # thing on the edge of the table, or a table that is not quite where
 # TABLE_CENTER says, is still whole in the images. Each 10 cm up shows about
-# 7 cm more out from the base at each edge and 4 cm more round it. Things look
+# 7 cm more at the front and back of the table and 4 cm more at each end. Things look
 # smaller from higher up, but the sweep only has to find them roughly. If the
 # arm cannot reach that high the sweep comes down 2 cm at a time until it can.
 SWEEP_EXTRA_HEIGHT = 0.10
-# Top speed of the base joint during the sweep, in rad/s. Slower gives the
-# vision node more and sharper images of each thing. The vision node only
+# The sweep is one straight line of the camera along the table, without
+# stopping: the vision node reads the images as they come. This is the top
+# speed of any joint on the way, in rad/s (about 0.15 m/s of the camera).
+# Slower gives the vision node more and sharper images of each thing. It only
 # uses sweep images taken slower than its sweep_max_speed and
 # sweep_max_turn_rate_deg, so raise those too if you raise this.
-SWEEP_PAN_SPEED = 0.25
+SWEEP_JOINT_SPEED = 0.25
+SWEEP_VIA_STEP = 0.05  # the line is held by passing through points this far apart, m
 LOOK_SEC = 1.0        # hold still this long at each end of the sweep
 # A sphere of this radius round the camera lens is fixed to the wrist in
 # MoveIt's planning scene, so nothing is planned that folds the arm onto the
@@ -128,9 +138,22 @@ LINE_STEP = 0.20
 # side, and it is carried like that, in one move, until that lip is
 # POUR_INSIDE inside the shaker's rim and POUR_ABOVE above its top. The rest
 # of the tipping happens there. So: tip, carry, tip.
-# How much comes out is open loop: a recipe amount (0 to 1) is turned into
-# how far to tip and how long to hold it there by interpolating this table.
-# Placeholders: calibrate them on the real beads!
+# How much comes out is worked out, not measured. The vision node reports how
+# high the beads stand in each cup. Beads in a tipped cup run out until their
+# surface, which settles at ANGLE_OF_REPOSE_DEG to the horizontal, just
+# reaches the pouring lip. With the shape of the cup that gives what is left
+# in it at any tilt, and so the tilt that leaves 1 - amount of what was there
+# (see beads_left and pour_tilt).
+# MEASURE the angle of repose: heap the beads on a flat surface and take the
+# slope of the heap's side.
+ANGLE_OF_REPOSE_DEG = 30.0
+POUR_HOLD_SEC = 2.0       # how long the cup is held tipped for the beads to run out
+# The cup is carried tipped at least this many degrees short of the tilt at
+# which the first beads would come out
+SPILL_MARGIN_DEG = 8.0
+# Only if the vision node gave no bead height for a cup: a recipe amount
+# (0 to 1) is turned into how far to tip and how long to hold it there by
+# interpolating this table. Placeholders.
 # ---------------------------------------------------------------------------
 #             (amount, tilt in degrees, hold in seconds)
 POUR_TABLE = [(0.00, 45.0, 0.0),
@@ -298,6 +321,7 @@ class Pour:
     yaw: float     # tool turn about vertical when the tipping starts
     pivot: tuple   # (x, y, z) of the point of the lip the cup is turned about
     pour_pivot: tuple  # where that point of the lip is carried to for the pouring itself
+    bead_height: float = math.nan  # how deep the beads stand in the cup, NaN if not known
 
 
 @dataclass
@@ -341,7 +365,79 @@ def parse_recipe(text):
     return check_recipe('custom_recipe', recipe)
 
 
-def pour_settings(amount):
+def beads_in_cup(height):
+    """Return the volume of beads standing `height` deep and level in a cup, in m^3."""
+    h = min(max(height, 0.0), CUP_INNER_DEPTH)
+    bottom = CUP_INNER_BOTTOM / 2.0
+    top = bottom + (CUP_INNER_TOP - CUP_INNER_BOTTOM) / 2.0 * h / CUP_INNER_DEPTH
+    return math.pi * h * (bottom * bottom + bottom * top + top * top) / 3.0
+
+
+def beads_left(tilt, slices=200):
+    """Return the most beads a cup tipped by `tilt` (radians from upright) can hold, in m^3.
+
+    The surface of the beads is a plane through the pouring lip, sloping
+    ANGLE_OF_REPOSE_DEG down from it into the cup. Seen from the cup, that
+    plane is tipped tilt - repose from the plane of the lip. The cup is cut
+    into `slices` discs from the floor to the lip: of each, the part behind
+    the plane still holds beads.
+    """
+    slope = tilt - math.radians(ANGLE_OF_REPOSE_DEG)
+    if slope <= 0.0:
+        return beads_in_cup(CUP_INNER_DEPTH)  # the surface is above the lip all round
+    if slope >= math.pi / 2.0:
+        return 0.0
+    lip, volume, dz = CUP_INNER_TOP / 2.0, 0.0, CUP_INNER_DEPTH / slices
+    for i in range(slices):
+        z = (i + 0.5) * dz
+        r = (CUP_INNER_BOTTOM + (CUP_INNER_TOP - CUP_INNER_BOTTOM) * z / CUP_INNER_DEPTH) / 2.0
+        # beads are on the lip's side of this line across the disc
+        edge = lip - (CUP_INNER_DEPTH - z) / math.tan(slope)
+        if edge <= -r:
+            volume += math.pi * r * r * dz
+        elif edge < r:
+            volume += (r * r * math.acos(edge / r) - edge * math.sqrt(r * r - edge * edge)) * dz
+    return volume
+
+
+def tilt_that_leaves(volume):
+    """Return the tilt in radians at which a cup holds just `volume` (m^3) of beads."""
+    low, high = math.radians(ANGLE_OF_REPOSE_DEG), math.radians(ANGLE_OF_REPOSE_DEG) + math.pi / 2
+    for _ in range(40):
+        middle = (low + high) / 2.0
+        if beads_left(middle) > volume:
+            low = middle
+        else:
+            high = middle
+    return (low + high) / 2.0
+
+
+def pour_tilt(bead_height, amount):
+    """Return (tilt, first) in radians to pour `amount` (0 to 1) of the beads in a cup.
+
+    `bead_height` is how deep the beads stand in it, in meters. `tilt` leaves
+    1 - amount of them in the cup. `first` is the tilt at which the first
+    beads come out: short of it, nothing is spilt.
+    """
+    there = beads_in_cup(bead_height)
+    amount = min(max(amount, 0.0), 1.0)
+    return tilt_that_leaves(there * (1.0 - amount)), tilt_that_leaves(there)
+
+
+def pour_settings(amount, bead_height=math.nan):
+    """Return (tilt in radians, hold in seconds, first) for a recipe amount.
+
+    From the bead height if there is one (see pour_tilt), and from POUR_TABLE
+    if it is NaN. `first` is the tilt at which the first beads come out.
+    """
+    if not math.isnan(bead_height):
+        tilt, first = pour_tilt(bead_height, amount)
+        return tilt, POUR_HOLD_SEC, first
+    tilt, hold = table_settings(amount)
+    return tilt, hold, math.radians(POUR_TABLE[0][1])
+
+
+def table_settings(amount):
     """Return (tilt in radians, hold in seconds) for a recipe amount, from POUR_TABLE."""
     amount = min(max(amount, POUR_TABLE[0][0]), POUR_TABLE[-1][0])
     for (a0, t0, h0), (a1, t1, h1) in zip(POUR_TABLE, POUR_TABLE[1:]):
@@ -351,12 +447,14 @@ def pour_settings(amount):
     return math.radians(POUR_TABLE[-1][1]), POUR_TABLE[-1][2]
 
 
-def pre_tilt(tilt):
+def pre_tilt(tilt, first):
     """Return how far the cup is tipped for the carry to the shaker, in radians.
 
-    CARRY_TILT_DEG, or the whole tilt of the pour if that is less.
+    CARRY_TILT_DEG, but no more than the whole tilt of the pour, and
+    SPILL_MARGIN_DEG short of `first`, the tilt at which beads come out.
     """
-    return min(math.radians(CARRY_TILT_DEG), tilt)
+    return max(0.0, min(math.radians(CARRY_TILT_DEG), tilt,
+                        first - math.radians(SPILL_MARGIN_DEG)))
 
 
 def shifted(point, start, end):
@@ -407,36 +505,6 @@ def tilted_pose(wrist, yaw, pivot, toward, angle):
     return position, quat
 
 
-def sweep_arc(center, size, margin):
-    """Return how the table lies around the base: (near, far, first, last).
-
-    The table is the box of `size` (x, y lengths) about `center`, plus
-    `margin` on every side. near and far are how close to the base axis it
-    comes and how far from it it reaches, in meters. first and last are each
-    (angle, distance) of the corner the base has to turn furthest to at the
-    start of a left-to-right swing and at its end, the angle in radians from
-    the base_link x axis.
-    """
-    x_min, x_max = center[0] - size[0] / 2.0 - margin, center[0] + size[0] / 2.0 + margin
-    y_min, y_max = center[1] - size[1] / 2.0 - margin, center[1] + size[1] / 2.0 + margin
-    if x_min <= 0.0 <= x_max and y_min <= 0.0 <= y_max:
-        raise ValueError('The table reaches over the base, the sweep cannot swing round it')
-    corners = [(x, y) for x in (x_min, x_max) for y in (y_min, y_max)]
-    # the point of the box nearest the base axis
-    near = math.hypot(min(max(0.0, x_min), x_max), min(max(0.0, y_min), y_max))
-    far = max(math.hypot(x, y) for x, y in corners)
-    # angles measured from the middle of the table, so they do not wrap at +-180 degrees
-    middle = math.atan2(center[1], center[0])
-
-    def turn(corner):
-        angle = math.atan2(corner[1], corner[0]) - middle
-        return (angle + math.pi) % (2.0 * math.pi) - math.pi
-
-    first, last = max(corners, key=turn), min(corners, key=turn)
-    return (near, far, (middle + turn(first), math.hypot(*first)),
-            (middle + turn(last), math.hypot(*last)))
-
-
 def line_points(start, end):
     """Return points from start to end, at most LINE_STEP apart, without start itself."""
     count = max(1, math.ceil(math.dist(start, end) / LINE_STEP))
@@ -474,6 +542,7 @@ class Planner(Node):
         self.joint_state = None
         self.camera_info = None
         self.cups = {}      # color -> Point, as the vision node refined them
+        self.bead_heights = {}  # color -> how deep the beads stand in that cup, m, if known
         self.shaker = None  # Point
         self.backups = {}   # label -> [(x, y)]: other places the sweep took for it, best first
 
@@ -484,7 +553,6 @@ class Planner(Node):
         self.camera_mount = None   # (x, y, z) of the lens in the wrist_3_link frame
         self.tan_across = None     # tan of half the field of view out from the base
         self.tan_along = None      # and round the base, the way the sweep goes
-        self.sweep_end = None      # (x, y) of the camera at the end of the sweep
 
         self.job_queue = []
         self.started = False
@@ -636,50 +704,43 @@ class Planner(Node):
     # Filling the job queue
     # -----------------------------------------------------------------------
     def queue_sweep(self):
-        """Queue one swing of the base that carries the camera over the whole table.
+        """Queue one straight pass of the camera along the table that takes all of it in.
 
-        The camera looks straight down from a fixed distance out from the
-        base, with the long side of the image pointing out from the base. As
-        the base joint turns, what the camera sees sweeps out a ring around
-        the base, and the ring is made wide enough to hold the table.
+        The camera looks straight down and moves along x over the middle of
+        the table, the long side of the image across the table, in one move
+        without stopping.
         """
-        near, far, first, last = sweep_arc(TABLE_CENTER, TABLE_SIZE, SWEEP_MARGIN)
-
         # How far the lens has to be from the tops of the tallest things for
-        # one image to span the table from its nearest point to the base to
-        # its furthest. Measured at the tops, not at the table: they are
-        # closer to the camera, so less of them fits in an image.
-        distance = (far - near) / (2.0 * self.tan_across)
+        # one image to span the table from front to back. Measured at the
+        # tops, not at the table: they are closer to the camera, so less of
+        # them fits in an image.
+        distance = (TABLE_SIZE[1] + 2.0 * SWEEP_MARGIN) / (2.0 * self.tan_across)
         lowest_z = self.table_z + max(CUP_HEIGHT, SHAKER_HEIGHT) + distance
-        radius = (near + far) / 2.0
+        y = TABLE_CENTER[1]
+        half = TABLE_SIZE[0] / 2.0 + SWEEP_MARGIN
 
-        # The base need not turn all the way to the corners of the table: an
-        # image reaches this far round the base to either side of its middle,
-        # and a thing that far round is still whole in it.
-        reach = distance * self.tan_along - max(CUP_LIP_DIAMETER, SHAKER_DIAMETER) / 2.0 \
-            - SWEEP_MARGIN
-        start = first[0] - math.asin(min(1.0, max(0.0, reach) / first[1]))
-        end = last[0] + math.asin(min(1.0, max(0.0, reach) / last[1]))
-        if start < end:  # one image takes in the whole table
-            start = end = (start + end) / 2.0
+        def ends(extra):
+            # The camera need not go all the way to the ends of the table: an
+            # image reaches this far along the line to either side of its
+            # middle, and a thing that far along is still whole in it.
+            reach = (distance + extra) * self.tan_along \
+                - max(CUP_LIP_DIAMETER, SHAKER_DIAMETER) / 2.0 - SWEEP_MARGIN
+            run = max(0.0, half - max(0.0, reach))  # 0: one image takes in the whole table
+            return TABLE_CENTER[0] - run, TABLE_CENTER[0] + run
 
-        def camera_at(angle, label, **kwargs):
-            # the image's long side points along y when the camera is on the y axis
-            # and the tool is turned by sweep_yaw, so turn the tool with the base
-            return self._camera_move(
-                radius * math.cos(angle), radius * math.sin(angle), camera_z,
-                self.sweep_yaw + angle - math.pi / 2.0, label, **kwargs)
+        def camera_at(x, label, **kwargs):
+            return self._camera_move(x, y, camera_z, self.sweep_yaw, label, **kwargs)
 
         # Go SWEEP_EXTRA_HEIGHT higher than that, to see past the edges of
         # the table, or as much higher as the arm can reach
         extra = SWEEP_EXTRA_HEIGHT
         while True:
             camera_z = lowest_z + extra
-            ends = [camera_at(angle, '') for angle in (start, (start + end) / 2.0, end)]
+            x_start, x_end = ends(extra)
             if extra <= 0.0 or all(
                     self.moveit.compute_ik(self.joint_state, move.x, move.y, move.z,
                                            tool_down_quat(move.yaw)) is not None
-                    for move in ends):
+                    for move in [camera_at(x, '') for x in (x_start, TABLE_CENTER[0], x_end)]):
                 break
             extra = max(0.0, extra - 0.02)
         if extra < SWEEP_EXTRA_HEIGHT:
@@ -687,25 +748,29 @@ class Planner(Node):
                 f'The arm cannot reach {SWEEP_EXTRA_HEIGHT:.2f} m above the lowest sweep, '
                 f'sweeping {extra:.2f} m above it instead')
         self.get_logger().info(
-            f'Sweeping the base {math.degrees(start - end):.0f} degrees with the camera '
-            f'{camera_z - self.table_z:.2f} m up and {radius:.2f} m out')
+            f'Sweeping {x_end - x_start:.2f} m along the table in one move with the camera '
+            f'{camera_z - self.table_z:.2f} m up')
+
+        # One direct move through points close together on the line, so the
+        # camera stays on it and level, and does not stop. If the executor
+        # cannot do that, the same line in stops.
+        last = camera_at(x_end, 'the end of the sweep', direct=True, speed=SWEEP_JOINT_SPEED)
+        count = max(1, math.ceil((x_end - x_start) / SWEEP_VIA_STEP))
+        on_the_way = [camera_at(x_start + (x_end - x_start) * i / count, '')
+                      for i in range(1, count)]
+        last.via = tuple((m.x, m.y, m.z) for m in on_the_way)
+        first = camera_at(x_start, 'the start of the sweep')
+        last.fallback = tuple(
+            self._camera_move(*point, self.sweep_yaw, 'along the sweep')
+            for point in line_points((x_start, y, camera_z), (x_end, y, camera_z)))
 
         self.streaming = True
-        # Only the base joint differs between the two ends, so a direct move
-        # (a straight line in joint space) between them turns the base alone.
-        self.job_queue += [
-            camera_at(start, 'the start of the sweep'),
-            Look(),
-            camera_at(end, 'the end of the sweep', direct=True, speed=SWEEP_PAN_SPEED),
-            Look(),
-            Find(),
-        ]
-        self.sweep_end = (radius * math.cos(end), radius * math.sin(end))
+        self.job_queue += [first, Look(), last, Look(), Find()]
 
     def queue_refine(self, places):
         """Queue a closer look at each rough (x, y, label), from left to right.
 
-        Left and right as the robot sees the table, the way the sweep swings:
+        Left and right as the robot sees the table, the way the sweep runs:
         the base only ever turns one way from one place to the next.
         """
         middle = math.atan2(TABLE_CENTER[1], TABLE_CENTER[0])
@@ -840,10 +905,11 @@ class Planner(Node):
 
         # Can the arm tip the cup where it was lifted, hold it like that over
         # the shaker, and tip it there as far as this amount needs?
-        tilt, _ = pour_settings(amount)
+        bead_height = self.bead_heights.get(color, math.nan)
+        tilt, _, first = pour_settings(amount, bead_height)
         over_shaker = shifted(lifted, pivot, pour_pivot)
-        for wrist, about, angle in [(lifted, pivot, pre_tilt(tilt)),
-                                    (over_shaker, pour_pivot, pre_tilt(tilt)),
+        for wrist, about, angle in [(lifted, pivot, pre_tilt(tilt, first)),
+                                    (over_shaker, pour_pivot, pre_tilt(tilt, first)),
                                     (over_shaker, pour_pivot, tilt)]:
             tipped, tipped_quat = tilted_pose(wrist, yaw, about, toward, angle)
             if self.moveit.compute_ik(self.joint_state, *tipped, tipped_quat) is None:
@@ -862,7 +928,7 @@ class Planner(Node):
             *line(hold, lifted, f'lift {name}'),
             # tip it, carry it to the shaker, pour, and bring it back upright
             Pour(color, amount, toward=toward, wrist=lifted, yaw=yaw, pivot=pivot,
-                 pour_pivot=pour_pivot),
+                 pour_pivot=pour_pivot, bead_height=bead_height),
             # put it back where it was
             *line(lifted, hold, f'set {name} down'),
             Grip(open=True),
@@ -1154,7 +1220,14 @@ class Planner(Node):
                 f'Another {result.label} cup at ({p.x:.3f}, {p.y:.3f}), keeping the first')
         else:
             self.cups[result.label] = p
-            self.get_logger().info(f'{result.label} cup at ({p.x:.3f}, {p.y:.3f})')
+            deep = getattr(result, 'bead_height', math.nan)
+            if math.isnan(deep):
+                beads = 'bead height not known'
+            else:
+                self.bead_heights[result.label] = deep
+                beads = f'beads {deep * 100:.1f} cm deep'
+            self.get_logger().info(
+                f'{result.label} cup at ({p.x:.3f}, {p.y:.3f}), {beads}')
         # if what the sweep saw here was not here after all, look where else it might be
         self._try_backup(job.label)
         self._finish_current()
@@ -1214,11 +1287,18 @@ class Planner(Node):
         through poses POUR_VIA_DEG apart, so the cup turns about its lip
         rather than swinging through whatever joint-space path MoveIt picks.
         """
-        tilt, hold = pour_settings(job.amount)
-        first = pre_tilt(tilt)
+        tilt, hold, spills = pour_settings(job.amount, job.bead_height)
+        first = pre_tilt(tilt, spills)
+        if math.isnan(job.bead_height):
+            how = 'the bead height is not known, so the tilt is from POUR_TABLE'
+        else:
+            how = (f'beads {job.bead_height * 100:.1f} cm deep, '
+                   f'{beads_in_cup(job.bead_height) * 1e6:.0f} ml, first out at '
+                   f'{math.degrees(spills):.0f} degrees')
+            self.bead_heights.pop(job.color, None)  # no longer what is in the cup
         self.get_logger().info(
             f'Pouring {job.amount:.2f} of {job.color}: tipping {math.degrees(first):.0f} degrees '
-            f'for the carry and {math.degrees(tilt):.0f} degrees for {hold:.1f} s')
+            f'for the carry and {math.degrees(tilt):.0f} degrees for {hold:.1f} s ({how})')
 
         def steps(start, end, apart):
             """Return the tilts from start to end, `apart` degrees apart, without start itself."""
