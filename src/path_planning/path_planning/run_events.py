@@ -60,14 +60,24 @@ def encode(source, kind, **fields):
 def job_fields(job):
     """Return what to keep of a planner job (one of its dataclasses).
 
-    A move's `via` keeps only the positions, and its `fallback` only how many
-    moves it holds: enough to draw it, not every orientation.
+    A move's `via` keeps only the positions, and its `fallback` (and a
+    Recover's `back`) only how many jobs it holds: enough to draw it, not
+    every orientation. They are counted before anything is copied: each pour
+    stop's fallback holds the stops before it, each with its own fallback.
     """
-    fields = plain(job) if dataclasses.is_dataclass(job) else {}
+    if not dataclasses.is_dataclass(job) or isinstance(job, type):
+        return {}
+    fields = {}
+    for field in dataclasses.fields(job):
+        value = getattr(job, field.name)
+        if field.name in ('fallback', 'back') and isinstance(value, (list, tuple)):
+            fields[field.name] = len(value)
+        elif dataclasses.is_dataclass(value):
+            fields[field.name] = job_fields(value)
+        else:
+            fields[field.name] = plain(value)
     if 'via' in fields:
         fields['via'] = [point[:3] for point in fields['via']]
-    if 'fallback' in fields:
-        fields['fallback'] = len(fields['fallback'])
     return fields
 
 
