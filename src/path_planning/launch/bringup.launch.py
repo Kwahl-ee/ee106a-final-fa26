@@ -6,6 +6,10 @@
 `recipe` is the name of an entry in config/recipes.yaml. `custom_recipe`, if
 given, is used instead.
 
+Every run is recorded in ~/bartender_runs/<date>_<time>/ by run_logger
+(record:=false to leave it out). Draw one with
+python3 scripts/plot_run.py ~/bartender_runs/<run>.
+
 To test the looking without picking anything up:
 
     ros2 launch path_planning bringup.launch.py stop_after:=sweep debug_image:=true
@@ -17,6 +21,7 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, EmitEvent, IncludeLaunchDescription,
                             RegisterEventHandler)
+from launch.conditions import IfCondition
 from launch.event_handlers import OnProcessExit
 from launch.events import Shutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -50,6 +55,12 @@ def generate_launch_description():
         'use_latest_tf', default_value='false',
         description='Vision node: use the newest transform instead of the one at the '
                     'image stamp (for when TF lookups fail with "extrapolation")')
+    record_arg = DeclareLaunchArgument(
+        'record', default_value='true',
+        description='Record the run (events, wrist path, debug images) with run_logger')
+    runs_folder_arg = DeclareLaunchArgument(
+        'runs_folder', default_value='~/bartender_runs',
+        description='run_logger makes a folder for each run in here')
     vision_params_arg = DeclareLaunchArgument(
         'vision_params',
         default_value=os.path.join(
@@ -149,6 +160,17 @@ def generate_launch_description():
         }],
     )
 
+    # Keeps what the planner and the vision node publish on /bartender/events,
+    # the wrist's path and the debug images, in a folder for this run
+    run_logger_node = Node(
+        package='path_planning',
+        executable='run_logger',
+        name='run_logger',
+        output='screen',
+        condition=IfCondition(LaunchConfiguration('record')),
+        parameters=[{'folder': LaunchConfiguration('runs_folder')}],
+    )
+
     # -------------------------
     # Global shutdown on any process exit
     # -------------------------
@@ -166,6 +188,8 @@ def generate_launch_description():
         debug_image_arg,
         use_latest_tf_arg,
         vision_params_arg,
+        record_arg,
+        runs_folder_arg,
 
         realsense_launch,
         moveit_launch,
@@ -173,6 +197,7 @@ def generate_launch_description():
         vision_node,
         execution_node,
         planner_node,
+        run_logger_node,
 
         # Global handler (keep at end)
         shutdown_on_any_exit,
