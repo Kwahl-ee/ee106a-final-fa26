@@ -107,8 +107,9 @@ LOOK_SEC = 1.0        # hold still this long at each end of the sweep
 # A sphere of this radius round the camera lens is fixed to the wrist in
 # MoveIt's planning scene, so nothing is planned that folds the arm onto the
 # camera or its mount, or puts them through the table. The camera fits in a
-# sphere 10 cm across.
-CAMERA_GUARD_RADIUS = 0.05
+# sphere 10 cm across; this one is 20 cm across, for a wider margin. Lower it
+# if moves near the table or the shaker are refused for the camera.
+CAMERA_GUARD_RADIUS = 0.10
 REFINE_HEIGHT = 0.40  # how high the camera is above the table for the closer look
 # The sweep can take more than one place for the same thing (two "shakers",
 # say). The best seen gets the closer look. If that turns out not to be it, or
