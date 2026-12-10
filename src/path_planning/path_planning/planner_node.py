@@ -107,6 +107,12 @@ SWEEP_EXTRA_HEIGHT = 0.10
 SWEEP_JOINT_SPEED = 0.40
 SWEEP_VIA_STEP = 0.05  # the line is held by passing through points this far apart, m
 LOOK_SEC = 1.0        # hold still this long at each end of the sweep
+# The empty gripper's move from one cup (or the end of the closer looks) to
+# above the next cup's lip: twice the executor's own max_joint_speed (0.8) and
+# max_joint_accel (2.0), so it takes about half as long. Lower both if it is
+# too fast. The executor caps them at its joint_speed_limit and joint_accel_limit.
+CUP_TO_CUP_SPEED = 1.6
+CUP_TO_CUP_ACCEL = 4.0
 # A sphere of this radius round the camera lens is fixed to the wrist in
 # MoveIt's planning scene, so nothing is planned that folds the arm onto the
 # camera or its mount, or puts them through the table. The camera fits in a
@@ -1257,7 +1263,8 @@ class Planner(Node):
         return [
             # pick it up
             Grip(open=True),
-            Move(*above, f'above the {side} lip of {name}', yaw=yaw, direct=True),
+            Move(*above, f'above the {side} lip of {name}', yaw=yaw, direct=True,
+                 speed=CUP_TO_CUP_SPEED, accel=CUP_TO_CUP_ACCEL),
             *line_moves(above, hold, f'the {side} lip of {name}', yaw=yaw),
             Grip(open=False),
             *line_moves(hold, lifted, f'lift {name}', yaw=yaw),
