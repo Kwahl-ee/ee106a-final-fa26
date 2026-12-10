@@ -19,7 +19,9 @@ ros2 launch path_planning bringup.launch.py recipe:=B   # terminal 2
 ```
 
 The full startup, what to expect in the logs and what to check before the
-first run are in the [planner README](src/path_planning/README.md).
+first run are in the [planner README](src/path_planning/README.md). Each run is
+recorded in `~/bartender_runs/`; `python3 scripts/plot_run.py <run folder>`
+draws it ([Run records](src/path_planning/README.md#run-records)).
 
 ## System overview
 
@@ -31,6 +33,7 @@ interface definitions. All under [src/](src/).
 | [vision](src/vision/) | `vision` | Sensing: finds the cups (by bead color) and the shaker in the camera images, in the base frame |
 | [path_planning](src/path_planning/) | `planner` | Planning: where the camera looks, then every pick, carry, pour and mix move for the recipe |
 | [execution](src/execution/) | `arm_executor` | Actuation: IK, MoveIt plans, trajectories, gripper |
+| [path_planning](src/path_planning/) | `run_logger` | Records each run (events, the wrist's path, debug images) for `scripts/plot_run.py` |
 | [cup_interfaces](src/cup_interfaces/) | | `FindCups` and `RefineCup` actions, between planner and vision |
 | [bartender_interfaces](src/bartender_interfaces/) | | `GoToPose` action, between planner and execution |
 
@@ -52,12 +55,14 @@ flowchart LR
     moveit([MoveIt move_group])
     ur([ur_robot_driver])
     grip([gripper driver])
+    logger([run_logger])
 
     img["/camera/camera/color/image_raw<br/>/camera/camera/color/camera_info"]
     depth["/camera/camera/aligned_depth_to_color/image_raw"]
     sweep["/sweep/image_raw"]
     js["/joint_states"]
     tf["/tf, /tf_static"]
+    events["/bartender/events"]
 
     look{{"/find_cups<br/>/refine_cup"}}
     goto{{"/bartender/goto_pose"}}
@@ -79,6 +84,10 @@ flowchart LR
     js --> plan
     ur --> tf --> vis
     tf --> plan
+    plan --> events
+    vis --> events
+    events --> logger
+    tf --> logger
 ```
 
 ### Run sequence
@@ -256,6 +265,23 @@ longer covers the holes inside a thing (they still count).
 5. Snapshots: `ros2 service call /vision/save_snapshot std_srvs/srv/Trigger`,
    copy the `.npz` off, `python3 scripts/check_reference_images.py
    <file>.npz --mode metal` gives what the node logged.
+
+### 6. Run records
+
+`run_logger` (started by the launch, `record:=false` to leave it out) writes
+each run to `~/bartender_runs/<date>_<time>/`: every planner job and move,
+what the vision node saw and answered, the wrist's path and, with
+`debug_image:=true`, the debug images. `scripts/plot_run.py` draws it from
+above and over time. Only tried on a simulated run.
+
+1. `colcon build` (new executable), then any run, e.g.
+   `ros2 launch path_planning bringup.launch.py stop_after:=refine debug_image:=true`.
+2. Expect `Recording this run in ~/bartender_runs/...` at startup.
+3. `pip install matplotlib`, then
+   `python3 scripts/plot_run.py ~/bartender_runs/$(ls -t ~/bartender_runs | head -1)`.
+4. Open `run.png` in that folder: the detections sit where the cups are,
+   the wrist path is what the arm did. `summary.txt` lists the jobs in order.
+   What each file holds: [Run records](src/path_planning/README.md#run-records).
 
 ## Open issues
 

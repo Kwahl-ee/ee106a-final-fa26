@@ -65,6 +65,7 @@ the [cup_interfaces README](../cup_interfaces/README.md).
 | `/vision/clear_detections` | service | serves | `std_srvs/Trigger`: forget the sweep so far, and the table height |
 | `/vision/save_snapshot` | service | serves | `std_srvs/Trigger`: save the next usable image, depth and camera pose to `snapshot_dir` (`/tmp`) as `.npz` |
 | `/vision/debug_image` | topic | out | detections drawn on the image, when `debug_image` is true |
+| `/bartender/events` | topic | out | `std_msgs/String`: what was seen in each image, the table height, each answer, for `run_logger` (see the [planner README](../path_planning/README.md#run-records)) |
 
 ## How it finds things
 

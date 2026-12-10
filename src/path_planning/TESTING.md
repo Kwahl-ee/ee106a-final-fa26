@@ -26,6 +26,22 @@ ros2 run rqt_image_view rqt_image_view /vision/debug_image
 In the launch terminal the planner's lines start with `[planner`, the vision
 node's with `[vision_node`, the executor's with `[arm_executor`.
 
+## Every stage: the run record
+
+New: `run_logger` writes each run to `~/bartender_runs/<date>_<time>/`. It
+is a new executable, so build `path_planning` again after the pull (the full
+`colcon build` above does). Run any stage with `debug_image:=true`, then:
+
+```bash
+ls -t ~/bartender_runs | head -1                    # the last run
+python3 scripts/plot_run.py ~/bartender_runs/<run>  # pip install matplotlib first
+```
+
+| New | Expect | If not |
+| --- | --- | --- |
+| Recording | `Recording this run in ...` at startup; `Recorded N events and M images so far` every 30 s; the folder has `events.jsonl`, `wrist.csv` and `images/` | `Cannot record this run in ...`: the folder cannot be written, set `runs_folder:=`. The run goes on unrecorded. No `wrist.csv` rows: the TF from `base_link` to `wrist_3_link` is missing |
+| Plot | `run.png`: the dots where the vision node saw things sit on the real cups; the wrist path follows what the arm did; `summary.txt` lists the jobs in order | dots off the real cups: the camera transform or the table height is off |
+
 ## Stage 1: the sweep
 
 ```bash

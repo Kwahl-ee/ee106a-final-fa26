@@ -87,7 +87,8 @@ ros2 launch path_planning bringup.launch.py custom_recipe:="{red: 0.5, blue: 0.2
 
 The launch file starts the RealSense, MoveIt with RViz, the wrist-to-camera
 transform, the vision node, `arm_executor` and `planner`. If any of them
-exits, the whole launch shuts down.
+exits, the whole launch shuts down. It also starts `run_logger`, which records
+the run: see [Run records](#run-records).
 
 **7. What you should see.** The planner logs `Waiting for ...` until MoveIt,
 `/joint_states`, `arm_executor`, the camera's `camera_info` and the camera
@@ -156,6 +157,61 @@ ros2 launch path_planning bringup.launch.py stop_after:=refine debug_image:=true
   [execution README](../execution/README.md) if it starts closed, or to run
   `arm_executor` on its own.
 
+## Run records
+
+`bringup.launch.py` starts `run_logger` with the rest (`record:=false` to
+leave it out). It writes each run into a folder of its own,
+`~/bartender_runs/<date>_<time>/` (`runs_folder:=<dir>` for another place):
+
+| File | What is in it |
+| --- | --- |
+| `events.jsonl` | one JSON object per line: every job as it starts, every move done or failed, each image the vision node used and what it saw in it, what `/find_cups` and `/refine_cup` answered, each pour's tilt and hold |
+| `wrist.csv` | `wrist_3_link` and the camera lens in `base_link`, 10 times a second while the arm moves (`t, x, y, z, qx, qy, qz, qw, camera_x, camera_y, camera_z, gripper`) |
+| `images/` | `/vision/debug_image`, at most one a second. Only with `debug_image:=true` |
+
+To see a run, copy the folder to any computer with Python (no ROS needed):
+
+```bash
+pip install matplotlib
+python3 scripts/plot_run.py ~/bartender_runs/<run>          # --show to open a window too
+```
+
+It prints a timeline (each job, move, find, closer look and pour, with the
+time since the start) and writes it to `summary.txt`, and draws `run.png`:
+
+- **From above:** the search area and the robot base; every detection of the
+  sweep and the closer looks as a small dot in its label's color; the rough
+  places from `/find_cups` as open circles; the refined places as filled
+  circles the size of the thing, with the bead depth; the wrist's path, thick
+  orange while the gripper is closed; the camera's path dashed; each move's
+  goal as `x` and a failed move as a red `X`.
+- **Below:** the wrist's and the camera's height over time, shaded while the
+  gripper is closed, with the table and the top of the shaker.
+
+Every event line has `t` (Unix time), `source` (`planner` or `vision`) and
+`kind`:
+
+| Source | Kind | When | Fields |
+| --- | --- | --- | --- |
+| planner | `start` | ready to go | `recipe_name`, `recipe`, `stop_after`, `table_center`, `table_size`, `sweep_margin`, `table_z`, `camera_mount`, `sizes` |
+| planner | `job` | each job as it starts | `job` (`Move`, `Grip`, `Pour`, ...), `left` (jobs after it), the job's fields (a `Move`'s `via` as positions, its `fallback` as a count) |
+| planner | `moved`, `move_failed` | a move ends | `label`; failed: `why`, `then` (`fallback`, `skip` or `give up`) |
+| planner | `found`, `to_look_at` | `/find_cups` answered | `places`, `labels`, `table_z`; then `first` (one place per label) and `backups` |
+| planner | `refined` | `/refine_cup` answered | `rough`, `expected`, `found`, `label`, `position`, `bead_height` |
+| planner | `pour` | a pour is planned | `color`, `amount`, `bead_height`, `carry_tilt_deg`, `tilt_deg`, `hold_sec`, `first_out_deg` |
+| planner | `no_path` | a pick, mix or lid cannot be planned | `what`, `why`, `then` |
+| planner | `gave_up`, `done` | the run ends | `gave_up`: `reason` |
+| vision | `seen` | each image used | `phase` (`sweep` or `refine`), `camera` (position), `things` (`label, x, y, bead_height`) |
+| vision | `table` | the table height is measured | `z`, `images` |
+| vision | `find`, `refine` | each answer | what was kept, a second choice or off the table; the label, position and bead height |
+
+Both nodes publish on `/bartender/events` (`std_msgs/String`, latched: the
+last 1000 reach a logger that starts late). The file formats and the
+encoding are in [run_events.py](path_planning/run_events.py), which needs no
+ROS: `read_run(folder)` gives the events and the wrist rows to any script.
+The launch stops every node when the planner is done, so the last event or
+two of a run may be missing.
+
 ## Interfaces
 
 | Name | Kind | Direction | Contents |
@@ -163,6 +219,7 @@ ros2 launch path_planning bringup.launch.py stop_after:=refine debug_image:=true
 | `/camera/camera/color/image_raw` | topic | in | camera images |
 | `/camera/camera/color/camera_info` | topic | in | camera intrinsics, used to size the sweep |
 | `/sweep/image_raw` | topic | out | the camera images, unchanged, from the start of the sweep to the last closer look |
+| `/bartender/events` | topic | out | `std_msgs/String`, one JSON event per message, for `run_logger` ([Run records](#run-records)) |
 | `/find_cups` | action | calls | `cup_interfaces/FindCups`: sent when the sweep is over; the result is the rough position of everything on the table, and the measured height of the table |
 | `/refine_cup` | action | calls | `cup_interfaces/RefineCup`: sent each time the camera has stopped above one rough position; the result is a label (a color, or `shaker`) and the exact position |
 | `/bartender/goto_pose` | action | calls | `bartender_interfaces/GoToPose`: a `PoseStamped` for `wrist_3_link` in `base_link`, done once the arm is within 1 cm |
@@ -364,6 +421,8 @@ not part of that check.
 
 ## Incomplete
 
+- `run_logger` and the events have only run on a simulated run, not on the
+  robot. See [TESTING.md](TESTING.md).
 - See [Before the first run](#before-the-first-run): the shaker, colors,
   measurements and the pour table.
 - Pouring is open loop: nothing measures how much came out.
