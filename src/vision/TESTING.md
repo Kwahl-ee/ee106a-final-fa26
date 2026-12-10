@@ -1,173 +1,92 @@
-# Testing the vision node by hand
+# What to test in the vision node (branch `swirl-pour-model`)
 
-Bring up the vision node without the planner, ask it where the cups are from
-the terminal, and move the arm to them with `arm_executor`.
+Only the vision changes that have not run on the real camera yet. The whole
+robot run, in stages, is in
+[path_planning/TESTING.md](../path_planning/TESTING.md): stages 1 and 2 there
+cover the sweep and the bead level. This page is for trying the new shaker
+and lid detection without the planner.
 
-These commands follow from the code and the launch files. They have not been
-run on a lab computer yet.
+## 1. Saved images, no robot
 
-Do not use `bringup.launch.py` for this: it starts the planner, which runs the
-sweep and the recipe by itself.
-
-To test the vision node together with the planner's sweep and closer looks,
-without picking anything up, see
-[Testing the looking only](../path_planning/README.md#testing-the-looking-only)
-in the planner README. The rest of this page is for the vision node on its own.
-
-## The short way
-
-[scripts/vision_test.sh](../../scripts/vision_test.sh) does steps 5 and 2 below,
-with color (HSV) detection only: no depth image is needed.
+Save an image of the empty table and one with the things on it, from the same
+camera position (the arm must not move in between), then:
 
 ```bash
-# after terminals 1 to 4 of the bring-up below
-scripts/vision_test.sh node     # terminal 5: the vision node, leave it running
-
-# terminal 6: point the camera down (step 1 below), then
-scripts/vision_test.sh find
+ros2 run vision metal_check scene.npz --empty empty_table.npz
 ```
 
-`find` prints each thing's position and color, and a ready-to-paste
-`goto_pose` command that puts the gripper above it. `LOOK_SEC=5` looks for
-longer; `HOVER=0.405` sets how far above the table the printed move puts
-`wrist_3_link` (default 0.36). It also prints the height of the table top,
-measured from the depth images while it looked, and the printed moves are
-above that height.
+Each can be a picture file or a snapshot from the node (below). It prints one line per blob, best score first, and saves `scene_metal.png` next to the scene:
 
-The script starts the node with `shaker_mode:=leftover` and
-`use_latest_tf:=true`.
-The second is for the warning `No base_link -> camera_color_optical_frame for
-this image: ... extrapolation ...`: it means the camera's clock and the arm's
-clock disagree, so TF has nothing at the image's time stamp. With
-`use_latest_tf` the node uses the newest transform instead, which is right as
-long as the arm is still.
+```
+1. at (900, 300), 162 px across: S 0.01 sdV 0.30 hi 0.02 dark 1.00 score 1.65 -> shaker
+2. at (1100, 550), 112 px across: S 0.02 sdV 0.14 hi 0.10 dark 0.00 score 1.57 -> lid
+3. at (300, 300), 141 px across: S 0.80 sdV 0.01 hi 0.00 dark 0.00 score 0.22 -> not metal
+```
 
-## Bring-up
+| Check | Expect | If not |
+| --- | --- | --- |
+| The shaker and the lid are each one blob | one circle each on `scene_metal.png` | split in pieces or missing: `--threshold` lower (default 30) |
+| They outscore every cup by a clear margin | cups near 0.2, metal over 1 in the made-up scene | change `METAL_WEIGHTS` in `detection.py`: the order is (1 − S), spread of V, highlights, no depth |
+| `dark` tells them apart | near 1 for the open shaker, near 0 for the lid | `opening_dark_v` (70) and `opening_dark_share` (0.3) in the yaml |
 
-One terminal each, all sourced (`source install/setup.bash`).
+Without `--empty` it uses the table's color instead, as the node does when it
+has no depth. A gray shaker is the table's hue and will be missing: that is
+the case the depth image is for.
+
+To get the two images from the running node (bring-up below), with the camera
+pointing down:
 
 ```bash
-# 0. once
-colcon build && source install/setup.bash
+# saves /tmp/vision_snapshot_HHMMSS.npz; the vision node logs the name
+ros2 service call /vision/save_snapshot std_srvs/srv/Trigger
+```
 
-# 1. arm
+## 2. The node on its own
+
+One terminal each, all sourced (`source install/setup.bash`). Do not use
+`bringup.launch.py` here: it starts the planner.
+
+```bash
 ros2 run ur7e_utils enable_comms
-
-# 2. MoveIt + arm_executor (wait for "arm_executor ready")
-ros2 launch execution arm_executor.launch.py
-
-# 3. camera
+ros2 launch execution arm_executor.launch.py          # wait for "arm_executor ready"
 ros2 launch realsense2_camera rs_launch.py publish_tf:=false align_depth.enable:=true
-
-# 4. camera position on the wrist
 ros2 run tf2_ros static_transform_publisher --x -0.025 --y 0.13 --z 0.0 \
     --frame-id wrist_3_link --child-frame-id camera_color_optical_frame
-
-# 5. vision node, reading the camera directly (the planner normally relays the images)
 ros2 run vision vision_node --ros-args \
     --params-file $(ros2 pkg prefix vision)/share/vision/config/vision_params.yaml \
     -r /sweep/image_raw:=/camera/camera/color/image_raw \
-    -p debug_image:=true
-```
-
-The shaker is found without the depth image by default (`shaker_mode:
-leftover`, see the [README](README.md)). Add `-p shaker_mode:=depth` to use
-depth instead.
-
-## Test
-
-In a sixth terminal. Every `goto_pose` goal moves the arm: keep a hand on the
-emergency stop.
-
-### 1. Point the camera straight down over the middle of the table
-
-```bash
-ros2 action send_goal /bartender/goto_pose bartender_interfaces/action/GoToPose \
-  "{pose: {header: {frame_id: base_link}, pose: {position: {x: -0.025, y: 0.42, z: 0.51}, orientation: {x: 0.0, y: 1.0, z: 0.0, w: 0.0}}}}"
-```
-
-This puts the camera 0.51 m above (0, 0.55). From there it sees roughly
-±0.27 m in x and ±0.15 m in y around that point at the height of the cup lips.
-A cup cut off by the image edge is ignored, so keep the cups well inside that.
-
-### 2. Ask for the positions
-
-Wait about 2 s after the arm stops, then:
-
-```bash
-ros2 action send_goal /find_cups cup_interfaces/action/FindCups "{}"
-```
-
-- The result is a list of `{x, y, z}` in `base_link`, in meters. There are no
-  labels in it and `z` is always 0.
-- `table_z` is the height of the table top, and `table_measured` says whether
-  it was measured from the depth images (true) or is just the parameter.
-- The labels are in the vision node's own terminal:
-  `(-0.250, 0.450) seen 11 times as {'red': 11}`.
-- Each call returns what was seen since the previous call, so wait a second or
-  two between calls.
-
-### 3. Move above one of them
-
-Replace `X` and `Y` with a returned position:
-
-```bash
-ros2 action send_goal /bartender/goto_pose bartender_interfaces/action/GoToPose \
-  "{pose: {header: {frame_id: base_link}, pose: {position: {x: X, y: Y, z: 0.36}, orientation: {x: 0.0, y: 1.0, z: 0.0, w: 0.0}}}}"
-```
-
-`z: 0.36` puts the fingertips 10 cm above a cup lip if the table top is at
-z = 0: 0.12 m cup + 0.14 m gripper + 0.10 m clearance. Add the table height
-from the `/find_cups` result (`table_z`) if it is not 0. Use `0.405` for the
-shaker (0.165 m tall). These are the placeholder heights, so check them
-against the real cup before going lower.
-
-To open and close the gripper:
-
-```bash
-ros2 service call /bartender/close_gripper std_srvs/srv/Trigger
-ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
-```
-
-### 4. Optional: the closer look
-
-This gives the label and the exact position of one thing. Put the camera (not
-the wrist) above it, 0.40 m up. The camera is 0.025 m in x and 0.13 m in y from
-the wrist, so send the wrist to (X − 0.025, Y − 0.13, 0.40):
-
-```bash
-ros2 action send_goal /bartender/goto_pose bartender_interfaces/action/GoToPose \
-  "{pose: {header: {frame_id: base_link}, pose: {position: {x: X_MINUS_0.025, y: Y_MINUS_0.13, z: 0.40}, orientation: {x: 0.0, y: 1.0, z: 0.0, w: 0.0}}}}"
-```
-
-Then, with the rough position from step 2:
-
-```bash
-ros2 action send_goal /refine_cup cup_interfaces/action/RefineCup "{rough: {x: X, y: Y, z: 0.0}}"
-```
-
-The result has `found`, `label` (a color, or `shaker`) and `position`.
-
-## If nothing comes back
-
-See what it detects:
-
-```bash
+    -p debug_image:=true -p shaker_mode:=metal -p use_latest_tf:=true
 ros2 run rqt_image_view rqt_image_view /vision/debug_image
 ```
 
-Read the vision node's status line, printed every few seconds:
-`N images in, M used, skipped {'tilted': .., 'moving': .., 'no tf': ..}`.
+Point the camera straight down over the middle of the table (this moves the arm):
 
-| It says | The problem is |
+```bash
+ros2 action send_goal /bartender/goto_pose bartender_interfaces/action/GoToPose \
+  "{pose: {header: {frame_id: base_link}, pose: {position: {x: -0.025, y: 0.42, z: 0.335}, orientation: {x: 0.0, y: 1.0, z: 0.0, w: 0.0}}}}"
+```
+
+`z: 0.335` is 0.51 m above a table top at z = −0.175.
+
+| Check | Expect | If not |
+| --- | --- | --- |
+| Things | a magenta circle on every cup, the shaker and the lid | none on the shaker or lid: `No depth image to go with this color image` in the log means the aligned depth is not arriving |
+| Numbers | under each thing with no beads: `S .. sdV .. hi .. nodepth .. dark .. score ..` | |
+| Labels | `shaker` on the open shaker, `lid` on the lid | tune as in part 1. `metal_min_score` is 0, so nothing is dropped yet: set it between the cups' scores and the metal's once you have read them |
+
+Then ask what it saw, and for a closer look at one place (X, Y from the
+first answer):
+
+```bash
+ros2 action send_goal /find_cups cup_interfaces/action/FindCups "{}"
+ros2 action send_goal /refine_cup cup_interfaces/action/RefineCup "{rough: {x: X, y: Y, z: 0.0}}"
+```
+
+| Check | Expect |
 | --- | --- |
-| nothing, or `0 images in` | the camera (terminal 3) or the remap in terminal 5 |
-| `no tf` goes up | the arm (terminal 1), the camera transform (terminal 4), or the clocks: add `-p use_latest_tf:=true` |
-| `No depth image to go with this color image` | `shaker_mode` is `depth`: drop that option, or check `align_depth.enable:=true` in terminal 3 |
-| cups are found but not the shaker | look at the debug image: every thing gets a magenta circle marked `beads` or `no beads`. No circle on the shaker means the `things` range does not separate it from the table, or it touches a cup or the image edge |
-| `tilted` goes up | the camera is not within 8° of straight down |
-| `moving` goes up | the arm has not stopped |
-| images are used but nothing is found | the HSV ranges or the cup position in the image: look at the debug image |
+| `/find_cups` result | `positions` best seen first with `labels` the same length; a `lid` and a `shaker` among them |
+| `/refine_cup` on a cup | `label` its color and `bead_height` in meters; the node logs `beads N cm deep, their top M cm across`. Compare with a ruler |
+| `/refine_cup` on the shaker or lid | `label` `shaker` or `lid`, `bead_height` NaN, and a log line `thing with no beads, taken for ...` with the numbers |
 
 Start again from nothing:
 

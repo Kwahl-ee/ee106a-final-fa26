@@ -46,8 +46,8 @@ ros2 action send_goal /refine_cup cup_interfaces/action/RefineCup \
 
 `rqt_image_view /vision/debug_image` shows each detection drawn on the image.
 
-[TESTING.md](TESTING.md) has the full walk-through: these steps, moving the arm
-above the cups it reports, and what to check when nothing comes back.
+[TESTING.md](TESTING.md) lists what has not been tried on the real camera yet
+and what to run to try it.
 
 ## Interfaces
 
@@ -129,7 +129,7 @@ dark 1.00 score 1.65`). To try it on saved images without the robot, as the
 snapshots from `/vision/save_snapshot`:
 
 ```bash
-ros2 run vision metal_check scene.png --empty empty_table.png   # differs from the empty table
+ros2 run vision metal_check scene.npz --empty empty_table.npz   # differs from the empty table
 ros2 run vision metal_check scene.png                           # not the table's color
 ```
 

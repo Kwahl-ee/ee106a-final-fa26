@@ -98,6 +98,11 @@ each color in the recipe its moves and `Pouring 0.56 of red: tipping N degrees
 for S s`, then `Mixing: 4 circles of 4 cm in one move`. It ends with
 `No jobs left, shutting down.`
 
+### Testing
+
+What has not run on the robot yet, and what to run to try it, stage by stage:
+[TESTING.md](TESTING.md).
+
 ### Testing the looking only
 
 `stop_after` ends the run before anything is picked up. The arm still moves:
