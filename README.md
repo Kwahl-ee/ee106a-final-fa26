@@ -236,16 +236,6 @@ The open shaker is dark inside (V under `opening_dark_v`, now 120, over
    [Stage 5 of the planner tests](src/path_planning/TESTING.md) for putting
    the lid on.
 
-### 5. Camera guard 10 cm radius (planner)
-
-`CAMERA_GUARD_RADIUS` went from 0.05 to 0.10.
-
-1. `ros2 launch path_planning bringup.launch.py stop_after:=refine`
-2. Expect `Guarding the camera: a sphere of 20 cm across` and the same moves
-   as before. Then one small pour, `custom_recipe:="{red: 0.25}"`.
-3. A `Cannot reach` that was not there before means the bigger sphere
-   refuses a low move (gripping a cup or the shaker): note which one.
-
 ## Open issues
 
 - Colors: only red, green and blue have tuned HSV ranges. The recipes also use
