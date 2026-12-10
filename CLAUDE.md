@@ -19,6 +19,8 @@ Instructions and context for Claude Code in this repository.
 - Never add Claude as a co-author or attribution (no `Co-Authored-By: Claude` trailers, no "Generated with Claude Code" lines) in commits or PRs
 - Commit and push only when asked. A force-push needs its own yes.
 - Code and docs go in separate commits (`feat:`/`fix:` then `docs:`).
+- Never commit colcon output (`build/`, `install/`, `log/`). It is in
+  `.gitignore`; stage files by name rather than `git add -A` / `git add .`.
 
 ### Shell & System Environment
 - Preferred shell: bash (change to zsh/powershell if needed).
@@ -46,8 +48,9 @@ mixes. Team: Elise, Nathan, Kevin, Jonathan.
 
 ### Where code runs
 
-- **This laptop has no ROS.** Do not try `colcon build`, `ros2 ...` or to
-  import `rclpy` here. Code is written here, pushed, and pulled on a lab
+- **Only the lab computer has ROS.** Nathan's laptop and Claude Code cloud
+  sessions do not. Do not try `colcon build`, `ros2 ...` or to import `rclpy`
+  anywhere else. Code is written here, pushed, and pulled on a lab
   computer (ROS 2 Humble, Python 3.10, inside a distrobox, no venv), where it
   is built and run on the real arm. The user reports back logs and what the
   arm did.
@@ -74,7 +77,23 @@ mixes. Team: Elise, Nathan, Kevin, Jonathan.
 
   `stop_after:=sweep` or `stop_after:=refine` ends the run before anything is
   picked up. `debug_image:=true` publishes `/vision/debug_image`.
-- Reference code from the course labs is on this laptop in
+- Style checks: each package has the ament `test_flake8`, `test_pep257` and
+  `test_copyright` tests. On the lab machine:
+
+  ```bash
+  colcon test --packages-select path_planning && colcon test-result --verbose
+  ```
+
+  Off the lab machine, plain flake8 is a close stand-in for `ament_flake8`
+  (`pip install flake8` first):
+
+  ```bash
+  python3 -m flake8 --max-line-length=99 --exclude=test src
+  ```
+
+  There are existing warnings; don't add new ones in files you touch.
+- Reference code from the course labs is on Nathan's laptop only (not in a
+  cloud session) in
   `/home/nathan/Projects/classes/eecs-106a-student-labs` (lab5 planning and
   IK, lab7 wrist camera transform) and homework in
   `/home/nathan/Projects/classes/eecs106a-fa26`.
