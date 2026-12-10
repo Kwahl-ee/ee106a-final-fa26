@@ -49,6 +49,21 @@ vision:
     # A thing wider than this (m, at the height of a cup's lip) is several
     # things run together or the table's edge, and is dropped. 0 = no limit.
     max_thing_diameter: 0.14
+
+    # 'leftover' only: the spoon standing on the table on its disc, bowl up.
+    # A small thing with no beads, compact from above (fill of its circle at
+    # least spoon_min_fill), not dark in the middle (the open shaker is: V
+    # under shaker_dark_v over shaker_dark_share of it), at most
+    # spoon_max_diameter across at the spoon's top. Reported as 'spoon', at the
+    # top. spoon_height must match the planner's SPOON_LENGTH. 0 = never look.
+    # From the phone photos; shaker_dark_v is the open shaker's inside brought
+    # to the RealSense (see the README's "Reference photos").
+    spoon_height: 0.25           # table to the top of the standing spoon. MEASURE
+    spoon_max_diameter: 0.05     # across the bowl seen from above, with slack. MEASURE
+    min_spoon_area: 800          # pixels
+    spoon_min_fill: 0.5
+    shaker_dark_v: 120
+    shaker_dark_share: 0.6
     depth_topic: /camera/camera/aligned_depth_to_color/image_raw
     max_depth_lag_sec: 0.1       # depth must be this close in time to the color image
     # Where things can be: the planner's search area (its TABLE_CENTER and

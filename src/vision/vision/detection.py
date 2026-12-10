@@ -38,6 +38,7 @@ DEFAULT_RANGES = {
 }
 
 SHAKER_LABEL = 'shaker'
+SPOON_LABEL = 'spoon'  # the spoon standing on the table on its disc, bowl up ('leftover' only)
 
 # For shaker_mode 'leftover': what separates the things on the table from the
 # table. H 0-31 with any S and V is the table (from an hsv_tuner run), and
@@ -173,6 +174,13 @@ def round_blobs(mask, min_area):
         blobs.append((float(u), float(v), 2.0 * radius, area,
                       float(area / (math.pi * radius * radius)), inside))
     return blobs
+
+
+def disc_mask(shape, u, v, diameter):
+    """Return the boolean image that is true inside the circle at (u, v)."""
+    mask = np.zeros(shape[:2], dtype=np.uint8)
+    cv2.circle(mask, (int(round(u)), int(round(v))), max(1, int(diameter / 2.0)), 255, -1)
+    return mask > 0
 
 
 # A bead blob is measured by the circle its outline lies on only if at least
@@ -629,6 +637,15 @@ class Detector:
     max_thing_diameter: a thing wider than this (meters, measured at the
     height of a cup's lip) is not a cup or the shaker but things run
     together, or the edge of the table, and is left out. 0 turns this off.
+
+    The spoon, 'leftover' only, if spoon_height (table to the top of the
+    spoon standing on its disc) is over 0: a thing with no beads, at least
+    min_spoon_area pixels, filling at least spoon_min_fill of its circle (seen
+    from above, the bowl over the disc is compact; specks and bits of edge
+    are not), whose middle is not dark (the open shaker's is: V under
+    shaker_dark_v over shaker_dark_share of it) and which is at most
+    spoon_max_diameter across when taken to be at the spoon's top. It is
+    placed at that height.
     """
 
     def __init__(self, ranges, table_z=0.0, cup_height=0.12, shaker_height=0.165,
@@ -637,7 +654,15 @@ class Detector:
                  shaker_mode='depth', shaker_diameter=0.0, table_box=None,
                  min_thing_area=5000, bead_size_slack=0.15, cut_to_table=True,
                  table_min_share=0.2, thing_texture=14.0, texture_window=9,
-                 empty_cup_share=0.35, max_thing_diameter=0.14):
+                 empty_cup_share=0.35, max_thing_diameter=0.14, spoon_height=0.25,
+                 spoon_max_diameter=0.05, min_spoon_area=800, spoon_min_fill=0.5,
+                 shaker_dark_v=120, shaker_dark_share=0.6):
+        self.spoon_min_fill = spoon_min_fill
+        self.spoon_height = spoon_height
+        self.spoon_max_diameter = spoon_max_diameter
+        self.min_spoon_area = min_spoon_area
+        self.shaker_dark_v = shaker_dark_v
+        self.shaker_dark_share = shaker_dark_share
         self.max_thing_diameter = max_thing_diameter
         self.cut_to_table = cut_to_table
         self.table_min_share = table_min_share
@@ -666,7 +691,9 @@ class Detector:
         self.bead_open_px = bead_open_px
 
     def top_z(self, label):
-        """Height of the middle of the top of a thing: the lip of a cup or the shaker's mouth."""
+        """Height of the middle of the top of a thing: cup lip, shaker mouth, spoon top."""
+        if label == SPOON_LABEL:
+            return self.table_z + self.spoon_height
         return self.table_z + (self.shaker_height if label == SHAKER_LABEL else self.cup_height)
 
     def shaker_heights(self):
@@ -782,7 +809,20 @@ class Detector:
             debug[mask > 0] = (tint * 0.5 + np.array((127, 0, 127))).astype(debug.dtype)
         found = []
         cup_colored = raw_mask(hsv, self.cup_range) > 0
-        for u, v, diameter, area, _, inside in round_blobs(mask, self.min_thing_area):
+        smallest = self.min_thing_area
+        if self.spoon_height > 0.0:
+            smallest = min(smallest, self.min_spoon_area)
+        for u, v, diameter, area, fill, inside in round_blobs(mask, smallest):
+            label = SHAKER_LABEL
+            if self.spoon_height > 0.0:
+                dark = float((hsv[..., 2][disc_mask(hsv.shape, u, v, diameter / 2.0)]
+                              < self.shaker_dark_v).mean())
+                if fill >= self.spoon_min_fill and dark < self.shaker_dark_share and self.meters(
+                        u, v, diameter, self.top_z(SPOON_LABEL), intrinsics, width, height,
+                        pose) <= self.spoon_max_diameter:
+                    label = SPOON_LABEL
+            if label != SPOON_LABEL and area < self.min_thing_area:
+                continue
             has_beads = any(math.hypot(cup[5] - u, cup[6] - v) < diameter / 2.0 for cup in cups)
             empty_cup = not has_beads and \
                 float(cup_colored[inside].mean()) >= self.empty_cup_share
@@ -795,17 +835,18 @@ class Detector:
                 corner = (max(int(u - diameter / 2), 0), max(int(v - diameter / 2) - 10, 30))
                 text = ('too wide' if wide else 'beads' if has_beads
                         else 'empty cup' if empty_cup else 'no beads')
+                if label == SPOON_LABEL and not (wide or has_beads or empty_cup):
+                    text = f'small, fill {fill:.2f}'
                 cv2.putText(debug, text, corner, cv2.FONT_HERSHEY_SIMPLEX, 1.0,
                             (255, 0, 255), 2)
             if has_beads or empty_cup or wide:
                 continue
-            point = pixel_to_plane(u, v, intrinsics, width, height,
-                                   self.top_z(SHAKER_LABEL), pose)
+            point = pixel_to_plane(u, v, intrinsics, width, height, self.top_z(label), pose)
             if point is None:
                 continue
-            found.append((SHAKER_LABEL, float(point[0]), float(point[1]), float(area),
+            found.append((label, float(point[0]), float(point[1]), float(area),
                           float('nan'), float(u), float(v)))
-            draw_detection(debug, SHAKER_LABEL, u, v, diameter, point)
+            draw_detection(debug, label, u, v, diameter, point)
         return found
 
     def on_table(self, u, v):

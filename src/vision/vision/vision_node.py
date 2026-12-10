@@ -58,7 +58,8 @@ from sensor_msgs.msg import CameraInfo, Image
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from vision.detection import DEFAULT_RANGES, SHAKER_LABEL, Detector, cluster, table_plane
+from vision.detection import (DEFAULT_RANGES, SHAKER_LABEL, SPOON_LABEL, Detector, cluster,
+                              table_plane)
 
 BASE_FRAME = 'base_link'
 SWEEP_IMAGE_TOPIC = '/sweep/image_raw'
@@ -128,14 +129,17 @@ def thing_label(labels):
     Beads of a color are something we saw; "shaker" can just mean no beads
     were seen there in that image. So the group is a cup of its most-seen
     color if that color is in at least BEADS_SHARE of its detections, and the
-    shaker only if not.
+    shaker only if not. A thing with no beads is the shaker or the spoon
+    standing on the table: whichever it was taken for more often.
     """
-    colors = {label: n for label, n in labels.items() if label != SHAKER_LABEL}
+    no_beads = {label: n for label, n in labels.items() if label in (SHAKER_LABEL, SPOON_LABEL)}
+    colors = {label: n for label, n in labels.items() if label not in no_beads}
+    other = max(no_beads, key=no_beads.get) if no_beads else SHAKER_LABEL
     if not colors:
-        return SHAKER_LABEL
+        return other
     color = max(colors, key=colors.get)
-    if SHAKER_LABEL in labels and colors[color] < BEADS_SHARE * sum(labels.values()):
-        return SHAKER_LABEL
+    if no_beads and colors[color] < BEADS_SHARE * sum(labels.values()):
+        return other
     return color
 
 
@@ -272,6 +276,13 @@ class VisionNode(Node):
         texture_window = int(self.declare_parameter('texture_window', 9).value)
         empty_cup_share = float(self.declare_parameter('empty_cup_share', 0.35).value)
         max_thing_diameter = float(self.declare_parameter('max_thing_diameter', 0.14).value)
+        # 'leftover': the spoon standing on the table, see Detector. 0 = never look for it
+        spoon_height = float(self.declare_parameter('spoon_height', 0.25).value)
+        spoon_max_diameter = float(self.declare_parameter('spoon_max_diameter', 0.05).value)
+        min_spoon_area = int(self.declare_parameter('min_spoon_area', 800).value)
+        spoon_min_fill = float(self.declare_parameter('spoon_min_fill', 0.5).value)
+        shaker_dark_v = int(self.declare_parameter('shaker_dark_v', 120).value)
+        shaker_dark_share = float(self.declare_parameter('shaker_dark_share', 0.6).value)
         # Measure the table height from the depth images of the sweep, instead
         # of trusting table_z. Needs the camera launched with
         # align_depth.enable:=true; without depth images table_z is used.
@@ -351,7 +362,10 @@ class VisionNode(Node):
             min_thing_area=min_thing_area, bead_size_slack=bead_size_slack,
             cut_to_table=cut_to_table, table_min_share=table_min_share,
             thing_texture=thing_texture, texture_window=texture_window,
-            empty_cup_share=empty_cup_share, max_thing_diameter=max_thing_diameter)
+            empty_cup_share=empty_cup_share, max_thing_diameter=max_thing_diameter,
+            spoon_height=spoon_height, spoon_max_diameter=spoon_max_diameter,
+            min_spoon_area=min_spoon_area, spoon_min_fill=spoon_min_fill,
+            shaker_dark_v=shaker_dark_v, shaker_dark_share=shaker_dark_share)
 
         self.bridge = CvBridge()
         self.lock = threading.Lock()

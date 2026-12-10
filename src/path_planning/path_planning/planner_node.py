@@ -104,7 +104,7 @@ LOOK_SEC = 1.0        # hold still this long at each end of the sweep
 # A sphere of this radius round the camera lens is fixed to the wrist in
 # MoveIt's planning scene, so nothing is planned that folds the arm onto the
 # camera or its mount, or puts them through the table.
-CAMERA_GUARD_RADIUS = 0.05
+CAMERA_GUARD_RADIUS = 0.10
 REFINE_HEIGHT = 0.40  # how high the camera is above the table for the closer look
 # The sweep can take more than one place for the same thing (two "shakers",
 # say). The best seen gets the closer look. If that turns out not to be it, or
@@ -206,6 +206,31 @@ STIR_LIFT = 0.10          # and goes straight up this far after letting the spoo
 # The executor caps them at its joint_speed_limit and joint_accel_limit.
 MIX_SPEED = 1.0
 MIX_ACCEL = 3.0
+
+# ---------------------------------------------------------------------------
+# The spoon standing on the table, on its flat disc with the bowl up. If the
+# vision node finds it there, mixing starts by putting it in the shaker bowl
+# first: the level gripper, camera on top, closes on the stem low down, lifts
+# the spoon high above everything and turns it end over end there (the camera
+# swings underneath), carries it over the shaker and lets it drop in. With the
+# hand empty the camera is turned back on top, and the stirring above catches
+# the spoon's handle sticking out of the shaker. So the camera is never under
+# the gripper near the shaker or the table. With no spoon on the table, the
+# spoon is taken to be in the shaker already. MEASURE the spoon.
+# ---------------------------------------------------------------------------
+SPOON_LABEL = 'spoon'
+SPOON_LENGTH = 0.25       # from the disc it stands on to the tip of the bowl. MEASURE
+SPOON_GRIP_HEIGHT = 0.08  # the fingers close on the stem this high above the table
+SPOON_SHORT = 0.03        # the level gripper comes in with its fingertips this far short of it
+SPOON_PAST = 0.02         # and closes once they are this far past it
+SPOON_ENTRY = 0.10        # it is laid level this far above where it comes in
+# The turning spoon, and the camera's guard sphere, stay this far above the
+# tallest thing on the table; the camera's sphere also stays this far above
+# the shaker when the spoon is let go
+SPOON_CLEARANCE = 0.05
+SPOON_DROP_GAP = 0.02     # the bowl's tip is let go this far above the shaker's top
+SPOON_TURN_STEP_DEG = 30.0  # the turn passes through poses this many degrees apart
+SPOON_SETTLE_SEC = 1.0    # wait this long for the dropped spoon to come to rest
 
 # ---------------------------------------------------------------------------
 # Safety
@@ -326,7 +351,13 @@ class Pour:
 
 @dataclass
 class Mix:
-    """Stir the shaker. Expands into the jobs that catch the spoon in it and stir with it."""
+    """Stir the shaker. Expands into the jobs that catch the spoon in it and stir with it.
+
+    If the spoon was found standing on the table, first into the jobs that
+    drop it in the shaker, and a second Mix with from_table False.
+    """
+
+    from_table: bool = True
 
 
 class NoPath(Exception):
@@ -487,6 +518,12 @@ def level_quat(toward, camera_y=1.0):
     return tuple(float(v) for v in Rotation.from_matrix(matrix).as_quat())
 
 
+def rolled_quat(quat, angle):
+    """Return `quat` turned by `angle` about the tool's own pointing axis (its z)."""
+    turned = Rotation.from_quat(quat) * Rotation.from_rotvec((0.0, 0.0, angle))
+    return tuple(float(v) for v in turned.as_quat())
+
+
 def tilted_pose(wrist, yaw, pivot, toward, angle):
     """Return ((x, y, z), quat) of wrist_3_link with the held cup tipped by `angle`.
 
@@ -544,6 +581,7 @@ class Planner(Node):
         self.cups = {}      # color -> Point, as the vision node refined them
         self.bead_heights = {}  # color -> how deep the beads stand in that cup, m, if known
         self.shaker = None  # Point
+        self.spoon = None   # Point: the top of the spoon standing on the table, if it is there
         self.backups = {}   # label -> [(x, y)]: other places the sweep took for it, best first
 
         # Worked out from the camera's intrinsics and its mount, once both are known
@@ -715,7 +753,8 @@ class Planner(Node):
         # tops, not at the table: they are closer to the camera, so less of
         # them fits in an image.
         distance = (TABLE_SIZE[1] + 2.0 * SWEEP_MARGIN) / (2.0 * self.tan_across)
-        lowest_z = self.table_z + max(CUP_HEIGHT, SHAKER_HEIGHT) + distance
+        # the spoon may stand on the table, the tallest thing there
+        lowest_z = self.table_z + max(CUP_HEIGHT, SHAKER_HEIGHT, SPOON_LENGTH) + distance
         y = TABLE_CENTER[1]
         half = TABLE_SIZE[0] / 2.0 + SWEEP_MARGIN
 
@@ -796,14 +835,17 @@ class Planner(Node):
         # A place out of reach is skipped, the rest still get their look. The
         # tool points down at both ends, so go in one direct move: the camera
         # then stays level on the way and the arm does not wander.
-        return [self._camera_move(x, y, self.table_z + REFINE_HEIGHT, yaw,
+        # high enough for the camera's guard sphere to clear a standing spoon
+        height = max(REFINE_HEIGHT, SPOON_LENGTH + CAMERA_GUARD_RADIUS + SPOON_CLEARANCE)
+        return [self._camera_move(x, y, self.table_z + height, yaw,
                                   f'above the {label or "thing"} at ({x:.2f}, {y:.2f})',
                                   optional=True, direct=True),
                 Refine(x, y, label)]
 
     def _try_backup(self, label):
         """Queue a closer look at the next place the sweep took for `label`, if we lack it."""
-        have = self.shaker is not None if label == SHAKER_LABEL else label in self.cups
+        have = (self.shaker is not None if label == SHAKER_LABEL
+                else self.spoon is not None if label == SPOON_LABEL else label in self.cups)
         if have or not self.backups.get(label):
             return
         x, y = self.backups[label].pop(0)
@@ -955,6 +997,19 @@ class Planner(Node):
         out = math.atan2(dy, dx)
         quat = level_quat(out, self.camera_mount[1] if self.camera_mount else 1.0)
         z = self.table_z + SHAKER_HEIGHT + STIR_ABOVE
+        # The camera, on top of the level gripper, passes over the shaker: its
+        # guard sphere must clear the shaker's top, so the gripper goes higher
+        # if it has to and catches the handle further up
+        shaker_top = self.table_z + SHAKER_HEIGHT
+        clear_z = shaker_top + CAMERA_GUARD_RADIUS - self.camera_offset(quat)[2]
+        if clear_z > z:
+            self.get_logger().info(
+                f'Catching the spoon {(clear_z - shaker_top) * 100:.0f} cm above the shaker, '
+                f'not {STIR_ABOVE * 100:.0f} cm, so the camera clears it')
+            z = clear_z
+        if z > self.table_z + SPOON_LENGTH - SPOON_PAST:
+            raise NoPath(f'The spoon ({SPOON_LENGTH:.2f} m, SPOON_LENGTH) does not stand high '
+                         'enough out of the shaker to be caught with the camera clear of it')
         radius = SHAKER_DIAMETER / 2.0
 
         def wrist(tips):
@@ -1006,6 +1061,117 @@ class Planner(Node):
             Move(*done, 'let go of the spoon', quat=quat),
         ]
 
+    def camera_offset(self, quat):
+        """Return (x, y, z) of the camera lens from wrist_3_link, in base_link, for a tool turn."""
+        if self.camera_mount is None:
+            return (0.0, 0.0, 0.0)
+        return tuple(float(v) for v in Rotation.from_quat(quat).apply(self.camera_mount))
+
+    def plan_spoon_drop(self):
+        """Return the jobs that take the spoon standing on the table and drop it in the shaker.
+
+        The gripper lies level, pointing away from the robot, camera on top,
+        and comes in to the stem SPOON_GRIP_HEIGHT above the table, as the
+        stirring does to the handle. Holding it, it goes straight up until the
+        spoon, turned end over end about the fingers, and the camera's guard
+        sphere, turned with it, clear the tallest thing on the table by
+        SPOON_CLEARANCE, and turns the tool half a turn about its own axis:
+        the bowl is now down and the camera under the gripper. At that height
+        it goes over the shaker, comes down until the bowl's tip is
+        SPOON_DROP_GAP above the shaker's top (or higher, if the camera's
+        sphere would come closer than SPOON_CLEARANCE to it), lets go, goes
+        back up and turns the camera back on top with the hand empty.
+
+        Raises NoPath if MoveIt cannot solve the moves. Nothing moves in here.
+        """
+        spoon, shaker = self.spoon, self.shaker
+        camera_y = self.camera_mount[1] if self.camera_mount else 1.0
+        held = GRIPPER_LENGTH - SPOON_PAST  # from wrist_3_link out to the stem in the fingers
+
+        def heading(point):
+            reach = math.hypot(point.x, point.y)
+            if reach == 0.0:
+                raise NoPath('The spoon or the shaker is at the robot base')
+            return point.x / reach, point.y / reach
+
+        dx, dy = heading(spoon)
+        up = level_quat(math.atan2(dy, dx), camera_y)
+        down = rolled_quat(up, math.pi)
+        sx, sy = heading(shaker)
+        up_at_shaker = level_quat(math.atan2(sy, sx), camera_y)
+        down_at_shaker = rolled_quat(up_at_shaker, math.pi)
+
+        def wrist(tips, z):
+            """wrist_3_link with the fingertips `tips` out from the spoon, along the heading."""
+            along = tips - GRIPPER_LENGTH
+            return (spoon.x + along * dx, spoon.y + along * dy, z)
+
+        grip_z = self.table_z + SPOON_GRIP_HEIGHT
+        start = wrist(-SPOON_SHORT, grip_z)
+        entry = (start[0], start[1], grip_z + SPOON_ENTRY)
+        hold = wrist(SPOON_PAST, grip_z)
+
+        # Turning about the fingers, the spoon reaches this far from them
+        # either way, and the camera's sphere this far from the tool's axis
+        below = SPOON_LENGTH - SPOON_GRIP_HEIGHT  # the bowl, once it is down
+        offset = self.camera_mount or (0.0, 0.0, 0.0)
+        camera_reach = math.hypot(offset[0], offset[1]) + CAMERA_GUARD_RADIUS
+        tallest = self.table_z + max(CUP_HEIGHT, SHAKER_HEIGHT)
+        turn_z = tallest + SPOON_CLEARANCE + max(below, SPOON_GRIP_HEIGHT, camera_reach)
+        lifted = (hold[0], hold[1], turn_z)
+
+        shaker_top = self.table_z + SHAKER_HEIGHT
+        drop_z = max(shaker_top + SPOON_DROP_GAP + below,
+                     shaker_top + SPOON_CLEARANCE + CAMERA_GUARD_RADIUS
+                     - self.camera_offset(down_at_shaker)[2])
+        if drop_z > turn_z:
+            turn_z = drop_z
+            lifted = (hold[0], hold[1], turn_z)
+        drop = (shaker.x - held * sx, shaker.y - held * sy, drop_z)
+        over = (drop[0], drop[1], turn_z)
+
+        steps = max(2, math.ceil(180.0 / SPOON_TURN_STEP_DEG))
+        turning = tuple((*lifted, rolled_quat(up, math.pi * i / steps)) for i in range(1, steps))
+        back = tuple((*over, rolled_quat(down_at_shaker, -math.pi * i / steps))
+                     for i in range(1, steps))
+
+        start_state = self.moveit.compute_ik(self.joint_state, *entry, up)
+        if start_state is None:
+            raise NoPath('Cannot lay the gripper level beside the spoon')
+        solved = self.moveit.straight_line_fraction(start_state, [start, hold, lifted], up)
+        if solved < 0.999:
+            raise NoPath(f'Only {solved:.0%} of the way in to the spoon and up can be solved')
+        for point, quat, what in [(lifted, down, 'turn the spoon over'),
+                                  (over, down_at_shaker, 'hold it over the shaker'),
+                                  (over, up_at_shaker, 'turn the camera back on top')]:
+            if self.moveit.compute_ik(self.joint_state, *point, quat) is None:
+                raise NoPath(f'Cannot {what}')
+        over_state = self.moveit.compute_ik(self.joint_state, *over, down_at_shaker)
+        solved = self.moveit.straight_line_fraction(over_state, [drop, over], down_at_shaker)
+        if solved < 0.999:
+            raise NoPath(f'Only {solved:.0%} of the way down to the shaker can be solved')
+
+        def line(start, end, label, quat):
+            return [Move(*point, label, quat=quat) for point in line_points(start, end)]
+
+        return [
+            Grip(open=True),
+            Move(*entry, 'beside the spoon with the gripper level', quat=up, direct=True),
+            Move(*start, 'level with the spoon\'s stem', quat=up),
+            Move(*hold, 'fingers round the spoon\'s stem', quat=up),
+            Grip(open=False),
+            *line(hold, lifted, 'lift the spoon', up),
+            # one move through the half turn, without stopping
+            Move(*lifted, 'turn the spoon bowl down', quat=down, direct=True, via=turning),
+            Move(*over, 'carry the spoon over the shaker', quat=down_at_shaker, direct=True),
+            *line(over, drop, 'lower the spoon to the shaker', down_at_shaker),
+            Grip(open=True),
+            *line(drop, over, 'up from the shaker', down_at_shaker),
+            Move(*over, 'turn the camera back on top', quat=up_at_shaker, direct=True,
+                 via=back),
+            Wait(SPOON_SETTLE_SEC, 'let the spoon settle in the shaker'),
+        ]
+
     # -----------------------------------------------------------------------
     # Working through the job queue
     # -----------------------------------------------------------------------
@@ -1038,7 +1204,7 @@ class Planner(Node):
         elif isinstance(job, Wait):
             self._wait(job)
         elif isinstance(job, Mix):
-            self._mix()
+            self._mix(job)
         else:
             self._give_up(f'Do not know how to do {job}')
 
@@ -1215,6 +1381,13 @@ class Planner(Node):
         elif result.label == SHAKER_LABEL:
             self.shaker = p
             self.get_logger().info(f'Shaker at ({p.x:.3f}, {p.y:.3f})')
+        elif result.label == SPOON_LABEL and self.spoon is not None:
+            self.get_logger().warn(
+                f'Another spoon at ({p.x:.3f}, {p.y:.3f}), keeping the first at '
+                f'({self.spoon.x:.3f}, {self.spoon.y:.3f})')
+        elif result.label == SPOON_LABEL:
+            self.spoon = p
+            self.get_logger().info(f'Spoon standing on the table at ({p.x:.3f}, {p.y:.3f})')
         elif result.label in self.cups:
             self.get_logger().warn(
                 f'Another {result.label} cup at ({p.x:.3f}, {p.y:.3f}), keeping the first')
@@ -1239,6 +1412,9 @@ class Planner(Node):
             where = 'not found' if self.shaker is None \
                 else f'at ({self.shaker.x:.3f}, {self.shaker.y:.3f})'
             self.get_logger().info(f'Closer looks done. Shaker {where}')
+            if self.spoon is not None:
+                self.get_logger().info(
+                    f'  spoon standing at ({self.spoon.x:.3f}, {self.spoon.y:.3f})')
             for color, p in self.cups.items():
                 self.get_logger().info(f'  {color} cup at ({p.x:.3f}, {p.y:.3f})')
         else:
@@ -1367,7 +1543,21 @@ class Planner(Node):
         # _tick moves on once look_until has passed
 
     # ---- Mix ---------------------------------------------------------------
-    def _mix(self):
+    def _mix(self, job):
+        if job.from_table and self.spoon is not None:
+            try:
+                jobs = self.plan_spoon_drop()
+            except NoPath as error:
+                self.get_logger().error(f'{error}. Leaving the mixing out: the spoon is on '
+                                        'the table, not in the shaker')
+                jobs = []
+            else:
+                self.get_logger().info(
+                    'Putting the spoon from the table in the shaker, bowl first')
+                jobs.append(Mix(from_table=False))
+            self.job_queue = jobs + self.job_queue
+            self.execute_jobs()
+            return
         try:
             jobs = self.plan_mix()
         except NoPath as error:
