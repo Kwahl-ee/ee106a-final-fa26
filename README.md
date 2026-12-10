@@ -689,6 +689,27 @@ Not tried on the robot.
    rim or push the shaker, raise `STIR_ABOVE` a centimeter at a time. If
    the shaker is dragged about while stirring, lower `MIX_ACCEL`.
 
+### 29. Spoon gripped up to 20 degrees from level (planner)
+
+If MoveIt cannot lay the gripper level beside the spoon, it is now tipped
+10° and then 20° from level, fingers down and then up
+(`SPOON_PITCHES_DEG`), at each heading (`SPOON_HEADINGS_DEG`) and grip
+height. A tipped gripper comes in to the stem along its own axis and holds
+the stem at that angle to the fingers; over the shaker it is tipped the
+other way so the stem hangs straight down, and once the spoon is let go it
+is levelled before the camera is turned back on top. Not tried on the robot.
+
+Up to 35 ways are tried at each grip height before giving up (7 headings, 5
+tilts), each with a few MoveIt calls; if none works that can take a minute
+or two before the log says so.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. Spoon and shaker, `custom_recipe:="{red: 0}"`, hand on the e-stop. If
+   level could not be solved, the log says `Gripping the spoon with the
+   gripper tipped N degrees`.
+3. Check the fingers close round the stem and the bowl goes into the shaker
+   straight down.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper

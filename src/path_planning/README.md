@@ -475,8 +475,13 @@ not part of that check.
   reaching back over its shoulder (base more than `IK_MAX_BASE_OFF` from
   facing the spoon, which the executor refuses), it comes in turned 30, 60
   or 90° either way instead (`SPOON_HEADINGS_DEG`; the log says `Coming at
-  the spoon turned N degrees`). The camera stays on top whatever the
-  heading,
+  the spoon turned N degrees`). At each heading the gripper is level if
+  MoveIt can solve that, else tipped 10° then 20°, fingers down then up
+  (`SPOON_PITCHES_DEG`; the log says `Gripping the spoon with the gripper
+  tipped N degrees`): it then comes in along its own tipped axis, is tipped
+  the other way over the shaker so the stem hangs straight down, and is
+  levelled again once the spoon is let go. The camera stays on top whatever
+  the heading,
   and goes straight up until the spoon turned end over end about the
   fingers, and the camera's guard sphere turned with it, would clear the
   tallest thing on the table by 5 cm (`SPOON_CLEARANCE`). There it turns the
