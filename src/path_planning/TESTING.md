@@ -54,7 +54,7 @@ ros2 launch path_planning bringup.launch.py stop_after:=sweep debug_image:=true
 | Collision check of direct moves | `Moving in one go through N poses` from the executor | `State validity service did not answer` means MoveIt's `/check_state_validity` is not up |
 | Straight sweep in one move | `Sweeping 0.57 m along the table in one move with the camera 0.61 m up`; the camera runs along the table without stopping, about 5 s | `going in steps`: the executor refused the one move, its warning just above says why. Still works, with stops |
 | Table height | `Table top measured at z = ... (TABLE_Z was -0.175)`, the two within a few cm | Set `TABLE_Z` (planner) and `table_z` (vision yaml) to the measured value |
-| Everything found | one line per cup and one for the shaker | `off the table, not reported: <label> at (x, y)` with the table area: fix `TABLE_CENTER`/`TABLE_SIZE` and `table_center`/`table_size`. A cup still missed: try `SWEEP_JOINT_SPEED = 0.15` |
+| Everything found | one line per cup and one for the shaker | `off the table, not reported: <label> at (x, y)` with the table area: fix `TABLE_CENTER`/`TABLE_SIZE` and `table_center`/`table_size`. A cup still missed: try `SWEEP_JOINT_SPEED = 0.25` (was the default before 0.40) |
 | Second choices | `second choice: another shaker at ...` for false sightings | nothing to do: they are only looked at if the first choice fails |
 
 ## Stage 2: the closer looks
@@ -92,6 +92,7 @@ ros2 launch path_planning bringup.launch.py custom_recipe:="{red: 0.25}" debug_i
 | Nothing spilt on the carry | no beads out before the shaker | lower `CARRY_TILT_DEG`, or raise `SPILL_MARGIN_DEG` |
 | Fallback pour | with a pour MoveIt cannot do by either lip (cup close to the robot), `Pouring ... from the fallback side`: the cup is carried over the shaker to its +x side, lowered, tips toward -x, comes back; the run goes on | `No pour of ... can be planned`: the arm cannot pour from the +x side either. A move failing mid-pour logs `The ... pour cannot go on as planned`: the cup goes back, is set down and picked up again for the fallback pour |
 | Cup clears the shaker | the lip 4.5 cm over the shaker's top, the cup wall about 3 cm over the rim in the model | scrapes the rim: raise `POUR_WALL_CLEARANCE` (0); beads miss the shaker: check `SHAKER_HEIGHT` (0.165, not measured) |
+| Camera guard 20 cm across (`CAMERA_GUARD_RADIUS` 0.10) | the log says `Guarding the camera: a sphere of 20 cm across`; grips, pours and the swirl are still planned | moves near the table or the shaker refused (`no_path`, `move_failed`): lower `CAMERA_GUARD_RADIUS` |
 | Amount | about a quarter of the beads end up in the shaker | too little: lower `ANGLE_OF_REPOSE_DEG`; too much: raise it. Then longer `POUR_HOLD_SEC` if beads are still running when it tips back |
 | Speed | moves are about 1.6 times faster than before | `max_joint_speed` (0.8), `max_joint_accel` (2.0), `straight_line_speed` (0.6) in `arm_executor.py` |
 

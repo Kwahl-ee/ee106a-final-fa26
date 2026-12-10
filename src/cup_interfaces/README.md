@@ -89,8 +89,8 @@ sensor_msgs/msg/Image
   `header.stamp`.
 - **The arm may be moving.** Images arrive during travel too. During the
   sweep the camera points straight down but does not stop: it moves in a
-  straight line along the table with no joint over 0.25 rad/s
-  (`SWEEP_JOINT_SPEED` in `planner_node.py`), about 0.15 m/s at the camera. It holds still for about
+  straight line along the table with no joint over 0.40 rad/s
+  (`SWEEP_JOINT_SPEED` in `planner_node.py`), about 0.25 m/s at the camera. It holds still for about
   1 s at each end (`LOOK_SEC`). On the way to a closer look it is not
   guaranteed to point straight down. It is stopped and pointing straight down
   from when a `RefineCup` goal is sent until its result is returned.
