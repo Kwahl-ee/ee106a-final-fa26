@@ -597,6 +597,20 @@ cm if that cannot be solved (`SPOON_GRIP_STEP` 0.01, `SPOON_GRIP_MAX_HEIGHT`
 3. If the fingers reach the bowl, lower `SPOON_GRIP_MAX_HEIGHT` (and
    `SPOON_GRIP_HEIGHT` with it).
 
+### 23. The spoon flip in 20 degree steps (planner)
+
+The half turn that puts the spoon's bowl down failed: it went through a
+pose every 30°, all of it a turn of wrist_3, and the executor refuses a
+move that turns a joint more than 0.5 rad (29°) between two poses. Now
+every 20° (`SPOON_TURN_STEP_DEG`), for the turn back with the camera too.
+Not tried on the robot.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. Just the spoon and the shaker, `custom_recipe:="{red: 0}"`, hand on the
+   e-stop: after the lift, the executor logs `Moving in one go through 8
+   poses` and the spoon turns bowl down, the camera under the gripper.
+3. Still refused: send the executor's warning just before it.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper

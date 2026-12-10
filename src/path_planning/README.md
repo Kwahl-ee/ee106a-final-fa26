@@ -481,7 +481,8 @@ not part of that check.
   fingers, and the camera's guard sphere turned with it, would clear the
   tallest thing on the table by 5 cm (`SPOON_CLEARANCE`). There it turns the
   tool half a turn about its own axis in one `direct` move through a pose
-  every 30° (`SPOON_TURN_STEP_DEG`): the bowl is down and the camera under
+  every 20° (`SPOON_TURN_STEP_DEG`; at 30° the executor refused it, a joint
+  turning more than 0.5 rad between two poses): the bowl is down and the camera under
   the gripper. At that height it goes over the shaker, comes down until the
   bowl's tip is 2 cm above the shaker's top (`SPOON_DROP_GAP`), or higher if
   the camera's sphere would come within `SPOON_CLEARANCE` of the shaker, and
