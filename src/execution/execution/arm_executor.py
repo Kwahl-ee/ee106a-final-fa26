@@ -139,7 +139,7 @@ class ArmExecutor(Node):
     """Moves the UR7e to poses and opens/closes the gripper.
 
     Poses are for wrist_3_link in base_link, same as the IK planner. The blocking
-    methods (move_to_pose, move_to_joints, open_gripper, close_gripper) must not
+    methods (move_to_pose, open_gripper, close_gripper) must not
     be called from the thread that spins this node; main() spins it with a
     MultiThreadedExecutor so the callbacks below can call them.
     """
@@ -334,11 +334,6 @@ class ArmExecutor(Node):
         seed.position = [p + turn if name == PAN_JOINT else p
                          for name, p in zip(seed.name, self.joint_state.position)]
         return seed
-
-    def move_to_joints(self, target_joint_state):
-        """Plan and execute a move to a JointState."""
-        with self.busy:
-            return self._plan_and_execute(target_joint_state)
 
     def _plan_and_execute(self, target_joint_state):
         traj = self.ik_planner.plan_to_joints(target_joint_state)

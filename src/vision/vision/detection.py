@@ -177,10 +177,9 @@ def round_blobs(mask, min_area):
 
 
 # How much each metal feature counts toward the score, in the order
-# (1 - saturation), spread of V, highlights, no depth. Starting guesses: print
-# the features of every blob in a few images (ros2 run vision metal_check, or
-# the debug image in shaker_mode metal) and tune them until the shaker wins
-# by a clear margin.
+# (1 - saturation), spread of V, highlights, no depth. Starting guesses: read
+# the features of every thing on the debug image in shaker_mode metal, and
+# tune them until the shaker wins by a clear margin.
 METAL_WEIGHTS = (1.0, 2.0, 3.0, 2.0)
 
 
@@ -403,22 +402,6 @@ def cluster(points, radius):
     return groups
 
 
-def best_cluster(points, radius=0.04):
-    """Group (x, y, area, height) detections by position.
-
-    Return (x, y, n_seen, n_clusters, height). The group seen most often wins,
-    which throws away one-off false detections. Height is NaN if no detection
-    in the winning group had one.
-    """
-    groups = cluster(points, radius)
-    best = max(groups, key=lambda c: (len(c), sum(p[2] for p in c)))
-    heights = [p[3] for p in best if not math.isnan(p[3])]
-    return (float(np.median([p[0] for p in best])),
-            float(np.median([p[1] for p in best])),
-            len(best), len(groups),
-            float(np.median(heights)) if heights else float('nan'))
-
-
 def height_map(depth, intrinsics, pose, step, with_xy=False):
     """Return the height in the base frame of every `step`-th pixel of a depth image.
 
@@ -605,36 +588,6 @@ def shaker_from_depth(depth, intrinsics, pose, low_z, high_z, top_z, diameter=0.
         if best is None or area > best[3]:
             best = (float(u), float(v), float(2.0 * radius_px), float(area * step * step))
     return best
-
-
-def differs_from(bgr, background, threshold=30, close_px=15):
-    """Return the mask of pixels that differ from an image of the empty table.
-
-    Both images must be taken from the same place in the same light. This does
-    not go by color, so a shiny shaker shows whatever it reflects. A closing
-    joins what reflections split apart.
-    """
-    diff = cv2.absdiff(cv2.GaussianBlur(bgr, (5, 5), 0), cv2.GaussianBlur(background, (5, 5), 0))
-    mask = (diff.max(axis=2) > threshold).astype(np.uint8) * 255
-    return cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((close_px, close_px), np.uint8))
-
-
-def filled_blobs(mask, min_area):
-    """Return [(contour, filled)] for each blob in a mask, holes filled in.
-
-    `filled` is a boolean image, true inside the blob's outer outline:
-    reflections punch holes in the mask of a shiny thing, and those count as
-    the thing. Blobs under min_area pixels (noise, shadows) are left out.
-    """
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    blobs = []
-    for contour in contours:
-        if cv2.contourArea(contour) < min_area:
-            continue
-        filled = np.zeros(mask.shape[:2], dtype=np.uint8)
-        cv2.drawContours(filled, [contour], -1, 255, -1)
-        blobs.append((contour, filled > 0))
-    return blobs
 
 
 def disc_mask(shape, u, v, diameter):

@@ -89,7 +89,7 @@ vision:
     bead_close_px: 21            # joins the speckles of shiny beads into one disc
     bead_open_px: 9              # removes stray pixels
     max_rate_hz: 5.0             # images processed per second at most
-    hsv_ranges_file: ''          # path to an hsv_ranges.yaml (see cup_vision_params.yaml)
+    hsv_ranges_file: ''          # path to an hsv_ranges.yaml (see the README's Colors section)
 
     # true: use the newest transform instead of the one at the image's time stamp.
     # For when TF lookups fail with "extrapolation" because the camera's clock and

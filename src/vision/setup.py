@@ -28,10 +28,7 @@ setup(
     entry_points={
         'console_scripts': [
             'hsv_tuner = vision.hsv_tuner:main',
-            'bead_level = vision.bead_level:main',
-            'cup_vision = vision.cup_vision:main',
             'vision_node = vision.vision_node:main',
-            'metal_check = vision.metal_check:main',
         ],
     },
 )
