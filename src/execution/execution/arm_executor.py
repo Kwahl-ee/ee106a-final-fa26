@@ -50,6 +50,11 @@ DIRECT_CHECK_STEP = 0.05  # a direct move is checked for collisions every this m
 # more than this (rad). More means the IK jumped to another way of reaching
 # the pose, and the arm would flip over on the way.
 VIA_MAX_STEP = 0.5
+# Seeds tried, in turn, when the IK answer has the base turned away from the
+# goal: wrist_1 turned this much (rad) either way from the usual seed, which
+# helps the IK find the answer on the arm's usual branch for a tool that
+# lies level after pointing down.
+IK_RETRY_WRIST_TURNS = (math.pi / 2.0, -math.pi / 2.0)
 GRIPPER_SETTLE_SEC = 1.0  # the toggle service returns before the fingers finish moving
 ARM_SETTLE_SEC = 2.0      # the controller can report done just before the arm stops
 
@@ -175,6 +180,14 @@ class ArmExecutor(Node):
         self.declare_parameter('direct_max_turn', 2.0)
         self.direct_max_turn = self.get_parameter('direct_max_turn').value
         # A goal may ask for its own top speed and acceleration, up to these
+        # An IK answer whose base joint is further than this (rad) from facing
+        # the goal is the arm reaching back over its own shoulder: getting
+        # there swings the arm most of a turn round the robot. Such answers
+        # are refused. Facing the goal is the base turned so the wrist points
+        # at it; the wrist's sideways offset makes the real answer differ by
+        # up to about 0.7 rad, the flipped one by about 2.4 or more.
+        self.declare_parameter('ik_max_base_off', 1.2)
+        self.ik_max_base_off = self.get_parameter('ik_max_base_off').value
         self.declare_parameter('joint_speed_limit', 1.6)
         self.joint_speed_limit = self.get_parameter('joint_speed_limit').value
         self.declare_parameter('joint_accel_limit', 4.0)
@@ -255,7 +268,7 @@ class ArmExecutor(Node):
                 self.get_logger().info(
                     f'Only {fraction:.0%} of the straight line solved, planning in joint space')
 
-            target = self.ik_planner.compute_ik(self._turned_seed(x, y), x, y, z, qx, qy, qz, qw)
+            target = self._facing_ik(x, y, z, qx, qy, qz, qw)
             if target is None:
                 self.get_logger().error(f'No IK solution for ({x:.3f}, {y:.3f}, {z:.3f})')
                 return False
@@ -273,10 +286,11 @@ class ArmExecutor(Node):
             self.get_logger().warn('The arm joints are not all in /joint_states')
             return None
         knots = [start]
-        seed = self._turned_seed(*(via[0] if via else pose)[:2])
+        seed = None
         for waypoint in [*via, pose]:
             # each one starts from the answer for the one before, so they stay together
-            seed = self.ik_planner.compute_ik(seed, *waypoint)
+            seed = self._facing_ik(*waypoint) if seed is None \
+                else self.ik_planner.compute_ik(seed, *waypoint)
             angles = arm_positions(seed) if seed is not None else None
             if angles is None:
                 x, y, z = waypoint[:3]
@@ -313,6 +327,45 @@ class ArmExecutor(Node):
         top_speed = min(speed, self.joint_speed_limit) if speed > 0.0 else self.max_joint_speed
         top_accel = min(accel, self.joint_accel_limit) if accel > 0.0 else self.max_joint_accel
         return joint_line_trajectory(knots, top_speed, top_accel)
+
+    def _facing_ik(self, x, y, z, qx, qy, qz, qw):
+        """Return the IK answer for the pose with the base facing it, or None.
+
+        The IK starts from _turned_seed. If its answer has the base joint
+        more than ik_max_base_off from that seed's, it is the arm reaching
+        back over its shoulder, and going there would swing it round the
+        robot: the IK is tried again from seeds with wrist_1 turned
+        (IK_RETRY_WRIST_TURNS), one at a time, and the move is refused if
+        none of them gives an answer facing the goal.
+        """
+        seed = self._turned_seed(x, y)
+        names = list(seed.name)
+        if PAN_JOINT not in names or 'wrist_1_joint' not in names:
+            return self.ik_planner.compute_ik(seed, x, y, z, qx, qy, qz, qw)
+        pan, wrist_1 = names.index(PAN_JOINT), names.index('wrist_1_joint')
+        facing = seed.position[pan]
+        off = math.nan
+        for turn in (0.0, *IK_RETRY_WRIST_TURNS):
+            tried = seed
+            if turn:
+                tried = JointState()
+                tried.header = seed.header
+                tried.name = names
+                tried.position = [p + turn if i == wrist_1 else p
+                                  for i, p in enumerate(seed.position)]
+            answer = self.ik_planner.compute_ik(tried, x, y, z, qx, qy, qz, qw)
+            if answer is None or PAN_JOINT not in answer.name:
+                continue
+            off = abs(answer.position[list(answer.name).index(PAN_JOINT)] - facing)
+            if off <= self.ik_max_base_off:
+                return answer
+        if not math.isnan(off):
+            self.get_logger().error(
+                f'The only IK answers for ({x:.3f}, {y:.3f}, {z:.3f}) have the base turned '
+                f'{off:.2f} rad from facing it (ik_max_base_off = {self.ik_max_base_off:.2f}): '
+                'the arm would reach back over its shoulder and swing round the robot. '
+                'Not moving there')
+        return None
 
     def _turned_seed(self, x, y):
         """Return the joint state to start the IK for a move to (x, y, ...) from.
