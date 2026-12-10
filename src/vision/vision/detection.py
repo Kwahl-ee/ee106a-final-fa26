@@ -703,7 +703,7 @@ class Detector:
     """
 
     def __init__(self, ranges, table_z=0.0, cup_height=0.12, shaker_height=0.165,
-                 d_top=0.085, d_bottom=0.05, floor_thickness=0.01, height_margin=0.02,
+                 d_top=0.09, d_bottom=0.055, floor_thickness=0.01, height_margin=0.02,
                  min_blob_area=1500, bead_close_px=21, bead_open_px=9,
                  shaker_mode='leftover', shaker_diameter=0.0, table_box=None,
                  min_thing_area=5000, bead_size_slack=0.15, lid_height=0.03,
