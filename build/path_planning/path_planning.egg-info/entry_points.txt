@@ -1,3 +1,0 @@
-[console_scripts]
-planner = path_planning.planner_node:main
-
