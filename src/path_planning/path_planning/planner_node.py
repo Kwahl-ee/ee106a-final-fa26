@@ -502,6 +502,17 @@ def tool_down_quat(yaw=0.0):
     return (-math.sin(yaw / 2.0), math.cos(yaw / 2.0), 0.0, 0.0)
 
 
+def heading(point, name):
+    """Return the unit (x, y) from the robot base out to `point`, which has .x and .y.
+
+    Raises NoPath if `point` (the `name` thing) is at the base itself.
+    """
+    reach = math.hypot(point.x, point.y)
+    if reach == 0.0:
+        raise NoPath(f'The {name} is at the robot base')
+    return point.x / reach, point.y / reach
+
+
 def level_quat(toward, camera_y=1.0):
     """Return (x, y, z, w) for the tool lying level, pointing along `toward`, camera on top.
 
@@ -523,6 +534,15 @@ def rolled_quat(quat, angle):
     """Return `quat` turned by `angle` about the tool's own pointing axis (its z)."""
     turned = Rotation.from_quat(quat) * Rotation.from_rotvec((0.0, 0.0, angle))
     return tuple(float(v) for v in turned.as_quat())
+
+
+def finger_yaw(angle):
+    """Return the tool turn that has the fingers close along `angle` (radians in base_link).
+
+    The two fingers are interchangeable, so of the two turns that work this
+    is the smaller, -90 to 90 degrees.
+    """
+    return (angle - FINGER_ANGLE_AT_ZERO_YAW + math.pi / 2.0) % math.pi - math.pi / 2.0
 
 
 def tilted_pose(wrist, yaw, pivot, toward, angle):
@@ -548,6 +568,14 @@ def line_points(start, end):
     count = max(1, math.ceil(math.dist(start, end) / LINE_STEP))
     return [tuple(a + (b - a) * i / count for a, b in zip(start, end))
             for i in range(1, count + 1)]
+
+
+def line_moves(start, end, label, **pose):
+    """Return the Moves along the straight line from start to end, at most LINE_STEP apart.
+
+    `pose` is passed to each Move: yaw=... for the tool pointing down, or quat=...
+    """
+    return [Move(*point, label, **pose) for point in line_points(start, end)]
 
 
 class Planner(Node):
@@ -827,7 +855,7 @@ class Planner(Node):
     def _closer_look(self, x, y, label):
         """Return the jobs that put the camera above (x, y) and ask what is there."""
         # Where the camera sits from the wrist, seen from above, tool not turned
-        mount_x, mount_y, _ = Rotation.from_quat(tool_down_quat()).apply(self.camera_mount)
+        mount_x, mount_y, _ = self.camera_offset(tool_down_quat())
         # Turn the tool so the camera is on the far side of the wrist from the
         # robot. The arm then reaches less far to look at something than it
         # will to pick it up.
@@ -856,7 +884,7 @@ class Planner(Node):
 
     def _camera_move(self, x, y, z, yaw, label, optional=False, **kwargs):
         """Return the Move that puts the camera lens at (x, y, z), looking straight down."""
-        dx, dy, dz = Rotation.from_quat(tool_down_quat(yaw)).apply(self.camera_mount)
+        dx, dy, dz = self.camera_offset(tool_down_quat(yaw))
         return Move(x - dx, y - dy, z - dz, label, yaw=yaw, optional=optional, **kwargs)
 
     def queue_recipe(self):
@@ -911,9 +939,8 @@ class Planner(Node):
         along = CUP_LIP_DIAMETER / 2.0 if far else -CUP_LIP_DIAMETER / 2.0
         pick_x, pick_y = cup.x + along * dx, cup.y + along * dy
 
-        # Turn the tool so the fingers close along the ray. The two fingers are
-        # interchangeable, so of the two turns that work this takes the smaller.
-        yaw = (ray_angle - FINGER_ANGLE_AT_ZERO_YAW + math.pi / 2.0) % math.pi - math.pi / 2.0
+        # Turn the tool so the fingers close along the ray
+        yaw = finger_yaw(ray_angle)
         quat = tool_down_quat(yaw)
 
         # heights of wrist_3_link
@@ -938,13 +965,9 @@ class Planner(Node):
 
         # Can MoveIt get above the lip, and from there follow straight lines
         # down and up with the tool vertical all the way?
-        start = self.moveit.compute_ik(self.joint_state, *above, quat)
-        if start is None:
-            raise NoPath(f'Cannot reach above the {side} lip of {name}')
-        solved = self.moveit.straight_line_fraction(start, [hold, lifted], quat)
-        if solved < 0.999:
-            raise NoPath(f'Only {solved:.0%} of the straight-line lift of {name} '
-                         f'by its {side} lip can be solved')
+        self._check_path(above, [hold, lifted], quat,
+                         f'Cannot reach above the {side} lip of {name}',
+                         f'the straight-line lift of {name} by its {side} lip')
 
         # Can the arm tip the cup where it was lifted, hold it like that over
         # the shaker, and tip it there as far as this amount needs?
@@ -959,23 +982,20 @@ class Planner(Node):
                 raise NoPath(f'Cannot tip {name} {math.degrees(angle):.0f} degrees '
                              f'when holding it by its {side} lip')
 
-        def line(start, end, label):
-            return [Move(*point, label, yaw=yaw) for point in line_points(start, end)]
-
         return [
             # pick it up
             Grip(open=True),
             Move(*above, f'above the {side} lip of {name}', yaw=yaw, direct=True),
-            *line(above, hold, f'the {side} lip of {name}'),
+            *line_moves(above, hold, f'the {side} lip of {name}', yaw=yaw),
             Grip(open=False),
-            *line(hold, lifted, f'lift {name}'),
+            *line_moves(hold, lifted, f'lift {name}', yaw=yaw),
             # tip it, carry it to the shaker, pour, and bring it back upright
             Pour(color, amount, toward=toward, wrist=lifted, yaw=yaw, pivot=pivot,
                  pour_pivot=pour_pivot, bead_height=bead_height),
             # put it back where it was
-            *line(lifted, hold, f'set {name} down'),
+            *line_moves(lifted, hold, f'set {name} down', yaw=yaw),
             Grip(open=True),
-            *line(hold, above, f'let go of {name}'),
+            *line_moves(hold, above, f'let go of {name}', yaw=yaw),
         ]
 
     def plan_mix(self):
@@ -992,11 +1012,9 @@ class Planner(Node):
         """
         shaker = self.shaker
         reach = math.hypot(shaker.x, shaker.y)
-        if reach == 0.0:
-            raise NoPath('The shaker is at the robot base')
-        dx, dy = shaker.x / reach, shaker.y / reach  # from the robot out to the shaker
+        dx, dy = heading(shaker, 'shaker')  # from the robot out to the shaker
         out = math.atan2(dy, dx)
-        quat = level_quat(out, self.camera_mount[1] if self.camera_mount else 1.0)
+        quat = level_quat(out, self.camera_mount[1])
         z = self.table_z + SHAKER_HEIGHT + STIR_ABOVE
         # The camera, on top of the level gripper, passes over the shaker: its
         # guard sphere must clear the shaker's top, so the gripper goes higher
@@ -1039,13 +1057,8 @@ class Planner(Node):
                     f'The {color} cup stands between the robot and the shaker: the arm may '
                     'knock it over when it reaches for the spoon')
 
-        start = self.moveit.compute_ik(self.joint_state, *entry, quat)
-        if start is None:
-            raise NoPath('Cannot lay the gripper level beside the shaker')
-        solved = self.moveit.straight_line_fraction(
-            start, [near, far, middle, *circle, middle, done], quat)
-        if solved < 0.999:
-            raise NoPath(f'Only {solved:.0%} of the stirring path can be solved')
+        self._check_path(entry, [near, far, middle, *circle, middle, done], quat,
+                         'Cannot lay the gripper level beside the shaker', 'the stirring path')
 
         return [
             Grip(open=True),
@@ -1064,8 +1077,6 @@ class Planner(Node):
 
     def camera_offset(self, quat):
         """Return (x, y, z) of the camera lens from wrist_3_link, in base_link, for a tool turn."""
-        if self.camera_mount is None:
-            return (0.0, 0.0, 0.0)
         return tuple(float(v) for v in Rotation.from_quat(quat).apply(self.camera_mount))
 
     def plan_spoon_drop(self):
@@ -1086,19 +1097,13 @@ class Planner(Node):
         Raises NoPath if MoveIt cannot solve the moves. Nothing moves in here.
         """
         spoon, shaker = self.spoon, self.shaker
-        camera_y = self.camera_mount[1] if self.camera_mount else 1.0
+        camera_y = self.camera_mount[1]
         held = GRIPPER_LENGTH - SPOON_PAST  # from wrist_3_link out to the stem in the fingers
 
-        def heading(point):
-            reach = math.hypot(point.x, point.y)
-            if reach == 0.0:
-                raise NoPath('The spoon or the shaker is at the robot base')
-            return point.x / reach, point.y / reach
-
-        dx, dy = heading(spoon)
+        dx, dy = heading(spoon, 'spoon')
         up = level_quat(math.atan2(dy, dx), camera_y)
         down = rolled_quat(up, math.pi)
-        sx, sy = heading(shaker)
+        sx, sy = heading(shaker, 'shaker')
         up_at_shaker = level_quat(math.atan2(sy, sx), camera_y)
         down_at_shaker = rolled_quat(up_at_shaker, math.pi)
 
@@ -1115,19 +1120,15 @@ class Planner(Node):
         # Turning about the fingers, the spoon reaches this far from them
         # either way, and the camera's sphere this far from the tool's axis
         below = SPOON_LENGTH - SPOON_GRIP_HEIGHT  # the bowl, once it is down
-        offset = self.camera_mount or (0.0, 0.0, 0.0)
-        camera_reach = math.hypot(offset[0], offset[1]) + CAMERA_GUARD_RADIUS
+        camera_reach = math.hypot(*self.camera_mount[:2]) + CAMERA_GUARD_RADIUS
         tallest = self.table_z + max(CUP_HEIGHT, SHAKER_HEIGHT)
-        turn_z = tallest + SPOON_CLEARANCE + max(below, SPOON_GRIP_HEIGHT, camera_reach)
-        lifted = (hold[0], hold[1], turn_z)
-
         shaker_top = self.table_z + SHAKER_HEIGHT
         drop_z = max(shaker_top + SPOON_DROP_GAP + below,
                      shaker_top + SPOON_CLEARANCE + CAMERA_GUARD_RADIUS
                      - self.camera_offset(down_at_shaker)[2])
-        if drop_z > turn_z:
-            turn_z = drop_z
-            lifted = (hold[0], hold[1], turn_z)
+        turn_z = max(tallest + SPOON_CLEARANCE + max(below, SPOON_GRIP_HEIGHT, camera_reach),
+                     drop_z)
+        lifted = (hold[0], hold[1], turn_z)
         drop = (shaker.x - held * sx, shaker.y - held * sy, drop_z)
         over = (drop[0], drop[1], turn_z)
 
@@ -1136,24 +1137,15 @@ class Planner(Node):
         back = tuple((*over, rolled_quat(down_at_shaker, -math.pi * i / steps))
                      for i in range(1, steps))
 
-        start_state = self.moveit.compute_ik(self.joint_state, *entry, up)
-        if start_state is None:
-            raise NoPath('Cannot lay the gripper level beside the spoon')
-        solved = self.moveit.straight_line_fraction(start_state, [start, hold, lifted], up)
-        if solved < 0.999:
-            raise NoPath(f'Only {solved:.0%} of the way in to the spoon and up can be solved')
+        self._check_path(entry, [start, hold, lifted], up,
+                         'Cannot lay the gripper level beside the spoon',
+                         'the way in to the spoon and up')
         for point, quat, what in [(lifted, down, 'turn the spoon over'),
-                                  (over, down_at_shaker, 'hold it over the shaker'),
                                   (over, up_at_shaker, 'turn the camera back on top')]:
             if self.moveit.compute_ik(self.joint_state, *point, quat) is None:
                 raise NoPath(f'Cannot {what}')
-        over_state = self.moveit.compute_ik(self.joint_state, *over, down_at_shaker)
-        solved = self.moveit.straight_line_fraction(over_state, [drop, over], down_at_shaker)
-        if solved < 0.999:
-            raise NoPath(f'Only {solved:.0%} of the way down to the shaker can be solved')
-
-        def line(start, end, label, quat):
-            return [Move(*point, label, quat=quat) for point in line_points(start, end)]
+        self._check_path(over, [drop, over], down_at_shaker, 'Cannot hold it over the shaker',
+                         'the way down to the shaker')
 
         return [
             Grip(open=True),
@@ -1161,17 +1153,31 @@ class Planner(Node):
             Move(*start, 'level with the spoon\'s stem', quat=up),
             Move(*hold, 'fingers round the spoon\'s stem', quat=up),
             Grip(open=False),
-            *line(hold, lifted, 'lift the spoon', up),
+            *line_moves(hold, lifted, 'lift the spoon', quat=up),
             # one move through the half turn, without stopping
             Move(*lifted, 'turn the spoon bowl down', quat=down, direct=True, via=turning),
             Move(*over, 'carry the spoon over the shaker', quat=down_at_shaker, direct=True),
-            *line(over, drop, 'lower the spoon to the shaker', down_at_shaker),
+            *line_moves(over, drop, 'lower the spoon to the shaker', quat=down_at_shaker),
             Grip(open=True),
-            *line(drop, over, 'up from the shaker', down_at_shaker),
+            *line_moves(drop, over, 'up from the shaker', quat=down_at_shaker),
             Move(*over, 'turn the camera back on top', quat=up_at_shaker, direct=True,
                  via=back),
             Wait(SPOON_SETTLE_SEC, 'let the spoon settle in the shaker'),
         ]
+
+    def _check_path(self, start, points, quat, cannot_reach, path):
+        """Raise NoPath unless MoveIt can reach `start` and go in straight lines through `points`.
+
+        The tool keeps the orientation `quat` all the way. `cannot_reach` is
+        the NoPath message if `start` has no IK solution; `path` names the
+        lines in the message if only part of them can be solved.
+        """
+        state = self.moveit.compute_ik(self.joint_state, *start, quat)
+        if state is None:
+            raise NoPath(cannot_reach)
+        solved = self.moveit.straight_line_fraction(state, points, quat)
+        if solved < 0.999:
+            raise NoPath(f'Only {solved:.0%} of {path} can be solved')
 
     # -----------------------------------------------------------------------
     # Working through the job queue
