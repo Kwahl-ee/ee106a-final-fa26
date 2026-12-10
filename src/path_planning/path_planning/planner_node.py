@@ -239,8 +239,15 @@ MIX_ACCEL = 3.0
 # spoon is taken to be in the shaker already. MEASURE the spoon.
 # ---------------------------------------------------------------------------
 SPOON_LABEL = 'spoon'
-SPOON_LENGTH = 0.25       # from the disc it stands on to the tip of the bowl. MEASURE
+# from the disc it stands on to the tip of the bowl; spoon_height in the
+# vision yaml must match. MEASURE
+SPOON_LENGTH = 0.225
 SPOON_GRIP_HEIGHT = 0.08  # the fingers close on the stem this high above the table
+# If MoveIt cannot lay the gripper level that low (the wrist meets the table),
+# the grip is tried this much higher each time, up to SPOON_GRIP_MAX_HEIGHT:
+# keep that under where the bowl starts
+SPOON_GRIP_STEP = 0.02
+SPOON_GRIP_MAX_HEIGHT = 0.16
 SPOON_SHORT = 0.03        # the level gripper comes in with its fingertips this far short of it
 SPOON_PAST = 0.02         # and closes once they are this far past it
 SPOON_ENTRY = 0.10        # it is laid level this far above where it comes in
@@ -1244,8 +1251,39 @@ class Planner(Node):
     def plan_spoon_drop(self):
         """Return the jobs that take the spoon standing on the table and drop it in the shaker.
 
+        Gripping the stem SPOON_GRIP_HEIGHT above the table, or if MoveIt
+        cannot solve that, SPOON_GRIP_STEP higher each time up to
+        SPOON_GRIP_MAX_HEIGHT (see spoon_drop_at). Raises NoPath, with the
+        reason at the lowest grip, if no height works. Nothing moves in here.
+        """
+        heights, height = [], SPOON_GRIP_HEIGHT
+        while height <= SPOON_GRIP_MAX_HEIGHT + 1e-9:
+            heights.append(height)
+            height += SPOON_GRIP_STEP
+        first = None
+        for height in heights:
+            try:
+                jobs = self.spoon_drop_at(height)
+            except NoPath as error:
+                first = first or error
+                self._event('no_path', what=f'the spoon gripped {height * 100:.0f} cm up',
+                            why=str(error))
+                self.get_logger().warn(
+                    f'Gripping the spoon {height * 100:.0f} cm above the table: {error}')
+                continue
+            if height > SPOON_GRIP_HEIGHT:
+                self.get_logger().warn(
+                    f'Gripping the spoon {height * 100:.0f} cm above the table, not '
+                    f'{SPOON_GRIP_HEIGHT * 100:.0f} (SPOON_GRIP_HEIGHT), where MoveIt could not')
+            return jobs
+        raise NoPath(f'{first} with the spoon gripped {SPOON_GRIP_HEIGHT * 100:.0f} to '
+                     f'{heights[-1] * 100:.0f} cm above the table')
+
+    def spoon_drop_at(self, grip_height):
+        """Return the jobs that drop the spoon in the shaker, gripping it `grip_height` up.
+
         The gripper lies level, pointing away from the robot, camera on top,
-        and comes in to the stem SPOON_GRIP_HEIGHT above the table, as the
+        and comes in to the stem `grip_height` above the table, as the
         stirring does to the handle. Holding it, it goes straight up until the
         spoon, turned end over end about the fingers, and the camera's guard
         sphere, turned with it, clear the tallest thing on the table by
@@ -1274,21 +1312,21 @@ class Planner(Node):
             along = tips - GRIPPER_LENGTH
             return (spoon.x + along * dx, spoon.y + along * dy, z)
 
-        grip_z = self.table_z + SPOON_GRIP_HEIGHT
+        grip_z = self.table_z + grip_height
         start = wrist(-SPOON_SHORT, grip_z)
         entry = (start[0], start[1], grip_z + SPOON_ENTRY)
         hold = wrist(SPOON_PAST, grip_z)
 
         # Turning about the fingers, the spoon reaches this far from them
         # either way, and the camera's sphere this far from the tool's axis
-        below = SPOON_LENGTH - SPOON_GRIP_HEIGHT  # the bowl, once it is down
+        below = SPOON_LENGTH - grip_height  # the bowl, once it is down
         camera_reach = math.hypot(*self.camera_mount[:2]) + CAMERA_GUARD_RADIUS
         tallest = self.table_z + max(CUP_HEIGHT, SHAKER_HEIGHT)
         shaker_top = self.table_z + SHAKER_HEIGHT
         drop_z = max(shaker_top + SPOON_DROP_GAP + below,
                      shaker_top + SPOON_CLEARANCE + CAMERA_GUARD_RADIUS
                      - self.camera_offset(down_at_shaker)[2])
-        turn_z = max(tallest + SPOON_CLEARANCE + max(below, SPOON_GRIP_HEIGHT, camera_reach),
+        turn_z = max(tallest + SPOON_CLEARANCE + max(below, grip_height, camera_reach),
                      drop_z)
         lifted = (hold[0], hold[1], turn_z)
         drop = (shaker.x - held * sx, shaker.y - held * sy, drop_z)
