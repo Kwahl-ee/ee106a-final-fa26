@@ -179,15 +179,16 @@ high enough that the tipped cup and wrist clear it.
   [planner_node.py](path_planning/planner_node.py) are placeholders. The
   shaker's height (0.165 m) now matches
   [vision_params.yaml](../vision/vision/vision_params.yaml), but is not
-  measured; the cup's height (0.10 m) still disagrees with the yaml's 0.12 m.
+  measured. The cup is measured: 9 cm across the top, 5.5 cm at the bottom,
+  12 cm tall (`CUP_LIP_DIAMETER`, `CUP_HEIGHT`, `CUP_INNER_*`, and the vision
+  yaml's `cup_height` and `cup_inner_*`); the 1 cm floor is a guess.
 - **Pouring:** `ANGLE_OF_REPOSE_DEG` (30) is a guess: measure it with
   `repose_test` (see [Measuring the angle of repose](#measuring-the-angle-of-repose)),
   or heap the beads on a flat surface and measure the slope of the heap's side. `CUP_INNER_TOP`,
   `CUP_INNER_BOTTOM` and `CUP_INNER_DEPTH` have to match the vision node's
   cup parameters. `POUR_TABLE` is only used for a cup with no bead height.
-  `CUP_GRIP_TILT_DEG` (9, from the wall slant) is how far the lifted cup
-  hangs off the gripper, because the fingers press its slanted wall flat:
-  measure it (0 if the cup hangs straight).
+  `CUP_GRIP_TILT_DEG` (12, measured) is how far the lifted cup hangs off
+  the gripper, because the fingers press its slanted wall flat.
 - **Gripper:** `arm_executor` assumes the gripper starts open. See the
   [execution README](../execution/README.md) if it starts closed, or to run
   `arm_executor` on its own.
@@ -392,12 +393,12 @@ not part of that check.
   1 cm below the lip (`GRASP_DEPTH`), carry to the shaker, set the cup back. Falls back to the nearest lip, then skips the
   color, if MoveIt cannot solve the path.
 - The cup's tilt, not the gripper's: the fingers press the cup's slanted
-  wall flat, so the lifted cup hangs `CUP_GRIP_TILT_DEG` (9) off the
+  wall flat, so the lifted cup hangs `CUP_GRIP_TILT_DEG` (12, measured) off the
   gripper, toward the pouring lip when held by the far lip, away from it
   when held by the near (pouring) lip. Every tilt of the pour (the model's,
   the log's, the run record's) is the cup's; the gripper is tipped that
   much less (or more) (`tool_tilt`), and the pouring lip is taken where it
-  hangs, `CUP_LIP_DIAMETER` sin 9° (1.3 cm) lower when held across from it
+  hangs, `CUP_LIP_DIAMETER` sin 12° (1.9 cm) lower when held across from it
   (`hanging_lip`).
 - Pouring is six moves: tip, carry, tip, and the same back. Right where it
   was lifted the cup is tipped 60° (`CARRY_TILT_DEG`, which leaves it 30°
@@ -520,9 +521,8 @@ not part of that check.
   measured during the sweep. If the real table is lower than `TABLE_Z` says,
   the camera is that much further from it.
 - Cups are gripped with the fingertips 1 cm below the lip (`GRASP_DEPTH`; at 2 cm
-  the fingers caught on the cup, at 0 they were too high). The heights may
-  not agree: the vision node's `cup_height` says 0.12,
-  `CUP_HEIGHT` 0.10. Measure the cup.
+  the fingers caught on the cup, at 0 they were too high), on the cup's
+  measured 12 cm height (`CUP_HEIGHT`, as the vision node's `cup_height`).
 - Nothing with the spoon on the table has been run on the robot, and the
   spoon is not measured: `SPOON_LENGTH` (0.225, as the vision node's
   `spoon_height`) and `SPOON_GRIP_HEIGHT` are guesses, and the vision node's `spoon_height` must match `SPOON_LENGTH`.

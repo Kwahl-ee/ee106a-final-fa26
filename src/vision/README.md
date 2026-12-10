@@ -360,8 +360,6 @@ what they did. `msg/CupPositions.msg` and `srv/GetCupPositions.srv` in
 - **In `depth` mode an open-top shaker with a thin rim is rejected.** In the
   check, rims of 2 mm and 4 mm were not found and 8 mm was. The 30% fill limit (`min_fill` in
   `shaker_from_depth`) is the cause, and it is not a parameter.
-- **Cup height disagrees with the planner:** 0.12 m here, 0.10 m there
-  (the shaker's 0.165 m now agrees). Measure and set both.
 - Red (hue 124–179) and blue (109–151) overlap.
 - At the closer look the shaker top is about 23 cm from the camera, which may
   be under the D435's minimum depth range. Not checked on the camera.
