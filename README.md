@@ -641,6 +641,24 @@ shaker's top, beside it. Not tried on the robot.
    camera beside the shaker and the table.
 3. If the bowl hits the rim on the way down, raise `SPOON_DROP_GAP`.
 
+### 26. Stirring from other sides (planner)
+
+`Only 1% of the stirring path can be solved` means the very start failed:
+the IK for the level gripper beside the shaker was solved from wherever the
+arm was, and could land on the arm reaching back over its shoulder, from
+where the straight lines cannot be followed. The stirring check now solves
+it facing the shaker, as the executor does, and refuses that kind of answer
+(`IK_MAX_BASE_OFF`). If pointing straight out from the robot cannot be
+solved, the gripper is turned 30, 60 and 90° either way
+(`SPOON_HEADINGS_DEG`), camera on top. Not tried on the robot.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. Spoon and shaker, `custom_recipe:="{red: 0}"`, hand on the e-stop: after
+   the drop the gripper is laid level beside the shaker and stirs. If it is
+   turned, the log says `Stirring with the gripper turned N degrees`.
+3. `Cannot lay the gripper level beside the shaker, at every heading`, or
+   `Only N% of the stirring path` at every heading: send the run folder.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper

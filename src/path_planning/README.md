@@ -497,7 +497,11 @@ not part of that check.
   to be in the shaker already.
 - Mixing: a spoon stands in the shaker, leaning on the rim somewhere. The
   open gripper is laid level, pointing away from the robot, fingers closing
-  sideways and the camera on top (the side is taken from the camera's TF),
+  sideways and the camera on top (the side is taken from the camera's TF;
+  if MoveIt cannot solve that heading, or only with the arm reaching back
+  over its shoulder, it is turned 30, 60 or 90° either way,
+  `SPOON_HEADINGS_DEG`, and the log says `Stirring with the gripper turned
+  N degrees`),
   with its middle 3 cm above the shaker's top (`STIR_ABOVE`), or higher if
   the camera's guard sphere would not clear the shaker, which then needs the
   handle to stand that much higher (`SPOON_LENGTH`). It sweeps
