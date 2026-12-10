@@ -408,7 +408,7 @@ on the robot.
 
 ### 13. Angle of repose test (planner)
 
-`ros2 run path_planning repose_test` measures `ANGLE_OF_REPOSE_DEG`: hand
+`ros2 run path_planning repose_test` measures the angle of repose: hand
 the gripper a cup of beads, type how deep they stand, and press Enter to tip
 it a little more each time; type `p` when the first beads come out. It
 records the tilt and the angle of repose that fits it to
@@ -420,7 +420,7 @@ Not tried on the robot.
 2. `ros2 launch path_planning repose.launch.py`, then in another terminal
    `ros2 run path_planning repose_test`.
 3. A few tries, at two or three bead depths: the angles should agree within
-   a few degrees. Put the mean in `ANGLE_OF_REPOSE_DEG`.
+   a few degrees. Put the mean in `BEAD_REPOSE_DEG` for those beads.
 
 ### 14. Spoon grip tried higher (planner)
 
@@ -485,6 +485,34 @@ the cup's shape.
 1. `colcon build --packages-select path_planning vision && source install/setup.bash`
 2. A run: the fingers close 1 cm under the lip of the 12 cm cup.
 3. `repose_test` with a brim-full cup (12 cm less the floor: type 11).
+
+### 17. Measured angles of repose, whole-cup pours, grasp height (planner)
+
+- **Angles of repose,** from `repose_test` with cups filled level to the
+  brim: big beads (red, green) 50, 58, 58, so 55; small beads (blue) 40, 48,
+  34, so 41 (`BEAD_REPOSE_DEG`). Large beads cannot be levelled exactly, so
+  each reading is good to about 5 degrees.
+- **The wall limit.** 3 cm of big beads in the full cup came out at a cup
+  tilt of 82, long before the heap's surface could reach the lip (about 120
+  at 55 degrees): past about 81 the wall below the pouring lip slopes down
+  to it and the beads roll out along it. The model now takes the cup to be
+  empty past that (`wall_out`, `WALL_SLIDE_DEG` 1).
+- **So every cup is poured out whole for now** (`DUMP_WHOLE_CUP`): with
+  these angles a tilt cannot measure out part of a cup, as nothing comes
+  out until the wall slides and then all of it does. Each cup is tipped to
+  120 degrees (`DUMP_TILT_DEG`) and held 3 s (`DUMP_HOLD_SEC`). A recipe
+  amount above 0 now only says which cups to pour.
+- **Grasp height.** With the 12 cm `CUP_HEIGHT` the fingers stopped 2 to 3
+  cm above the lip. `GRASP_DEPTH` is now 0.03, which puts the fingertips 9
+  cm above the table, where they gripped well with the old 0.10 height.
+
+Not tried on the robot.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. A run: the fingers close about 1 cm under each lip, and the log says
+   `Pouring all of red: ... 120 degrees for 3.0 s`.
+3. The cup should empty into the shaker. If beads are left, raise
+   `DUMP_HOLD_SEC`; if the arm cannot tip that far, lower `DUMP_TILT_DEG`.
 
 ## Open issues
 

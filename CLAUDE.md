@@ -130,8 +130,11 @@ the lab machine: say so when it happens.
 4. **Recipe.** Furthest cup from the robot first, then each time the
    nearest cup left to the last one. Each cup: grip the lip,
    lift, tip, carry tipped to the shaker in one move, tip further to pour,
-   and back. The tilt comes from the bead level, the cup's inside shape and
-   the beads' angle of repose (`pour_tilt`). If that pour cannot be planned,
+   and back. For now every cup is poured out whole (`DUMP_WHOLE_CUP`: tipped
+   to `DUMP_TILT_DEG`); otherwise the tilt comes from the bead level, the
+   cup's inside shape and the beads' angle of repose (`pour_tilt`,
+   `BEAD_REPOSE_DEG`), up to the tilt at which the beads roll out along the
+   wall (`wall_out`). If that pour cannot be planned,
    or one of its moves fails, the cup is set back down and poured from the
    shaker's +x side instead (`FALLBACK_POUR_SIDE`), where the arm reaches
    most easily, rather than ending the run.
@@ -169,7 +172,8 @@ READMEs.
   and `cup_inner_*` in the vision yaml: keep them in step). The 1 cm floor
   (`cup_floor_thickness`, so `CUP_INNER_DEPTH` 0.11) is a guess. The lifted
   cup hangs 12 degrees off the gripper (`CUP_GRIP_TILT_DEG`, measured).
-- `ANGLE_OF_REPOSE_DEG` (30), `GRIPPER_LENGTH`, `SHAKER_HEIGHT` (0.165 in both,
+- `WALL_SLIDE_DEG` (one reading), `GRIPPER_LENGTH` (cup grasps sit 2 cm
+  lower than it says, `GRASP_DEPTH` 0.03 makes up for it), `SHAKER_HEIGHT` (0.165 in both,
   not measured), the lid's `LID_*` constants.
 - `SHAKER_DIAMETER = 0.085` was measured.
 - Only red, green and blue cups are used (yellow and purple were dropped). A
