@@ -45,7 +45,7 @@ vision:
     texture_window: 9
     # A thing with no beads that is at least this share cup-colored (the 'cup'
     # HSV range) is an empty cup, not the shaker.
-    empty_cup_share: 0.35
+    empty_cup_share: 0.7
     # A thing wider than this (m, at the height of a cup's lip) is several
     # things run together or the table's edge, and is dropped. 0 = no limit.
     max_thing_diameter: 0.14
@@ -58,10 +58,10 @@ vision:
     # top. spoon_height must match the planner's SPOON_LENGTH. 0 = never look.
     # From the phone photos; shaker_dark_v is the open shaker's inside brought
     # to the RealSense (see the README's "Reference photos").
-    spoon_height: 0.25           # table to the top of the standing spoon. MEASURE
+    spoon_height: 0.225           # table to the top of the standing spoon. MEASURE
     spoon_max_diameter: 0.05     # across the bowl seen from above, with slack. MEASURE
     min_spoon_area: 800          # pixels
-    spoon_min_fill: 0.5
+    spoon_min_fill: 0.3
     shaker_dark_v: 120
     shaker_dark_share: 0.6
     # Spoon or shaker by height, from the aligned depth image: a thing is the
