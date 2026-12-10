@@ -385,6 +385,27 @@ tried on the robot.
 5. Watch the carry over the shaker: the cup's bottom must clear its rim at
    the lift height (`CARRY_LIFT`).
 
+### 12. Spoon by mixed readings (vision)
+
+The spoon was being taken for the shaker again. A bead-less place is now
+the spoon if fewer than 95% of its sweep (or closer-look) detections said
+`shaker` (`shaker_min_share` in vision_params.yaml): the shaker reads
+steady, the spoon flickers between shaker, spoon and a bead color. One
+`spoon` sighting still makes it the spoon too (`spoon_min_seen`). So the
+shaker cannot be lost that way, the sweep always keeps one shaker (the
+steadiest bead-less place if all came out as the spoon), and the planner
+keeps the sweep's shaker if the closer look calls it the spoon. Not tried
+on the robot.
+
+1. `colcon build --packages-select vision path_planning && source install/setup.bash`
+2. Spoon on the table, bowl up, apart from the shaker and the cups.
+3. `ros2 launch path_planning bringup.launch.py stop_after:=refine debug_image:=true`
+4. Log: `spoon standing at (x, y)` and `Shaker at ...`, at the right places.
+   The run record's `find` event lists each place's `labels`: the shaker's
+   should be 95% or more `shaker`, the spoon's less.
+5. Shaker taken for the spoon: lower `shaker_min_share`. Spoon still the
+   shaker: its readings were steady too; raise it towards 1.0.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper

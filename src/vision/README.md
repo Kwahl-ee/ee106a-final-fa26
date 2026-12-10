@@ -144,7 +144,15 @@ its beads:
    was seen as the spoon in at least `spoon_min_seen` (1) images, however
    often it was taken for the shaker: the spoon test misses the spoon more
    often than not, but has not taken anything else for it. Raise
-   `spoon_min_seen` if the shaker ever comes out as the spoon. A spoon lying down or already
+   `spoon_min_seen` if the shaker ever comes out as the spoon. It is also
+   the spoon if fewer than `shaker_min_share` (0.95) of all its detections
+   said `shaker`: the shaker reads steady, the spoon mixed (shaker, spoon, a
+   bead color now and then). On the sweep there is always a shaker: if every
+   bead-less place came out as the spoon, the one with the fewest spoon
+   readings, then the steadiest, is the shaker. If the closer look calls the
+   sweep's shaker the spoon, the planner keeps it as the shaker (with a
+   warning). Lower `shaker_min_share` if the shaker is taken for the spoon.
+   A spoon lying down or already
    in the shaker is not labeled: the planner then looks for it in the shaker.
    `spoon_height: 0` turns this off.
 7. Any other thing is reported as `shaker`, at the middle of its circle.
