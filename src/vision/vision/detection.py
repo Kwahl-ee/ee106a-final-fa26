@@ -342,6 +342,19 @@ def ray(u, v, intrinsics, width, height, pose):
     return origin, rotation @ np.array([(u - cx) / fx, (v - cy) / fy, 1.0])
 
 
+def axis_distance(u, v, intrinsics, width, height, plane_z, pose):
+    """Return how far pixel (u, v) looks to reach the plane z = plane_z, along the optical axis.
+
+    That is the Z a size seen there is divided by. None if the ray does not go
+    down to the plane.
+    """
+    origin, direction = ray(u, v, intrinsics, width, height, pose)
+    if direction[2] >= -1e-6:  # not looking down
+        return None
+    distance = (plane_z - origin[2]) / direction[2]
+    return distance if distance > 0.0 else None
+
+
 def pixel_to_plane(u, v, intrinsics, width, height, plane_z, pose):
     """Return the point in the base frame where pixel (u, v) looks at the plane z = plane_z."""
     origin, direction = ray(u, v, intrinsics, width, height, pose)
@@ -582,10 +595,10 @@ def shaker_from_depth(depth, intrinsics, pose, low_z, high_z, top_z, diameter=0.
             continue  # scattered points, not a round top
         if diameter > 0.0:
             # how big the circle is in meters, at the height of the top
-            origin, direction = ray(u, v, intrinsics, depth.shape[1], depth.shape[0], pose)
-            if direction[2] >= -1e-6:
+            along_axis = axis_distance(u, v, intrinsics, depth.shape[1], depth.shape[0],
+                                       top_z, pose)
+            if along_axis is None:
                 continue
-            along_axis = (top_z - origin[2]) / direction[2]  # camera to the top, meters
             meters = 2.0 * radius_px * along_axis / fx
             if abs(meters - diameter) > tolerance * diameter:
                 continue
@@ -741,7 +754,7 @@ class Detector:
     def __init__(self, ranges, table_z=0.0, cup_height=0.12, shaker_height=0.165,
                  d_top=0.085, d_bottom=0.05, floor_thickness=0.01, height_margin=0.02,
                  min_blob_area=1500, bead_close_px=21, bead_open_px=9,
-                 shaker_mode='depth', shaker_diameter=0.0, table_box=None,
+                 shaker_mode='leftover', shaker_diameter=0.0, table_box=None,
                  min_thing_area=5000, bead_size_slack=0.15, lid_height=0.03,
                  metal_min_score=0.0, opening_dark_v=120, opening_dark_share=0.6,
                  thing_min_height=0.015, cut_to_table=True, table_min_share=0.2,
@@ -806,73 +819,72 @@ class Detector:
         """
         hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
         height, width = hsv.shape[:2]
-        found = []
+        if depth is not None and depth.shape[:2] != (height, width):
+            depth = cv2.resize(depth, (width, height), interpolation=cv2.INTER_NEAREST)
         self.table = (table_region(hsv, self.things_range, self.table_min_share)
                       if self.cut_to_table else None)
         if debug is not None and self.table is not None:
             outline, _ = cv2.findContours(self.table.astype(np.uint8), cv2.RETR_EXTERNAL,
                                           cv2.CHAIN_APPROX_SIMPLE)
             cv2.drawContours(debug, outline, -1, (0, 200, 0), 3)
-        items = [(label, rng) for label, rng in self.ranges.items()
-                 if label not in (SHAKER_LABEL, THINGS_LABEL, CUP_RANGE_LABEL)]
-        if self.shaker_mode == 'hsv' and SHAKER_LABEL in self.ranges:
-            items.append((SHAKER_LABEL, self.ranges[SHAKER_LABEL]))
-        elif self.shaker_mode == 'depth' and depth is not None:
-            items.append((SHAKER_LABEL, None))
-        for label, rng in items:
-            if label == SHAKER_LABEL and rng is None:
-                if depth.shape[:2] != (height, width):
-                    depth = cv2.resize(depth, (width, height), interpolation=cv2.INTER_NEAREST)
-                low, high = self.shaker_heights()
-                circle = shaker_from_depth(depth, intrinsics, pose, low, high,
-                                           self.top_z(label), self.shaker_diameter,
-                                           box=self.table_box, debug=debug)
-                if circle is None:
-                    continue
-                u, v, diameter, area = circle
-                bead_height = float('nan')
-                plane_z = self.top_z(label)
-            elif label == SHAKER_LABEL:
-                mask = raw_mask(hsv, rng)
-                # a solid object: its top is at the shaker's height
-                blob = largest_whole_blob(clean_mask(mask), self.min_blob_area)
-                if blob is None:
-                    continue
+
+        found = []
+        for label, rng in self.ranges.items():
+            if label in (SHAKER_LABEL, THINGS_LABEL, CUP_RANGE_LABEL):
+                continue
+            disc = bead_disc(
+                raw_mask(hsv, rng), self.bead_close_px, self.bead_open_px, self.min_blob_area,
+                fits=lambda cu, cv_, circle_px: circle_px <= self.rim_px(
+                    cu, cv_, intrinsics, width, height, pose) * (1.0 + self.bead_size_slack))
+            if disc is None:
+                continue
+            u, v, diameter, area = disc
+            bead_height = self.bead_height(u, v, diameter, intrinsics, width, height, pose)
+            # Cast onto the bead surface if we know where it is, else onto the
+            # lip. The cup's axis is vertical, so the middle of the bead
+            # surface is straight below the middle of the lip.
+            plane_z = (self.table_z + self.floor_thickness + bead_height
+                       if not math.isnan(bead_height) else self.top_z(label))
+            found += self.place(label, u, v, diameter, area, bead_height, plane_z,
+                                intrinsics, width, height, pose, debug)
+
+        if self.shaker_mode == 'depth' and depth is not None:
+            low, high = self.shaker_heights()
+            circle = shaker_from_depth(depth, intrinsics, pose, low, high,
+                                       self.top_z(SHAKER_LABEL), self.shaker_diameter,
+                                       box=self.table_box, debug=debug)
+            if circle is not None:
+                found += self.place(SHAKER_LABEL, *circle, float('nan'),
+                                    self.top_z(SHAKER_LABEL), intrinsics, width, height, pose,
+                                    debug)
+        elif self.shaker_mode == 'hsv' and SHAKER_LABEL in self.ranges:
+            # a solid object: its top is at the shaker's height
+            blob = largest_whole_blob(clean_mask(raw_mask(hsv, self.ranges[SHAKER_LABEL])),
+                                      self.min_blob_area)
+            if blob is not None:
                 u, v, area = blob
-                diameter = 2.0 * math.sqrt(area / math.pi)
-                bead_height = float('nan')
-                plane_z = self.top_z(label)
-            else:
-                mask = raw_mask(hsv, rng)
-                disc = bead_disc(
-                    mask, self.bead_close_px, self.bead_open_px, self.min_blob_area,
-                    fits=lambda cu, cv_, circle_px: circle_px <= self.rim_px(
-                        cu, cv_, intrinsics, width, height, pose) * (1.0 + self.bead_size_slack))
-                if disc is None:
-                    continue
-                u, v, diameter, area = disc
-                if not self.on_table(u, v):
-                    continue  # beads, or something their color, beside the table
-                bead_height = self.bead_height(u, v, diameter, intrinsics, width, height, pose)
-                # Cast onto the bead surface if we know where it is, else onto
-                # the lip. The cup's axis is vertical, so the middle of the bead
-                # surface is straight below the middle of the lip.
-                plane_z = (self.table_z + self.floor_thickness + bead_height
-                           if not math.isnan(bead_height) else self.top_z(label))
-            if not self.on_table(u, v):
-                continue
-            point = pixel_to_plane(u, v, intrinsics, width, height, plane_z, pose)
-            if point is None:
-                continue
-            found.append((label, float(point[0]), float(point[1]), float(area),
-                          bead_height, float(u), float(v)))
-            draw_detection(debug, label, u, v, diameter, point)
-        if self.shaker_mode in ('leftover', 'metal'):
-            if depth is not None and depth.shape[:2] != (height, width):
-                depth = cv2.resize(depth, (width, height), interpolation=cv2.INTER_NEAREST)
+                found += self.place(SHAKER_LABEL, u, v, 2.0 * math.sqrt(area / math.pi), area,
+                                    float('nan'), self.top_z(SHAKER_LABEL), intrinsics, width,
+                                    height, pose, debug)
+        elif self.shaker_mode in ('leftover', 'metal'):
             found += self.leftovers(hsv, found, intrinsics, width, height, pose, debug,
                                     depth=depth)
         return found
+
+    def place(self, label, u, v, diameter, area, bead_height, plane_z, intrinsics, width,
+              height, pose, debug):
+        """Return [the detection] of a thing seen at pixel (u, v), its middle at plane_z.
+
+        Empty if that pixel is off the table, or does not look down onto plane_z.
+        """
+        if not self.on_table(u, v):
+            return []  # beads, or something their color, beside the table
+        point = pixel_to_plane(u, v, intrinsics, width, height, plane_z, pose)
+        if point is None:
+            return []
+        draw_detection(debug, label, u, v, diameter, point)
+        return [(label, float(point[0]), float(point[1]), float(area), bead_height,
+                 float(u), float(v))]
 
     def leftovers(self, hsv, cups, intrinsics, width, height, pose, debug=None, depth=None):
         """Return a shaker detection for each thing on the table with no beads in it.
@@ -903,7 +915,7 @@ class Detector:
         if self.table is not None:
             mask[~self.table] = 0
         mask = clean_mask(mask)
-        if self.shaker_mode == 'metal':
+        if self.shaker_mode == 'metal' and depth is not None:
             mask = self.metal_things(mask, intrinsics, pose, depth)
             if self.table is not None:
                 mask[~self.table] = 0
@@ -971,31 +983,25 @@ class Detector:
         with a depth image, everything standing more than thing_min_height
         above the table is a thing too, whatever its color. This takes the
         place of comparing with an image of the empty table, which needs a
-        camera that does not move. Then each blob is filled in: reflections,
-        and the pixels the depth camera gave nothing for, leave holes.
+        camera that does not move. The holes reflections and missing depth
+        leave are filled by round_blobs.
         """
-        if depth is not None:
-            step = 4
-            z = height_map(depth, intrinsics, pose, step)
-            tall = (np.nan_to_num(z, nan=-np.inf) > self.table_z + self.thing_min_height)
-            tall = cv2.resize(tall.astype(np.uint8) * 255, (mask.shape[1], mask.shape[0]),
-                              interpolation=cv2.INTER_NEAREST)
-            mask = clean_mask(cv2.bitwise_or(mask, tall))
-        filled = np.zeros_like(mask)
-        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        cv2.drawContours(filled, contours, -1, 255, -1)
-        return filled
+        if depth is None:
+            return mask
+        step = 4
+        z = height_map(depth, intrinsics, pose, step)
+        tall = (np.nan_to_num(z, nan=-np.inf) > self.table_z + self.thing_min_height)
+        tall = cv2.resize(tall.astype(np.uint8) * 255, (mask.shape[1], mask.shape[0]),
+                          interpolation=cv2.INTER_NEAREST)
+        return clean_mask(cv2.bitwise_or(mask, tall))
 
     def meters(self, u, v, diameter_px, z, intrinsics, width, height, pose):
         """Return how wide a circle diameter_px across at (u, v) is, in meters, at height z.
 
         inf if the camera is not above that height.
         """
-        origin, direction = ray(u, v, intrinsics, width, height, pose)
-        if direction[2] >= -1e-6:
-            return math.inf
-        along_axis = (z - origin[2]) / direction[2]  # camera to that height, meters
-        if along_axis <= 0.0:
+        along_axis = axis_distance(u, v, intrinsics, width, height, z, pose)
+        if along_axis is None:
             return math.inf
         fx = intrinsics[0] * width / intrinsics[4]  # focal length in this image's pixels
         return diameter_px * along_axis / fx
@@ -1006,11 +1012,8 @@ class Detector:
         The rim is the nearest to the camera that beads can be, so no bead
         disc looks wider than this. 0 if the camera is not above the lip.
         """
-        origin, direction = ray(u, v, intrinsics, width, height, pose)
-        if direction[2] >= -1e-6:
-            return 0.0
-        along_axis = (self.top_z('cup') - origin[2]) / direction[2]  # camera to the lip, meters
-        if along_axis <= 0.0:
+        along_axis = axis_distance(u, v, intrinsics, width, height, self.top_z('cup'), pose)
+        if along_axis is None:
             return 0.0
         fx = intrinsics[0] * width / intrinsics[4]  # focal length in this image's pixels
         return fx * self.d_top / along_axis

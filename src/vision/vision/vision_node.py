@@ -34,6 +34,7 @@ callbacks can wait for new images while the image callback keeps running.
 """
 import array
 import collections
+import inspect
 import math
 import os
 import threading
@@ -123,6 +124,21 @@ def looking_down(rotation, max_tilt):
     return rotation[2, 2] <= -math.cos(max_tilt)
 
 
+# Parameter names for the Detector settings whose names are too short to
+# stand on their own; the rest are named as in Detector
+PARAM_NAMES = {'d_top': 'cup_inner_top_diameter', 'd_bottom': 'cup_inner_bottom_diameter',
+               'floor_thickness': 'cup_floor_thickness'}
+
+
+def detector_defaults():
+    """Return {setting: default} for every Detector setting that is a parameter.
+
+    table_box is left out: it comes from table_center, table_size and table_margin.
+    """
+    return {name: p.default for name, p in inspect.signature(Detector).parameters.items()
+            if p.default is not inspect.Parameter.empty and name != 'table_box'}
+
+
 def thing_label(labels):
     """Return what a group of detections in one place is, from {label: times seen}.
 
@@ -180,9 +196,7 @@ def rough_positions(detections, radius, min_seen, box=None):
     """
     things = []
     for group in cluster([d for d in detections if in_box(d[0], d[1], box)], radius):
-        labels = {}
-        for p in group:
-            labels[p[2]] = labels.get(p[2], 0) + 1
+        labels = dict(collections.Counter(p[2] for p in group))  # logged as a dict
         label = thing_label(labels)
         agreed = [p for p in group if p[2] == label]
         if len(agreed) < min_seen:
@@ -223,9 +237,7 @@ def refine_answer(detections, rough, search_radius, cluster_radius, detector):
                           float(np.median([p[1] for p in group])) - rough[1])
 
     group = min(candidates, key=distance)
-    labels = {}
-    for p in group:
-        labels[p[2]] = labels.get(p[2], 0) + 1
+    labels = collections.Counter(p[2] for p in group)
     label = thing_label(labels)
     agreed = [p for p in group if p[2] == label]
     x = float(np.median([p[0] for p in agreed]))
@@ -239,51 +251,21 @@ class VisionNode(Node):
     def __init__(self):
         super().__init__('vision')
 
-        # Measurements, which must match the constants at the top of planner_node.py
-        table_z = float(self.declare_parameter('table_z', 0.0).value)
-        cup_height = float(self.declare_parameter('cup_height', 0.12).value)
-        shaker_height = float(self.declare_parameter('shaker_height', 0.165).value)
-        # Inside of the cup, for turning bead disc size into bead height. MEASURE THESE.
-        d_top = float(self.declare_parameter('cup_inner_top_diameter', 0.085).value)
-        d_bottom = float(self.declare_parameter('cup_inner_bottom_diameter', 0.05).value)
-        floor_thickness = float(self.declare_parameter('cup_floor_thickness', 0.01).value)
-        height_margin = float(self.declare_parameter('height_margin', 0.02).value)
+        # Every Detector setting is a parameter of the same name, with
+        # Detector's own default (see Detector and vision_params.yaml for what
+        # each does). The measurements must match the constants at the top of
+        # planner_node.py.
+        settings = {}
+        for name, default in detector_defaults().items():
+            value = self.declare_parameter(PARAM_NAMES.get(name, name), default).value
+            settings[name] = type(default)(value)
+        shaker_mode = settings['shaker_mode']
+        table_z = settings['table_z']
 
-        # Image processing
-        min_blob_area = int(self.declare_parameter('min_blob_area', 1500).value)
-        # A bead blob this fraction wider than the inside of a cup's rim is not in a cup
-        bead_size_slack = float(self.declare_parameter('bead_size_slack', 0.15).value)
-        bead_close_px = int(self.declare_parameter('bead_close_px', 21).value)
-        bead_open_px = int(self.declare_parameter('bead_open_px', 9).value)
         self.max_rate_hz = float(self.declare_parameter('max_rate_hz', 5.0).value)
         ranges_file = self.declare_parameter('hsv_ranges_file', '').value
         camera_info_topic = self.declare_parameter(
             'camera_info_topic', DEFAULT_CAMERA_INFO_TOPIC).value
-
-        # Shaker: 'depth' finds it as the round patch of points higher than any
-        # cup; 'hsv' finds it by color like the beads; 'leftover' takes it to be
-        # the thing on the table with no beads in it, with no depth image
-        shaker_mode = str(self.declare_parameter('shaker_mode', 'leftover').value)
-        # 'leftover' only: a thing on the table is at least this many pixels
-        min_thing_area = int(self.declare_parameter('min_thing_area', 5000).value)
-        # shaker_mode metal: see Detector. Top of the lid above the table when it lies
-        # on it; things scoring under metal_min_score are not the shaker or the lid;
-        # the middle of the open shaker is darker than opening_dark_v (V, 0-255) over
-        # at least opening_dark_share of it, the lid's is not.
-        lid_height = float(self.declare_parameter('lid_height', 0.03).value)
-        metal_min_score = float(self.declare_parameter('metal_min_score', 0.0).value)
-        opening_dark_v = int(self.declare_parameter('opening_dark_v', 120).value)
-        opening_dark_share = float(self.declare_parameter('opening_dark_share', 0.6).value)
-        # Robustness, see Detector: only what is inside the table's outline counts;
-        # sharp changes of brightness are things (metal mirrors the table); a thing
-        # that is mostly cup-colored is an empty cup; a thing wider than
-        # max_thing_diameter (m) is not one thing.
-        cut_to_table = bool(self.declare_parameter('cut_to_table', True).value)
-        table_min_share = float(self.declare_parameter('table_min_share', 0.2).value)
-        thing_texture = float(self.declare_parameter('thing_texture', 14.0).value)
-        texture_window = int(self.declare_parameter('texture_window', 9).value)
-        empty_cup_share = float(self.declare_parameter('empty_cup_share', 0.35).value)
-        max_thing_diameter = float(self.declare_parameter('max_thing_diameter', 0.14).value)
         # Measure the table height from the depth images of the sweep, instead
         # of trusting table_z. Needs the camera launched with
         # align_depth.enable:=true; without depth images table_z is used.
@@ -294,8 +276,6 @@ class VisionNode(Node):
         self.table_heights = []     # the table's height in each sweep image so far
         self.table_measured = False  # enough images, and they agree
         self.table_frozen = False    # set by /find_cups: the planner has taken the height
-        # Shaker top diameter in meters to check the patch against (0 = any size)
-        shaker_diameter = float(self.declare_parameter('shaker_diameter', 0.0).value)
         depth_topic = self.declare_parameter('depth_topic', DEFAULT_DEPTH_TOPIC).value
         # A depth image must be this close in time to the color image to be used
         self.max_depth_lag = float(self.declare_parameter('max_depth_lag_sec', 0.1).value)
@@ -354,18 +334,7 @@ class VisionNode(Node):
             self.get_logger().error(
                 f'shaker_mode must be leftover, metal, depth or hsv, not {shaker_mode}')
 
-        self.detector = Detector(
-            ranges, table_z=table_z, cup_height=cup_height, shaker_height=shaker_height,
-            d_top=d_top, d_bottom=d_bottom, floor_thickness=floor_thickness,
-            height_margin=height_margin, min_blob_area=min_blob_area,
-            bead_close_px=bead_close_px, bead_open_px=bead_open_px,
-            shaker_mode=shaker_mode, shaker_diameter=shaker_diameter, table_box=table_box,
-            min_thing_area=min_thing_area, bead_size_slack=bead_size_slack,
-            lid_height=lid_height, metal_min_score=metal_min_score,
-            opening_dark_v=opening_dark_v, opening_dark_share=opening_dark_share,
-            cut_to_table=cut_to_table, table_min_share=table_min_share,
-            thing_texture=thing_texture, texture_window=texture_window,
-            empty_cup_share=empty_cup_share, max_thing_diameter=max_thing_diameter)
+        self.detector = Detector(ranges, table_box=table_box, **settings)
 
         self.bridge = CvBridge()
         self.lock = threading.Lock()
