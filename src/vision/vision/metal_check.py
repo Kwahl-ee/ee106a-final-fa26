@@ -13,13 +13,14 @@ moved). Without it, they are the pixels that are not the color of the table
 Prints one line per blob with its features and what it would be taken for,
 best score first, and saves the image with them drawn on as <scene>_metal.png.
 The shaker should win by a clear margin: if it does not, change METAL_WEIGHTS
-in detection.py. Snapshots saved by the vision node's /vision/save_snapshot
-service can be used as the scene.
+in detection.py. Either image can be a picture file or a snapshot (.npz) saved
+by the vision node's /vision/save_snapshot service.
 """
 import argparse
 import os
 
 import cv2
+import numpy as np
 import yaml
 
 from vision.detection import (DEFAULT_THINGS_RANGE, LID_LABEL, SHAKER_LABEL, THINGS_LABEL,
@@ -47,6 +48,14 @@ def check(bgr, background=None, things_range=None, min_area=500, threshold=30,
     return sorted(blobs, key=lambda blob: blob[1]['score'], reverse=True)
 
 
+def read_image(path):
+    """Return the BGR image in a picture file or in a vision node snapshot (.npz), or None."""
+    if path.endswith('.npz'):
+        with np.load(path) as snapshot:
+            return snapshot['bgr'] if 'bgr' in snapshot else None
+    return cv2.imread(path)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('scene', help='image of the table with things on it')
@@ -59,12 +68,12 @@ def main():
                         help='with --empty: how far a pixel must differ, 0 to 255')
     args = parser.parse_args()
 
-    bgr = cv2.imread(args.scene)
+    bgr = read_image(args.scene)
     if bgr is None:
         parser.error(f'cannot read {args.scene}')
     background = None
     if args.empty:
-        background = cv2.imread(args.empty)
+        background = read_image(args.empty)
         if background is None or background.shape != bgr.shape:
             parser.error(f'{args.empty} must be an image the same size as the scene')
     things_range = None
