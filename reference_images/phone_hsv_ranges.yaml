@@ -1,0 +1,22 @@
+# For scripts/check_reference_images.py only, NOT for the robot.
+#
+# The check brings each iPhone photo's brightness to what the RealSense would
+# see (V_rs = 255 (V_phone / 255) ^ 0.57, fitted to the hand-tuned v_min of the
+# three bead colors) and then uses the hand-tuned ranges in
+# src/vision/vision/detection.py, which are the ones to trust. Only hue cannot
+# be mapped like that: the phone sees the green beads at H 86-101, past the
+# hand-tuned range's top of 90, so this lets green reach 100 for the photos.
+# If the RealSense also misses green beads at the edge of the cup, try the
+# same there (hsv_tuner first).
+#
+# Measured on the photos, before the brightness curve (OpenCV HSV, 10th-90th
+# percentile):
+#   table          H 13-17   S 55-111   V 147-218 (shadows ~150, pale spots S 55)
+#   blue beads     H 116-119 S 204-248  V 28-45
+#   green beads    H 86-101  S 183-255  V 7-43
+#   red beads      H 172-177 S 170-247  V 41-102
+#   cup inside     H 103-106 S 82-104   V 130-150
+#   cup outside    H 92-117  S 10-221   V 41-194
+#   shaker inside  H 0-8     S 50-65    V 30-55
+#   spoon disc     H 5       S 30       V 158
+green: {h: [[27, 100]], s_min: 193, v_min: 29}

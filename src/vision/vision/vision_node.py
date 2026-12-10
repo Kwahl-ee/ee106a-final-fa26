@@ -272,8 +272,18 @@ class VisionNode(Node):
         # at least opening_dark_share of it, the lid's is not.
         lid_height = float(self.declare_parameter('lid_height', 0.03).value)
         metal_min_score = float(self.declare_parameter('metal_min_score', 0.0).value)
-        opening_dark_v = int(self.declare_parameter('opening_dark_v', 70).value)
-        opening_dark_share = float(self.declare_parameter('opening_dark_share', 0.3).value)
+        opening_dark_v = int(self.declare_parameter('opening_dark_v', 120).value)
+        opening_dark_share = float(self.declare_parameter('opening_dark_share', 0.6).value)
+        # Robustness, see Detector: only what is inside the table's outline counts;
+        # sharp changes of brightness are things (metal mirrors the table); a thing
+        # that is mostly cup-colored is an empty cup; a thing wider than
+        # max_thing_diameter (m) is not one thing.
+        cut_to_table = bool(self.declare_parameter('cut_to_table', True).value)
+        table_min_share = float(self.declare_parameter('table_min_share', 0.2).value)
+        thing_texture = float(self.declare_parameter('thing_texture', 14.0).value)
+        texture_window = int(self.declare_parameter('texture_window', 9).value)
+        empty_cup_share = float(self.declare_parameter('empty_cup_share', 0.35).value)
+        max_thing_diameter = float(self.declare_parameter('max_thing_diameter', 0.14).value)
         # Measure the table height from the depth images of the sweep, instead
         # of trusting table_z. Needs the camera launched with
         # align_depth.enable:=true; without depth images table_z is used.
@@ -352,7 +362,10 @@ class VisionNode(Node):
             shaker_mode=shaker_mode, shaker_diameter=shaker_diameter, table_box=table_box,
             min_thing_area=min_thing_area, bead_size_slack=bead_size_slack,
             lid_height=lid_height, metal_min_score=metal_min_score,
-            opening_dark_v=opening_dark_v, opening_dark_share=opening_dark_share)
+            opening_dark_v=opening_dark_v, opening_dark_share=opening_dark_share,
+            cut_to_table=cut_to_table, table_min_share=table_min_share,
+            thing_texture=thing_texture, texture_window=texture_window,
+            empty_cup_share=empty_cup_share, max_thing_diameter=max_thing_diameter)
 
         self.bridge = CvBridge()
         self.lock = threading.Lock()
