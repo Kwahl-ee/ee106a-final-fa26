@@ -47,14 +47,14 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
   result says whether it arrived and how far off it stopped.
 - Straight lines: a move of 25 cm or less (`straight_line_max`) is planned
   with `/compute_cartesian_path` and run at 0.6 of MoveIt's speed
-  (`straight_line_speed`, with no joint over `max_joint_speed` 0.8 rad/s). If
+  (`straight_line_speed`, with no joint over `max_joint_speed` 1.2 rad/s). If
   the line cannot be solved, or the move is longer, it is an RRTConnect plan
   in joint space.
 - Direct moves: a goal with `direct: true` is run as a straight line in joint
   space, with every joint turning steadily from where it is to where it has
   to be. It is one move however long it is: the speed ramps up, holds and
-  ramps down once. No joint goes over `max_joint_speed` (0.8 rad/s) or
-  `max_joint_accel` (2.0 rad/s²), and a tool that points straight down at
+  ramps down once. No joint goes over `max_joint_speed` (1.2 rad/s) or
+  `max_joint_accel` (3.0 rad/s²), and a tool that points straight down at
   both ends points straight down all the way.
   The wrist swings on a gentle curve, not a straight line: about 2 cm off the
   line on a 27 cm move. Before moving, every 0.05 rad of the line is checked
@@ -63,8 +63,8 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
   turn more than `direct_max_turn` (2 rad, the arm flipping over; the base
   may turn up to half a turn), the move is planned as if `direct` were false.
   The goal's `max_joint_speed` and `max_joint_accel` replace those two limits
-  for that move, up to `joint_speed_limit` (1.6 rad/s) and
-  `joint_accel_limit` (4.0 rad/s²). The IK starts from the current joints
+  for that move, up to `joint_speed_limit` (2.4 rad/s) and
+  `joint_accel_limit` (6.0 rad/s²). The IK starts from the current joints
   with the base turned to face the goal, so a goal that is the current pose
   turned about the base turns the base joint alone. An IK answer with the
   base more than `ik_max_base_off` (1.2 rad) from facing the goal is the arm
