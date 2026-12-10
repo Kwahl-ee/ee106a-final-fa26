@@ -13,21 +13,15 @@ recipes:
       red: 0.56
       green: 0.89
       blue: 0.62
-      yellow: 0.18
-      purple: 0.19
 
   - name: B
     amount:
       red: 0.56
       green: 0.60
       blue: 0.41
-      yellow: 0.09
-      purple: 0.74
 
   - name: C
     amount:
       red: 0.77
       green: 0.21
       blue: 0.02
-      yellow: 0.91
-      purple: 0.30
