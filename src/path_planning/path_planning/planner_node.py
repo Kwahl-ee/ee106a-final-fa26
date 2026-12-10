@@ -185,8 +185,11 @@ POUR_HOLD_SEC = 2.0       # how long the cup is held tipped for the beads to run
 # WALL_SLIDE_DEG). The cup is tipped to DUMP_TILT_DEG and held DUMP_HOLD_SEC.
 # False: tip as far as the model says for the amount.
 DUMP_WHOLE_CUP = True
-DUMP_TILT_DEG = 120.0
-DUMP_HOLD_SEC = 3.0
+# As little as empties the cup: at 95 the wall below the pouring lip slopes
+# 14 degrees down to it and the floor is past vertical, 13 degrees past where
+# the beads were seen to roll out (wall_out). Raise it if beads stay in.
+DUMP_TILT_DEG = 95.0
+DUMP_HOLD_SEC = 4.0  # longer than at a steeper tilt: the beads run out more slowly
 # The cup is carried tipped at least this many degrees short of the tilt at
 # which the first beads would come out
 SPILL_MARGIN_DEG = 8.0
