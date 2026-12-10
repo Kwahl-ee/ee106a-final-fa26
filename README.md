@@ -675,6 +675,19 @@ tried on the robot.
 3. Too fast or jerky: lower `max_joint_speed` and `max_joint_accel` (launch
    parameters of the executor, or their defaults in `arm_executor.py`).
 
+### 28. Stirring: handle caught 3 cm lower, a little faster (planner)
+
+The level gripper now catches the spoon's handle with its middle level with
+the shaker's top (`STIR_ABOVE` 0, was 0.03), and stirs about a third
+faster (`MIX_SPEED` 1.3 rad/s, `MIX_ACCEL` 4.0 rad/s², were 1.0 and 3.0).
+Not tried on the robot.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. Spoon and shaker, `custom_recipe:="{red: 0}"`, hand on the e-stop.
+3. The fingers sweep across the top at the rim's height. If they catch the
+   rim or push the shaker, raise `STIR_ABOVE` a centimeter at a time. If
+   the shaker is dragged about while stirring, lower `MIX_ACCEL`.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper

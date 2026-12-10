@@ -502,7 +502,8 @@ not part of that check.
   over its shoulder, it is turned 30, 60 or 90° either way,
   `SPOON_HEADINGS_DEG`, and the log says `Stirring with the gripper turned
   N degrees`),
-  with its middle 3 cm above the shaker's top (`STIR_ABOVE`), or higher if
+  with its middle level with the shaker's top (`STIR_ABOVE` 0; was 3 cm
+  above), or higher if
   the camera's guard sphere would not clear the shaker, which then needs the
   handle to stand that much higher (`SPOON_LENGTH`). It sweeps
   across the top from 3 cm short of the near rim until the fingertips are
@@ -511,7 +512,7 @@ not part of that check.
   middle (`STIR_BACK`) and moves it round four circles of 2 cm
   (`MIX_TURNS`, `MIX_RADIUS`) in one `direct` move through 16 points a
   circle, then lets go and goes straight up. In a model of the arm the
-  circles take about 9 s; `MIX_ACCEL` and `MIX_SPEED` set the pace. If the
+  circles take about 7 s; `MIX_ACCEL` (4.0) and `MIX_SPEED` (1.3) set the pace. If the
   executor cannot run the circles, the spoon is let go. The planner warns
   if a cup stands between the robot and the shaker, where the arm comes in
   low.
@@ -562,7 +563,7 @@ not part of that check.
   poses. The spoon itself is not in the planning scene: the gripper is
   taken to swing it clear by the heights alone.
 - The stirring has not been run on the robot. The spoon's handle has to
-  stand more than 3 cm above the shaker's top and within the open fingers'
+  stand above the shaker's top and within the open fingers'
   width (the rim is 8.5 cm across). A handle the fingers do not pass is
   pushed along by the palm: `STIR_PAST` has to stay under the length of the
   fingers, or the palm pushes the shaker over. The shaker is not held while
