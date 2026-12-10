@@ -35,6 +35,7 @@ callbacks can wait for new images while the image callback keeps running.
 import array
 import collections
 import inspect
+import json
 import math
 import os
 import threading
@@ -52,10 +53,12 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import (DurabilityPolicy, QoSProfile, ReliabilityPolicy,
+                       qos_profile_sensor_data)
 from rclpy.time import Time
 from scipy.spatial.transform import Rotation
 from sensor_msgs.msg import CameraInfo, Image
+from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
@@ -68,6 +71,11 @@ FIND_CUPS_ACTION = '/find_cups'
 REFINE_CUP_ACTION = '/refine_cup'
 CLEAR_SERVICE = '/vision/clear_detections'
 SNAPSHOT_SERVICE = '/vision/save_snapshot'
+# What the node sees and answers, for path_planning's run_logger to keep (the
+# format is in path_planning/run_events.py). Latched, as the planner's are.
+EVENTS_TOPIC = '/bartender/events'
+EVENTS_QOS = QoSProfile(depth=1000, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                        reliability=ReliabilityPolicy.RELIABLE)
 DEFAULT_CAMERA_INFO_TOPIC = '/camera/camera/color/camera_info'
 # Depth lined up pixel for pixel with the color image. Needs the camera
 # launched with align_depth.enable:=true
@@ -137,6 +145,26 @@ def detector_defaults():
     """
     return {name: p.default for name, p in inspect.signature(Detector).parameters.items()
             if p.default is not inspect.Parameter.empty and name != 'table_box'}
+
+
+def plain(value):
+    """Return `value` as json can write it: tuples as lists, numpy as Python, NaN as None."""
+    if isinstance(value, dict):
+        return {str(k): plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [plain(v) for v in value]
+    if hasattr(value, 'tolist'):
+        return plain(value.tolist())
+    if isinstance(value, float):
+        return round(value, 5) if math.isfinite(value) else None
+    return value
+
+
+def event_line(kind, **fields):
+    """Return one event as a line of JSON, as path_planning/run_events.py writes them."""
+    event = {'t': round(time.time(), 3), 'source': 'vision', 'kind': kind}
+    event.update({k: plain(v) for k, v in fields.items()})
+    return json.dumps(event, separators=(',', ':'))
 
 
 def thing_label(labels):
@@ -356,6 +384,7 @@ class VisionNode(Node):
         # rqt_image_view). Turn on with: --ros-args -p debug_image:=true
         self.debug_image = bool(self.declare_parameter('debug_image', False).value)
         self.debug_pub = self.create_publisher(Image, '/vision/debug_image', 1)
+        self.events_pub = self.create_publisher(String, EVENTS_TOPIC, EVENTS_QOS)
 
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
@@ -459,6 +488,8 @@ class VisionNode(Node):
         if self.want_snapshot:
             self.want_snapshot = False
             self.save_snapshot(bgr, depth, pose, found)
+        self.event('seen', phase='refine' if closer_look else 'sweep', camera=pose[0],
+                   things=[(label, x, y, bead_height) for x, y, label, _, _, bead_height in found])
 
         with self.lock:
             if self.refining is not None:
@@ -501,6 +532,7 @@ class VisionNode(Node):
         self.detector.table_z = float(middle)
         measured = count >= TABLE_MIN_IMAGES and high - low <= TABLE_MAX_SPREAD
         if measured and not self.table_measured:
+            self.event('table', z=float(middle), images=count)
             self.get_logger().info(
                 f'Table top measured at z = {middle:.3f} m in {BASE_FRAME} '
                 f'(the table_z parameter says {self.table_param:.3f})')
@@ -601,6 +633,13 @@ class VisionNode(Node):
                 f'  off the table, not reported: {label} at ({x:.3f}, {y:.3f}) in {seen} '
                 f'images. The table area is x {box[0]:.2f} to {box[1]:.2f}, y {box[2]:.2f} to '
                 f'{box[3]:.2f}: if this is a cup, table_center and table_size are wrong')
+        self.event('find', table_z=result.table_z, table_measured=result.table_measured,
+                   detections=len(detections),
+                   kept=[(label, x, y, seen, places)
+                         for x, y, seen, _, label, places in positions],
+                   second_choice=[(label, x, y, seen, places)
+                                  for x, y, seen, _, label, places in dropped],
+                   off_table=[(label, x, y, seen) for x, y, seen, _, label, _ in off_table])
         goal_handle.succeed()
         return result
 
@@ -646,8 +685,18 @@ class VisionNode(Node):
                 self.get_logger().info(f'  thing with no beads, taken for {taken_for}: {text}')
         else:
             self.get_logger().warn(f'Refine ({rough[0]:.3f}, {rough[1]:.3f}): nothing there')
+        self.event('refine', rough=rough, found=found, label=label, position=(x, y, z),
+                   bead_height=bead_height, detections=len(detections))
         goal_handle.succeed()  # always end with a result, the planner has no timeout
         return result
+
+    def event(self, kind, **fields):
+        """Publish one event for run_logger. Never lets a failure stop the node."""
+        try:
+            self.events_pub.publish(String(data=event_line(kind, **fields)))
+        except Exception as error:
+            self.get_logger().warn(f'Could not publish a {kind} event: {error}',
+                                   throttle_duration_sec=10.0)
 
     def snapshot_callback(self, request, response):
         """Save the next usable image, its depth and the camera pose, for offline tuning."""

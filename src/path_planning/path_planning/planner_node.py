@@ -35,14 +35,17 @@ from rclpy.action import ActionClient
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import (DurabilityPolicy, QoSProfile, ReliabilityPolicy,
+                       qos_profile_sensor_data)
 from rclpy.time import Time
 from scipy.spatial.transform import Rotation
 from sensor_msgs.msg import CameraInfo, Image, JointState
+from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from path_planning.moveit_check import MoveItCheck
+from path_planning.run_events import EVENTS_TOPIC, encode, job_fields
 
 # ---------------------------------------------------------------------------
 # The table, in the base_link frame, in meters. Placeholders: measure these!
@@ -225,6 +228,10 @@ TABLE_THICKNESS = 0.05    # of the box put in the MoveIt planning scene for the 
 # ---------------------------------------------------------------------------
 # Names shared with the other nodes
 # ---------------------------------------------------------------------------
+# What happens in a run is published on EVENTS_TOPIC for run_logger to keep.
+# Latched, so a logger that starts late still gets the first ones.
+EVENTS_QOS = QoSProfile(depth=1000, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                        reliability=ReliabilityPolicy.RELIABLE)
 BASE_FRAME = 'base_link'
 WRIST_FRAME = 'wrist_3_link'
 CAMERA_FRAME = 'camera_color_optical_frame'  # broadcast by bringup.launch.py
@@ -543,6 +550,7 @@ class Planner(Node):
             recipe_name = self.get_parameter('recipe').value
             self.recipe = load_recipe(self.get_parameter('recipes_file').value, recipe_name)
         self.get_logger().info(f'Making recipe {recipe_name}: {self.recipe}')
+        self.recipe_name = recipe_name
         # For testing the looking without picking anything up: 'sweep' stops
         # once the vision node has said roughly where everything is, 'refine'
         # once every closer look is done. '' runs the whole thing.
@@ -589,6 +597,7 @@ class Planner(Node):
         self.create_subscription(
             Image, CAMERA_IMAGE_TOPIC, self.image_callback, qos_profile_sensor_data)
         self.sweep_image_pub = self.create_publisher(Image, SWEEP_IMAGE_TOPIC, 10)
+        self.events_pub = self.create_publisher(String, EVENTS_TOPIC, EVENTS_QOS)
 
         self.goto_cli = ActionClient(self, GoToPose, GOTO_POSE_ACTION)
         self.find_cli = ActionClient(self, FindCups, FIND_CUPS_ACTION)
@@ -640,6 +649,16 @@ class Planner(Node):
         if not self.started:
             if self._ready():
                 self.started = True
+                self._event('start', recipe_name=self.recipe_name, recipe=self.recipe,
+                            stop_after=self.stop_after, table_center=TABLE_CENTER,
+                            table_size=TABLE_SIZE, sweep_margin=SWEEP_MARGIN,
+                            table_z=self.table_z, camera_mount=self.camera_mount,
+                            sizes={'cup_lip_diameter': CUP_LIP_DIAMETER,
+                                   'cup_height': CUP_HEIGHT,
+                                   'shaker_diameter': SHAKER_DIAMETER,
+                                   'shaker_height': SHAKER_HEIGHT,
+                                   'gripper_length': GRIPPER_LENGTH,
+                                   'camera_guard_radius': CAMERA_GUARD_RADIUS})
                 self.queue_sweep()
                 self.execute_jobs()
         elif isinstance(self.current, (Look, Wait)):
@@ -657,6 +676,10 @@ class Planner(Node):
                 self.get_logger().error(f'{reason}, asking the execution node to stop')
                 self.goal_handle.cancel_goal_async().add_done_callback(
                     lambda _: self._give_up(reason))
+
+    def _event(self, kind, **fields):
+        """Publish one event for run_logger (see run_events.py)."""
+        self.events_pub.publish(String(data=encode('planner', kind, **fields)))
 
     # -----------------------------------------------------------------------
     # Starting up
@@ -1091,12 +1114,14 @@ class Planner(Node):
         if self.done:
             return
         if not self.job_queue:
+            self._event('done')
             self.get_logger().info('No jobs left, shutting down.')
             self.done = True
             rclpy.try_shutdown()
             return
 
         job = self.job_queue.pop(0)
+        self._event('job', job=type(job).__name__, left=len(self.job_queue), **job_fields(job))
         if isinstance(job, Move):
             self._move(job)
         elif isinstance(job, Look):
@@ -1131,6 +1156,7 @@ class Planner(Node):
         if self.done:
             return
         self.done = True
+        self._event('gave_up', reason=reason)
         self.get_logger().error(f'{reason}, giving up')
         rclpy.try_shutdown()
 
@@ -1192,12 +1218,15 @@ class Planner(Node):
     def _on_moved(self, result):
         # the execution node only reports success once the wrist is within 1 cm
         if result.success:
+            self._event('moved', label=self.current.label)
             self._finish_current()
         else:
             self._move_failed(result.message)
 
     def _move_failed(self, why):
         job = self.current
+        self._event('move_failed', label=job.label, why=why,
+                    then='fallback' if job.fallback else 'skip' if job.optional else 'give up')
         if job.fallback:
             self.get_logger().warn(
                 f'Could not reach {job.label} in one move ({why}), going in steps')
@@ -1228,6 +1257,8 @@ class Planner(Node):
             lambda: self._give_up('The vision node turned down the find request'))
 
     def _on_found(self, result):
+        self._event('found', table_measured=result.table_measured, table_z=result.table_z,
+                    places=[(p.x, p.y) for p in result.positions], labels=list(result.labels))
         # The vision node measures the table height from the depth images of
         # the sweep. Every height from here on is worked out from it.
         if not result.table_measured:
@@ -1266,6 +1297,7 @@ class Planner(Node):
                 f'  {label or "something"} roughly at ({x:.3f}, {y:.3f})'
                 + (f', and {others} more places it could be' if others else ''))
 
+        self._event('to_look_at', first=first, backups=self.backups, table_z=self.table_z)
         if self.stop_after == 'sweep':
             self.streaming = False
         else:
@@ -1285,6 +1317,9 @@ class Planner(Node):
 
     def _on_refined(self, result):
         job, p = self.current, result.position
+        self._event('refined', rough=(job.x, job.y), expected=job.label, found=result.found,
+                    label=result.label, position=(p.x, p.y, p.z),
+                    bead_height=getattr(result, 'bead_height', math.nan))
         if not result.found:
             self.get_logger().warn(f'Nothing at ({job.x:.2f}, {job.y:.2f}) on the closer look')
         elif result.label == SHAKER_LABEL and self.shaker is not None:
@@ -1338,10 +1373,13 @@ class Planner(Node):
         try:
             jobs = self.plan_ingredient(job.color, job.amount, far=True)
         except NoPath as error:
+            self._event('no_path', what=f'{job.color} by the far lip', why=str(error))
             self.get_logger().warn(f'{error}. Trying the near lip instead')
             try:
                 jobs = self.plan_ingredient(job.color, job.amount, far=False)
             except NoPath as error:
+                self._event('no_path', what=f'{job.color} by the near lip', why=str(error),
+                            then=f'leaving {job.color} out')
                 self.get_logger().error(f'{error}. Leaving {job.color} out')
                 jobs = []
 
@@ -1385,6 +1423,9 @@ class Planner(Node):
         self.get_logger().info(
             f'Pouring {job.amount:.2f} of {job.color}: tipping {math.degrees(first):.0f} degrees '
             f'for the carry and {math.degrees(tilt):.0f} degrees for {hold:.1f} s ({how})')
+        self._event('pour', color=job.color, amount=job.amount, bead_height=job.bead_height,
+                    carry_tilt_deg=math.degrees(first), tilt_deg=math.degrees(tilt),
+                    hold_sec=hold, first_out_deg=math.degrees(spills))
 
         def steps(start, end, apart):
             """Return the tilts from start to end, `apart` degrees apart, without start itself."""
@@ -1456,6 +1497,7 @@ class Planner(Node):
         try:
             jobs = self.plan_mix()
         except NoPath as error:
+            self._event('no_path', what='the mixing', why=str(error), then='leaving it out')
             self.get_logger().error(f'{error}. Leaving the mixing out')
             jobs = []
         else:
@@ -1469,6 +1511,7 @@ class Planner(Node):
         try:
             jobs = self.plan_lid()
         except NoPath as error:
+            self._event('no_path', what='the lid', why=str(error), then='leaving the lid off')
             self.get_logger().error(f'{error}. Leaving the lid off')
             jobs = []
         else:

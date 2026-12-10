@@ -29,6 +29,7 @@ setup(
     entry_points={
         'console_scripts': [
             'planner = path_planning.planner_node:main',
+            'run_logger = path_planning.run_logger:main',
         ],
     },
 )
