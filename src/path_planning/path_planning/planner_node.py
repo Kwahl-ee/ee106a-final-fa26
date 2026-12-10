@@ -304,6 +304,12 @@ SPOON_ENTRY = 0.10        # it is laid level this far above where it comes in
 # degrees from that, tried in this order. The only rule for the level
 # gripper is that the camera is on top; pointing out is only the first choice.
 SPOON_HEADINGS_DEG = (0.0, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0)
+# The gripper takes the spoon's stem level if it can, else tipped this many
+# degrees from level, tried in this order at each heading (positive: the
+# fingers point down). The stem is held at that angle to the fingers, and the
+# gripper is tipped the other way when the spoon goes into the shaker so the
+# stem hangs straight down there.
+SPOON_PITCHES_DEG = (0.0, 10.0, -10.0, 20.0, -20.0)
 # An IK answer with the base further than this (rad) from facing the goal is
 # the arm reaching back over its shoulder: the executor refuses those
 # (its ik_max_base_off, keep the two the same), so the planner does too
@@ -792,6 +798,15 @@ def level_quat(toward, camera_y=1.0):
             up[0] * point[1] - up[1] * point[0])
     matrix = [[side[i], up[i], point[i]] for i in range(3)]
     return tuple(float(v) for v in Rotation.from_matrix(matrix).as_quat())
+
+
+def pitched_quat(quat, angle):
+    """Return `quat` tipped by `angle` about the tool's x axis: positive points the tool down.
+
+    For a level tool from level_quat, whose y axis is up.
+    """
+    turned = Rotation.from_quat(quat) * Rotation.from_rotvec((angle, 0.0, 0.0))
+    return tuple(float(v) for v in turned.as_quat())
 
 
 def rolled_quat(quat, angle):
@@ -1424,14 +1439,15 @@ class Planner(Node):
         first = None
         for height in heights:
             errors = []
-            for turn in SPOON_HEADINGS_DEG:
+            for turn, pitch in [(t, p) for t in SPOON_HEADINGS_DEG for p in SPOON_PITCHES_DEG]:
                 try:
-                    jobs = self.spoon_drop_at(height, math.radians(turn))
+                    jobs = self.spoon_drop_at(height, math.radians(turn), math.radians(pitch))
                 except NoPath as error:
                     first = first or error
-                    errors.append(f'{turn:+.0f} deg: {error}')
+                    errors.append(f'{turn:+.0f} deg tipped {pitch:+.0f}: {error}')
                     self._event('no_path', what=f'the spoon gripped {height * 100:.0f} cm up, '
-                                f'turned {turn:+.0f} degrees', why=str(error))
+                                f'turned {turn:+.0f} degrees, tipped {pitch:+.0f}',
+                                why=str(error))
                     continue
                 if height > SPOON_GRIP_HEIGHT:
                     self.get_logger().warn(
@@ -1442,27 +1458,34 @@ class Planner(Node):
                     self.get_logger().warn(
                         f'Coming at the spoon turned {turn:+.0f} degrees from pointing '
                         'straight out from the robot, which MoveIt could not do')
+                if pitch:
+                    self.get_logger().warn(
+                        f'Gripping the spoon with the gripper tipped {pitch:+.0f} degrees from '
+                        'level (positive: fingers down), which MoveIt could do where level '
+                        'it could not')
                 return jobs
             self.get_logger().warn(
                 f'Gripping the spoon {height * 100:.0f} cm above the table: no heading '
-                f'works ({"; ".join(errors)})')
+                f'or tilt works ({"; ".join(errors)})')
         raise NoPath(f'{first} with the spoon gripped {SPOON_GRIP_HEIGHT * 100:.0f} to '
                      f'{heights[-1] * 100:.0f} cm above the table')
 
-    def spoon_drop_at(self, grip_height, turn=0.0):
+    def spoon_drop_at(self, grip_height, turn=0.0, pitch=0.0):
         """Return the jobs that drop the spoon in the shaker, gripping it `grip_height` up.
 
         The gripper lies level, camera on top, pointing away from the robot
-        turned by `turn` (rad, counterclockwise seen from above), and comes
-        in to the stem `grip_height` above the table, as the
+        turned by `turn` (rad, counterclockwise seen from above) and tipped
+        `pitch` (rad, positive points the fingers down), and comes along its
+        own axis in to the stem `grip_height` above the table, as the
         stirring does to the handle. Holding it, it goes straight up until the
         spoon, turned end over end about the fingers, and the camera's guard
         sphere, turned with it, clear the tallest thing on the table by
         SPOON_CLEARANCE, and turns the tool half a turn about its own axis:
         the bowl is now down and the camera under the gripper. At that height
-        it goes over the shaker, comes down until the bowl's tip is
-        SPOON_DROP_GAP above the shaker's top, lets go, goes
-        back up and turns the camera back on top with the hand empty.
+        it goes over the shaker, tipped `pitch` the other way so the stem
+        hangs straight down, comes down until the bowl's tip is
+        SPOON_DROP_GAP above the shaker's top, lets go, goes back up, levels
+        the gripper and turns the camera back on top with the hand empty.
 
         Raises NoPath if MoveIt cannot solve the moves. Nothing moves in here.
         """
@@ -1472,21 +1495,28 @@ class Planner(Node):
 
         out = math.atan2(*reversed(heading(spoon, 'spoon'))) + turn
         dx, dy = math.cos(out), math.sin(out)  # the way the gripper points
-        up = level_quat(out, camera_y)
+        up = pitched_quat(level_quat(out, camera_y), pitch)
         down = rolled_quat(up, math.pi)
         sx, sy = heading(shaker, 'shaker')
         up_at_shaker = level_quat(math.atan2(sy, sx), camera_y)
         down_at_shaker = rolled_quat(up_at_shaker, math.pi)
-
-        def wrist(tips, z):
-            """wrist_3_link with the fingertips `tips` out from the spoon, along the heading."""
-            along = tips - GRIPPER_LENGTH
-            return (spoon.x + along * dx, spoon.y + along * dy, z)
+        # Rolled half a turn, the tool's tip is the other way: tipped by the
+        # same angle in the tool's own frame, the stem hangs straight down
+        drop_quat = pitched_quat(down_at_shaker, pitch)
+        # the tool's axis, from wrist_3_link out through the fingers
+        axis = (math.cos(pitch) * dx, math.cos(pitch) * dy, -math.sin(pitch))
 
         grip_z = self.table_z + grip_height
-        start = wrist(-SPOON_SHORT, grip_z)
-        entry = (start[0], start[1], grip_z + SPOON_ENTRY)
-        hold = wrist(SPOON_PAST, grip_z)
+
+        def wrist(tips):
+            """wrist_3_link with the fingertips `tips` past the stem, along the tool's axis."""
+            along = tips - GRIPPER_LENGTH
+            return (spoon.x + along * axis[0], spoon.y + along * axis[1],
+                    grip_z + along * axis[2])
+
+        start = wrist(-SPOON_SHORT)
+        entry = (start[0], start[1], start[2] + SPOON_ENTRY)
+        hold = wrist(SPOON_PAST)
 
         # Turning about the fingers, the spoon reaches this far from them
         # either way, and the camera's sphere this far from the tool's axis
@@ -1494,11 +1524,15 @@ class Planner(Node):
         camera_reach = math.hypot(*self.camera_mount[:2]) + CAMERA_GUARD_RADIUS
         tallest = self.table_z + max(CUP_HEIGHT, SHAKER_HEIGHT)
         shaker_top = self.table_z + SHAKER_HEIGHT
-        drop_z = shaker_top + SPOON_DROP_GAP + below
+        # where the stem is held, over the middle of the shaker; the tool,
+        # tipped up by `pitch` there, reaches it from the wrist
+        grip_at_drop = shaker_top + SPOON_DROP_GAP + below
+        flat = held * math.cos(pitch)
+        drop_z = grip_at_drop - held * math.sin(pitch)
         turn_z = max(tallest + SPOON_CLEARANCE + max(below, grip_height, camera_reach),
                      drop_z)
         lifted = (hold[0], hold[1], turn_z)
-        drop = (shaker.x - held * sx, shaker.y - held * sy, drop_z)
+        drop = (shaker.x - flat * sx, shaker.y - flat * sy, drop_z)
         over = (drop[0], drop[1], turn_z)
 
         steps = max(2, math.ceil(180.0 / SPOON_TURN_STEP_DEG))
@@ -1509,26 +1543,34 @@ class Planner(Node):
         self._check_path(entry, [start, hold, lifted], up,
                          'Cannot lay the gripper level beside the spoon',
                          'the way in to the spoon and up', facing=True)
-        for point, quat, what in [(lifted, down, 'turn the spoon over'),
-                                  (over, up_at_shaker, 'turn the camera back on top')]:
+        checks = [(lifted, down, 'turn the spoon over'),
+                  (over, up_at_shaker, 'turn the camera back on top')]
+        if pitch:
+            checks.append((over, down_at_shaker, 'level the empty gripper over the shaker'))
+        for point, quat, what in checks:
             if self.moveit.compute_ik(self.joint_state, *point, quat) is None:
                 raise NoPath(f'Cannot {what}')
-        self._check_path(over, [drop, over], down_at_shaker, 'Cannot hold it over the shaker',
+        self._check_path(over, [drop, over], drop_quat, 'Cannot hold it over the shaker',
                          'the way down to the shaker')
+        level_again = [Move(*over, 'level the empty gripper', quat=down_at_shaker,
+                            direct=True)] if pitch else []
 
         return [
             Grip(open=True),
-            Move(*entry, 'beside the spoon with the gripper level', quat=up, direct=True),
-            Move(*start, 'level with the spoon\'s stem', quat=up),
+            Move(*entry, 'beside the spoon with the gripper level'
+                 + (f', tipped {math.degrees(pitch):+.0f} degrees' if pitch else ''),
+                 quat=up, direct=True),
+            Move(*start, 'in line with the spoon\'s stem', quat=up),
             Move(*hold, 'fingers round the spoon\'s stem', quat=up),
             Grip(open=False),
             *line_moves(hold, lifted, 'lift the spoon', quat=up),
             # one move through the half turn, without stopping
             Move(*lifted, 'turn the spoon bowl down', quat=down, direct=True, via=turning),
-            Move(*over, 'carry the spoon over the shaker', quat=down_at_shaker, direct=True),
-            *line_moves(over, drop, 'lower the spoon to the shaker', quat=down_at_shaker),
+            Move(*over, 'carry the spoon over the shaker', quat=drop_quat, direct=True),
+            *line_moves(over, drop, 'lower the spoon to the shaker', quat=drop_quat),
             Grip(open=True),
-            *line_moves(drop, over, 'up from the shaker', quat=down_at_shaker),
+            *line_moves(drop, over, 'up from the shaker', quat=drop_quat),
+            *level_again,
             Move(*over, 'turn the camera back on top', quat=up_at_shaker, direct=True,
                  via=back),
             Wait(SPOON_SETTLE_SEC, 'let the spoon settle in the shaker'),
