@@ -422,6 +422,44 @@ Not tried on the robot.
 3. A few tries, at two or three bead depths: the angles should agree within
    a few degrees. Put the mean in `ANGLE_OF_REPOSE_DEG`.
 
+### 14. Spoon grip tried higher (planner)
+
+The mixing was left out with `Only 0% of the way in to the spoon and up can
+be solved`: MoveIt could not lay the gripper level 8 cm above the table to
+come in to the spoon's stem (most likely the wrist meets the table). The
+stirring, which comes in the same way about 20 cm up, could. Now the grip
+is tried 2 cm higher at a time, up to 16 cm (`SPOON_GRIP_STEP`,
+`SPOON_GRIP_MAX_HEIGHT`), and the first height MoveIt can solve is used.
+`SPOON_LENGTH` is 0.225 m, as the vision yaml's `spoon_height`. Not tried on
+the robot.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. A run with the spoon standing on the table, bowl up.
+3. Expect `Gripping the spoon N cm above the table, not 8` (or nothing if 8
+   works), then `Putting the spoon from the table in the shaker`.
+4. If every height fails, the message names the reason at 8 cm and the
+   heights tried. Measure where the bowl starts on the spoon and keep
+   `SPOON_GRIP_MAX_HEIGHT` under it; send the run folder if it still fails.
+
+### 15. Cup hanging off the gripper (planner)
+
+The cup's walls lean out about 9 degrees, and the fingers press the gripped
+wall flat, so the lifted cup hangs that far off the gripper
+(`CUP_GRIP_TILT_DEG`). In the angle of repose test the cup was at about 89
+degrees when the gripper was at 80. Now every tilt the pour model and the
+test use is the cup's own: the planner tips the gripper 9 degrees less
+when held by the far lip (more by the near lip), and takes the pouring lip
+where it hangs, 1.3 cm lower. `repose_test` adds the 9 degrees to the
+gripper's tilt and shows both. Not tried on the robot.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. Lift a cup with the arm (or in `repose_test`) and measure the angle
+   between the gripper and the cup's axis. Set `CUP_GRIP_TILT_DEG` to it
+   (0 if the cup hangs straight).
+3. Run `repose_test` again: `p` prints the cup's tilt (gripper plus
+   `CUP_GRIP_TILT_DEG`) and the angle of repose from it.
+4. A pour: the first beads should come out at about the tilt the log gives.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper
