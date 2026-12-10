@@ -97,11 +97,12 @@ SWEEP_MARGIN = 0.03
 SWEEP_EXTRA_HEIGHT = 0.10
 # The sweep is one straight line of the camera along the table, without
 # stopping: the vision node reads the images as they come. This is the top
-# speed of any joint on the way, in rad/s (about 0.15 m/s of the camera).
+# speed of any joint on the way, in rad/s (about 0.25 m/s of the camera;
+# was 0.25 rad/s).
 # Slower gives the vision node more and sharper images of each thing. It only
 # uses sweep images taken slower than its sweep_max_speed and
 # sweep_max_turn_rate_deg, so raise those too if you raise this.
-SWEEP_JOINT_SPEED = 0.25
+SWEEP_JOINT_SPEED = 0.40
 SWEEP_VIA_STEP = 0.05  # the line is held by passing through points this far apart, m
 LOOK_SEC = 1.0        # hold still this long at each end of the sweep
 # A sphere of this radius round the camera lens is fixed to the wrist in
