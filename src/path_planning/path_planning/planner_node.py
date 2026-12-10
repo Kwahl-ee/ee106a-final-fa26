@@ -557,6 +557,22 @@ def pour_group(color):
     return f'pour {color}'
 
 
+def cup_order(places):
+    """Return the colors of {color: (x, y)} in the order to pour them.
+
+    The cup furthest from the robot (base_link's origin) first, then each
+    time the cup left that is nearest to the one before it.
+    """
+    left = dict(places)
+    order = [max(left, key=lambda c: math.hypot(*left[c]))]
+    del left[order[0]]
+    while left:
+        last = places[order[-1]]
+        order.append(min(left, key=lambda c: math.dist(left[c], last)))
+        del left[order[-1]]
+    return order
+
+
 def wall_drop(tilt):
     """Return how far below the pouring lip the cup's wall is, POUR_INSIDE from it.
 
@@ -1001,13 +1017,9 @@ class Planner(Node):
                 continue
             wanted.append(color)
         # Not in the order of the recipe: the cup furthest from the robot
-        # first, then the others from the nearest to that cup to the furthest
-        # from it.
+        # first, then each time the cup left that is nearest to the last one.
         if wanted:
-            first = self.cups[max(wanted, key=lambda c: math.hypot(self.cups[c].x,
-                                                                   self.cups[c].y))]
-            wanted.sort(key=lambda c: math.dist((self.cups[c].x, self.cups[c].y),
-                                                (first.x, first.y)))
+            wanted = cup_order({c: (self.cups[c].x, self.cups[c].y) for c in wanted})
             self.get_logger().info(f'Pouring in this order: {", ".join(wanted)}')
         for color in wanted:
             self.job_queue.append(Ingredient(color, self.recipe[color]))
