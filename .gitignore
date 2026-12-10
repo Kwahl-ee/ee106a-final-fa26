@@ -9,3 +9,6 @@ log/
 # Python
 __pycache__/
 *.pyc
+
+# check_reference_images.py output
+reference_images/checked/

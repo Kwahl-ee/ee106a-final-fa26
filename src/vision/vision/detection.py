@@ -18,8 +18,12 @@ import numpy as np
 
 # ---------------------------------------------------------------------------
 # Default HSV ranges for the BEADS (OpenCV: H 0-179, S and V 0-255).
-# red, green and blue come from hsv_tuner runs on the real beads. The light blue
-# cups have low saturation compared to these, which is why S min is high.
+# red, green and blue come from hsv_tuner runs on the real beads with the
+# RealSense, and are the ones to trust. The light blue cups have low
+# saturation compared to these, which is why S min is high.
+# A phone camera sees the beads much darker (reference_images/ has the numbers
+# and its own ranges file for check_reference_images.py): do not tune these
+# from phone photos.
 # yellow, purple and shaker are untuned placeholders. Override or add colors
 # with the hsv_ranges_file parameter. purple is left out because its guessed
 # hue overlaps red and blue; tune it before adding it.
@@ -39,8 +43,19 @@ SHAKER_LABEL = 'shaker'
 # table. H 0-31 with any S and V is the table (from an hsv_tuner run), and
 # 'invert' makes the mask everything else: the cups and the shaker. Override it
 # with a 'things' entry in the hsv_ranges_file. It is never a label of its own.
+# The table itself is found as the biggest patch inside this range (see
+# table_region): nothing outside its outline counts as a thing.
+# Polished metal mirrors the table and takes its color, so the things mask
+# also has every pixel where the brightness changes sharply (see busy_mask).
 THINGS_LABEL = 'things'
 DEFAULT_THINGS_RANGE = {'h': [[0, 31]], 'invert': True}
+
+# The light blue of a cup, inside and out. A thing with no beads that is
+# mostly this color is an empty cup, not the shaker. From phone photos (H
+# 103-106 inside, 92-117 outside): check it with hsv_tuner on the RealSense,
+# and override it with a 'cup' entry in the hsv_ranges_file.
+CUP_RANGE_LABEL = 'cup'
+DEFAULT_CUP_RANGE = {'h': [[90, 118]], 's_min': 40, 'v_min': 60}
 
 
 def raw_mask(hsv, rng):
@@ -81,27 +96,82 @@ def largest_whole_blob(mask, min_area):
     return best
 
 
-def round_blobs(mask, min_area):
-    """Return [(u, v, diameter_px, area, fill)] for each whole blob in the mask.
+def busy_mask(value, window, threshold):
+    """Return a uint8 mask, 255 where V changes a lot within `window` pixels.
 
-    (u, v) and the diameter are of the smallest circle around the blob. fill is
-    how much of that circle the blob covers: near 1 for a disc, low for a ring,
-    since the hole in a ring does not count. Blobs cut off by the image edge
-    are ignored, which also drops whatever lies past the edge of the table.
+    `value` is the V channel. The local spread (standard deviation) of V is
+    low on the table, its grain and its shadows, and high on polished metal,
+    which shows sharp highlights next to dark reflections. Where the metal
+    mirrors the table it has the table's color, and this is what still picks
+    it out.
     """
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    v = value.astype(np.float32)
+    mean = cv2.blur(v, (window, window))
+    spread = np.sqrt(np.maximum(cv2.blur(v * v, (window, window)) - mean * mean, 0.0))
+    return (spread > threshold).astype(np.uint8) * 255
+
+
+def table_region(hsv, things_range, min_share=0.2, open_px=15):
+    """Return the boolean image of the table top, or None if no table is clear in the image.
+
+    The table is the biggest patch of table-colored pixels (the inverse of the
+    'things' range), after an opening that cuts the thin links between it and
+    other wood-colored patches: a second table behind it, the floor or a wall
+    in the same hue. Its convex hull is the table top, which takes the things
+    standing on it back in. Everything outside is the edge of the table, the
+    floor and the room. None if the biggest patch covers less than min_share
+    of the image: then nothing is cut away.
+    """
+    table_range = dict(things_range, invert=not things_range.get('invert', False))
+    table = raw_mask(hsv, table_range)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (open_px, open_px))
+    table = cv2.morphologyEx(table, cv2.MORPH_OPEN, kernel)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(table)
+    if count < 2:
+        return None
+    biggest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    if stats[biggest, cv2.CC_STAT_AREA] < min_share * table.size:
+        return None
+    points = np.column_stack(np.nonzero(labels == biggest))[:, ::-1].astype(np.int32)
+    region = np.zeros(table.shape, dtype=np.uint8)
+    cv2.fillConvexPoly(region, cv2.convexHull(points), 255)
+    return region > 0
+
+
+def round_blobs(mask, min_area):
+    """Return [(u, v, diameter_px, area, fill, inside)] for each whole blob in the mask.
+
+    Holes in a blob are filled first: reflections leave them in metal. (u, v)
+    and the diameter are of the circle most of the blob's outline lies on (see
+    outline_circle), so a tail sticking out of it (a shadow, the spoon in the
+    shaker, the side of a cup seen at an angle) does not move its middle; if
+    under half the outline is on one circle, the smallest circle around it.
+    fill is how much of that circle the blob covers, `inside` the boolean
+    image of the blob. Blobs cut off by the image edge are ignored, which also
+    drops whatever lies past the edge of the table.
+    """
     height, width = mask.shape
     blobs = []
-    for i in range(1, count):  # label 0 is the background
-        x, y, w, h, area = stats[i]
-        if area < min_area or touches_edge(x, y, w, h, width, height):
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    for contour in contours:
+        x, y, w, h = cv2.boundingRect(contour)
+        if touches_edge(x, y, w, h, width, height):
             continue
-        part = (labels[y:y + h, x:x + w] == i).astype(np.uint8)
-        contours, _ = cv2.findContours(part, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        (cu, cv_), radius = cv2.minEnclosingCircle(np.vstack(contours))
-        radius = max(radius, 1.0)
-        blobs.append((float(cu + x), float(cv_ + y), 2.0 * radius, int(area),
-                      float(area / (math.pi * radius * radius))))
+        filled = np.zeros((height, width), dtype=np.uint8)
+        cv2.drawContours(filled, [contour], -1, 255, -1)
+        inside = filled > 0
+        area = int(np.count_nonzero(inside))
+        if area < min_area:
+            continue
+        circle = outline_circle(contour)
+        if circle is not None and circle[3] >= MIN_ON_CIRCLE:
+            u, v, diameter = circle[:3]
+        else:
+            (u, v), radius = cv2.minEnclosingCircle(contour)
+            diameter = 2.0 * radius
+        radius = max(diameter / 2.0, 1.0)
+        blobs.append((float(u), float(v), 2.0 * radius, area,
+                      float(area / (math.pi * radius * radius)), inside))
     return blobs
 
 
@@ -543,13 +613,39 @@ class Detector:
     'leftover' (the thing on the table with no beads of a known color in it;
     things are what the 'things' range picks out, at least min_thing_area
     pixels big).
+
+    Robustness, in every mode:
+    cut_to_table: only what lies inside the outline of the table in the image
+    (see table_region) is a cup or a thing, so beads or blue tape beside the
+    table, the floor and the wall are never taken for one. The table must
+    cover at least table_min_share of the image for this; if it does not,
+    nothing is cut.
+    thing_texture: in 'leftover', a pixel where V spreads more than this
+    (standard deviation, 0-255) over texture_window pixels is a thing whatever
+    its color: polished metal mirrors the table. 0 turns this off.
+    texture_window is for an image 640 pixels wide and grows with the image.
+    empty_cup_share: a thing with no beads in it that is at least this share
+    cup-colored (the 'cup' range) is an empty cup and is left out.
+    max_thing_diameter: a thing wider than this (meters, measured at the
+    height of a cup's lip) is not a cup or the shaker but things run
+    together, or the edge of the table, and is left out. 0 turns this off.
     """
 
     def __init__(self, ranges, table_z=0.0, cup_height=0.12, shaker_height=0.165,
                  d_top=0.085, d_bottom=0.05, floor_thickness=0.01, height_margin=0.02,
                  min_blob_area=1500, bead_close_px=21, bead_open_px=9,
                  shaker_mode='depth', shaker_diameter=0.0, table_box=None,
-                 min_thing_area=5000, bead_size_slack=0.15):
+                 min_thing_area=5000, bead_size_slack=0.15, cut_to_table=True,
+                 table_min_share=0.2, thing_texture=14.0, texture_window=9,
+                 empty_cup_share=0.35, max_thing_diameter=0.14):
+        self.max_thing_diameter = max_thing_diameter
+        self.cut_to_table = cut_to_table
+        self.table_min_share = table_min_share
+        self.thing_texture = thing_texture
+        self.texture_window = texture_window
+        self.empty_cup_share = empty_cup_share
+        self.cup_range = ranges.get(CUP_RANGE_LABEL, DEFAULT_CUP_RANGE)
+        self.table = None  # the table top in the last image (see table_region), or None
         self.ranges = ranges
         self.bead_size_slack = bead_size_slack
         self.things_range = ranges.get(THINGS_LABEL, DEFAULT_THINGS_RANGE)
@@ -593,8 +689,14 @@ class Detector:
         hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
         height, width = hsv.shape[:2]
         found = []
+        self.table = (table_region(hsv, self.things_range, self.table_min_share)
+                      if self.cut_to_table else None)
+        if debug is not None and self.table is not None:
+            outline, _ = cv2.findContours(self.table.astype(np.uint8), cv2.RETR_EXTERNAL,
+                                          cv2.CHAIN_APPROX_SIMPLE)
+            cv2.drawContours(debug, outline, -1, (0, 200, 0), 3)
         items = [(label, rng) for label, rng in self.ranges.items()
-                 if label not in (SHAKER_LABEL, THINGS_LABEL)]
+                 if label not in (SHAKER_LABEL, THINGS_LABEL, CUP_RANGE_LABEL)]
         if self.shaker_mode == 'hsv' and SHAKER_LABEL in self.ranges:
             items.append((SHAKER_LABEL, self.ranges[SHAKER_LABEL]))
         elif self.shaker_mode == 'depth' and depth is not None:
@@ -631,12 +733,16 @@ class Detector:
                 if disc is None:
                     continue
                 u, v, diameter, area = disc
+                if not self.on_table(u, v):
+                    continue  # beads, or something their color, beside the table
                 bead_height = self.bead_height(u, v, diameter, intrinsics, width, height, pose)
                 # Cast onto the bead surface if we know where it is, else onto
                 # the lip. The cup's axis is vertical, so the middle of the bead
                 # surface is straight below the middle of the lip.
                 plane_z = (self.table_z + self.floor_thickness + bead_height
                            if not math.isnan(bead_height) else self.top_z(label))
+            if not self.on_table(u, v):
+                continue
             point = pixel_to_plane(u, v, intrinsics, width, height, plane_z, pose)
             if point is None:
                 continue
@@ -664,20 +770,34 @@ class Detector:
         If `debug` is an image, the mask is tinted magenta on it and every
         thing gets its circle and whether beads were found in it.
         """
-        mask = clean_mask(raw_mask(hsv, self.things_range))
+        mask = raw_mask(hsv, self.things_range)
+        if self.thing_texture > 0.0:
+            window = max(3, int(round(self.texture_window * width / 640.0)) | 1)
+            mask |= busy_mask(hsv[..., 2], window, self.thing_texture)
+        if self.table is not None:
+            mask[~self.table] = 0
+        mask = clean_mask(mask)
         if debug is not None:
             tint = debug[mask > 0]
             debug[mask > 0] = (tint * 0.5 + np.array((127, 0, 127))).astype(debug.dtype)
         found = []
-        for u, v, diameter, area, _ in round_blobs(mask, self.min_thing_area):
+        cup_colored = raw_mask(hsv, self.cup_range) > 0
+        for u, v, diameter, area, _, inside in round_blobs(mask, self.min_thing_area):
             has_beads = any(math.hypot(cup[5] - u, cup[6] - v) < diameter / 2.0 for cup in cups)
+            empty_cup = not has_beads and \
+                float(cup_colored[inside].mean()) >= self.empty_cup_share
+            wide = self.max_thing_diameter > 0.0 and self.meters(
+                u, v, diameter, self.top_z('cup'), intrinsics, width, height,
+                pose) > self.max_thing_diameter
             if debug is not None:
                 cv2.circle(debug, (int(u), int(v)), int(diameter / 2), (255, 0, 255), 2)
                 # above the circle, clear of the label drawn in the middle
                 corner = (max(int(u - diameter / 2), 0), max(int(v - diameter / 2) - 10, 30))
-                cv2.putText(debug, 'beads' if has_beads else 'no beads', corner,
-                            cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 0, 255), 2)
-            if has_beads:
+                text = ('too wide' if wide else 'beads' if has_beads
+                        else 'empty cup' if empty_cup else 'no beads')
+                cv2.putText(debug, text, corner, cv2.FONT_HERSHEY_SIMPLEX, 1.0,
+                            (255, 0, 255), 2)
+            if has_beads or empty_cup or wide:
                 continue
             point = pixel_to_plane(u, v, intrinsics, width, height,
                                    self.top_z(SHAKER_LABEL), pose)
@@ -687,6 +807,28 @@ class Detector:
                           float('nan'), float(u), float(v)))
             draw_detection(debug, SHAKER_LABEL, u, v, diameter, point)
         return found
+
+    def on_table(self, u, v):
+        """True if pixel (u, v) is on the table top in the last image, or no table was found."""
+        if self.table is None:
+            return True
+        row, col = int(round(v)), int(round(u))
+        return (0 <= row < self.table.shape[0] and 0 <= col < self.table.shape[1]
+                and bool(self.table[row, col]))
+
+    def meters(self, u, v, diameter_px, z, intrinsics, width, height, pose):
+        """Return how wide a circle diameter_px across at (u, v) is, in meters, at height z.
+
+        inf if the camera is not above that height.
+        """
+        origin, direction = ray(u, v, intrinsics, width, height, pose)
+        if direction[2] >= -1e-6:
+            return math.inf
+        along_axis = (z - origin[2]) / direction[2]  # camera to that height, meters
+        if along_axis <= 0.0:
+            return math.inf
+        fx = intrinsics[0] * width / intrinsics[4]  # focal length in this image's pixels
+        return diameter_px * along_axis / fx
 
     def rim_px(self, u, v, intrinsics, width, height, pose):
         """Return how many pixels wide the inside of a cup's rim is when seen at (u, v).

@@ -27,6 +27,28 @@ vision:
     shaker_mode: leftover
     min_thing_area: 5000         # 'leftover' only: a thing is at least this many pixels
     shaker_diameter: 0.0         # top of the shaker in m, to reject other things (0 = any size)
+
+    # Robustness, every mode. Tried on the iPhone photos in reference_images/
+    # (scripts/check_reference_images.py), not yet on the RealSense: check the
+    # debug image (table outline green, things magenta) before trusting them.
+    # Only beads and things inside the table's outline in the image count; the
+    # table is the biggest table-colored patch ('things' range), and it must
+    # cover table_min_share of the image, else nothing is cut away.
+    cut_to_table: true
+    table_min_share: 0.2
+    # 'leftover': where V spreads more than thing_texture (0-255)
+    # over texture_window pixels (for a 640-wide image) it is a thing whatever
+    # its color, since polished metal mirrors the table. 0 turns it off. Raise
+    # it if the table's grain shows up as things, lower it if the shaker is
+    # missed.
+    thing_texture: 14.0
+    texture_window: 9
+    # A thing with no beads that is at least this share cup-colored (the 'cup'
+    # HSV range) is an empty cup, not the shaker.
+    empty_cup_share: 0.35
+    # A thing wider than this (m, at the height of a cup's lip) is several
+    # things run together or the table's edge, and is dropped. 0 = no limit.
+    max_thing_diameter: 0.14
     depth_topic: /camera/camera/aligned_depth_to_color/image_raw
     max_depth_lag_sec: 0.1       # depth must be this close in time to the color image
     # Where things can be: the planner's search area (its TABLE_CENTER and

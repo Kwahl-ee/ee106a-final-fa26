@@ -262,6 +262,16 @@ class VisionNode(Node):
         shaker_mode = str(self.declare_parameter('shaker_mode', 'leftover').value)
         # 'leftover' only: a thing on the table is at least this many pixels
         min_thing_area = int(self.declare_parameter('min_thing_area', 5000).value)
+        # Robustness, see Detector: only what is inside the table's outline counts;
+        # sharp changes of brightness are things (metal mirrors the table); a thing
+        # that is mostly cup-colored is an empty cup; a thing wider than
+        # max_thing_diameter (m) is not one thing.
+        cut_to_table = bool(self.declare_parameter('cut_to_table', True).value)
+        table_min_share = float(self.declare_parameter('table_min_share', 0.2).value)
+        thing_texture = float(self.declare_parameter('thing_texture', 14.0).value)
+        texture_window = int(self.declare_parameter('texture_window', 9).value)
+        empty_cup_share = float(self.declare_parameter('empty_cup_share', 0.35).value)
+        max_thing_diameter = float(self.declare_parameter('max_thing_diameter', 0.14).value)
         # Measure the table height from the depth images of the sweep, instead
         # of trusting table_z. Needs the camera launched with
         # align_depth.enable:=true; without depth images table_z is used.
@@ -338,7 +348,10 @@ class VisionNode(Node):
             height_margin=height_margin, min_blob_area=min_blob_area,
             bead_close_px=bead_close_px, bead_open_px=bead_open_px,
             shaker_mode=shaker_mode, shaker_diameter=shaker_diameter, table_box=table_box,
-            min_thing_area=min_thing_area, bead_size_slack=bead_size_slack)
+            min_thing_area=min_thing_area, bead_size_slack=bead_size_slack,
+            cut_to_table=cut_to_table, table_min_share=table_min_share,
+            thing_texture=thing_texture, texture_window=texture_window,
+            empty_cup_share=empty_cup_share, max_thing_diameter=max_thing_diameter)
 
         self.bridge = CvBridge()
         self.lock = threading.Lock()
