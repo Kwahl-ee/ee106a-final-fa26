@@ -17,6 +17,12 @@ each photo is first brought to how the RealSense would see it (see
 like_realsense) and the hand-tuned ranges are used, with only the green hue
 widened by reference_images/phone_hsv_ranges.yaml. Pass --gamma 1 to leave
 the photos as they are, and --ranges '' for the hand-tuned ranges alone.
+
+A .npz from the vision node's /vision/save_snapshot is run as the node saw
+it: the RealSense image and depth, the camera's real intrinsics and pose, the
+table box, and the hand-tuned ranges, with no brightness curve:
+
+    python3 scripts/check_reference_images.py /tmp/vision_snapshot_*.npz --mode metal
 """
 import argparse
 import glob
@@ -96,21 +102,32 @@ def main():
         if os.path.dirname(os.path.abspath(path)) != os.path.abspath(args.out))
     os.makedirs(args.out, exist_ok=True)
     detector = Detector(ranges, table_z=TABLE_Z, shaker_mode=args.mode)
+    realsense = Detector(dict(DEFAULT_RANGES), table_z=TABLE_Z, shaker_mode=args.mode)
 
     for path in images:
-        bgr = cv2.imread(path)
-        if bgr is None:
-            print(f'{path}: cannot read it')
-            continue
-        scale = args.width / max(bgr.shape[:2])
-        bgr = cv2.resize(bgr, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-        bgr = like_realsense(bgr, args.gamma)
-        intrinsics, pose = camera(bgr.shape[1], bgr.shape[0], args.fov, args.height)
+        depth = None
+        if path.endswith('.npz'):
+            # a snapshot from the vision node: everything as the node had it
+            snap = np.load(path)
+            bgr, use = snap['bgr'], realsense
+            depth = snap['depth'] if snap['depth'].size else None
+            intrinsics = tuple(float(v) for v in snap['intrinsics'])
+            pose = (snap['origin'], snap['rotation'])
+            use.table_box = tuple(snap['table_box']) if snap['table_box'].size else None
+        else:
+            bgr, use = cv2.imread(path), detector
+            if bgr is None:
+                print(f'{path}: cannot read it')
+                continue
+            scale = args.width / max(bgr.shape[:2])
+            bgr = cv2.resize(bgr, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            bgr = like_realsense(bgr, args.gamma)
+            intrinsics, pose = camera(bgr.shape[1], bgr.shape[0], args.fov, args.height)
         debug = bgr.copy()
-        found = detector.detect(bgr, intrinsics, pose, debug=debug)
-        name = os.path.basename(path)
+        found = use.detect(bgr, intrinsics, pose, debug=debug, depth=depth)
+        name = os.path.splitext(os.path.basename(path))[0] + '.jpeg'
         print(f'{name}: {len(found)} found'
-              + ('' if detector.table is not None else ', no table outline'))
+              + ('' if use.table is not None else ', no table outline'))
         for label, x, y, area, bead_height, u, v in found:
             deep = '' if math.isnan(bead_height) else f', beads {bead_height * 100:.1f} cm deep'
             print(f'  {label:7s} at pixel ({u:.0f}, {v:.0f}), ({x:.3f}, {y:.3f}) m{deep}')
