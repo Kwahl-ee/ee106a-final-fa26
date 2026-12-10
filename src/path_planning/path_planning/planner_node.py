@@ -1525,6 +1525,14 @@ class Planner(Node):
                 f'The sweep saw the spoon here but the closer look did not: taking the thing '
                 f'at ({p.x:.3f}, {p.y:.3f}) for the spoon. If it is the shaker, raise '
                 'spoon_min_seen in vision_params.yaml')
+        elif job.label == SHAKER_LABEL and result.label == SPOON_LABEL and self.shaker is None:
+            # A few mixed readings on the closer look can make the shaker
+            # look like the spoon; the sweep, from many more images, said shaker
+            self.shaker = p
+            self.get_logger().warn(
+                f'The sweep saw the shaker here but the closer look said spoon: taking the '
+                f'thing at ({p.x:.3f}, {p.y:.3f}) for the shaker. If it is the spoon, raise '
+                'shaker_min_share in vision_params.yaml')
         elif result.label == SHAKER_LABEL and self.shaker is not None:
             # there is one shaker, so this is most likely a cup whose beads were not seen
             self.get_logger().warn(
