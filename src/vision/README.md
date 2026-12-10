@@ -87,7 +87,18 @@ its beads:
    height of the lip: beads lie inside a cup, so nothing wider is beads. The
    biggest blob that fits is the disc.
 3. The disc's size gives the bead height (the cup is a cone, so its width at
-   the bead surface says how full it is).
+   the bead surface says how full it is). The size and the
+   middle are those of the circle most of the blob's outline lies on
+   (`outline_circle`: circles through three outline points at a time, the one
+   with the most of the outline on it wins). A bite taken out by glare or a
+   stray tail is just outline that is not on the circle, so neither moves
+   the size or the middle. If under half the outline lies on one circle, the
+   blob's own middle and area are used. The
+   closer look reports the median height over its images as `bead_height`
+   in the `/refine_cup` result and logs it (`beads 6.6 cm deep, their top
+   7.1 cm across`). The planner pours by it, so `cup_inner_top_diameter`,
+   `cup_inner_bottom_diameter`, `cup_height` and `cup_floor_thickness` have
+   to be measured.
 4. Cast the middle of the disc onto the bead surface to get (x, y) in `base_link`.
 
 **Shaker** (`shaker_mode: leftover`, the default). No depth image is needed:
@@ -239,9 +250,8 @@ gets, so it must match the color names in
   - Anything on the table that is not its color and has no beads in it is a
     shaker candidate too, and wins if it is seen from more camera positions
     than the shaker. In the check a 16 cm patch tied with the shaker and won.
-  - On the swinging sweep an open-top shaker with a 3 mm rim was not found:
-    the camera is higher than it was, and the thin ring is cleaned out of
-    the mask.
+  - From sweep height an open-top shaker with a 3 mm rim may not be found:
+    the thin ring is cleaned out of the mask.
   - Sweep images are taken on the move. Blur was not part of the check. With
     `use_latest_tf` the rough positions are also off by how far the camera
     went while the image was on its way, about 1 cm.

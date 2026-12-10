@@ -48,7 +48,7 @@ them.
 planner                                   vision
    |  starts passing images on               |
    |---- /sweep/image_raw (continuous) ----->|  collects images
-   |  one swing of the base over the table,  |
+   |  one straight pass along the table,     |
    |  without stopping                       |
    |                                         |
    |---- FindCups goal --------------------->|  one place per color and one shaker
@@ -88,9 +88,9 @@ sensor_msgs/msg/Image
 - **Where the camera was:** look up `base_link` to `header.frame_id` in TF at
   `header.stamp`.
 - **The arm may be moving.** Images arrive during travel too. During the
-  sweep the camera points straight down but does not stop: the base joint
-  swings it over the table at up to 0.25 rad/s (`SWEEP_PAN_SPEED` in
-  `planner_node.py`), about 0.15 m/s at the camera. It holds still for about
+  sweep the camera points straight down but does not stop: it moves in a
+  straight line along the table with no joint over 0.25 rad/s
+  (`SWEEP_JOINT_SPEED` in `planner_node.py`), about 0.15 m/s at the camera. It holds still for about
   1 s at each end (`LOOK_SEC`). On the way to a closer look it is not
   guaranteed to point straight down. It is stopped and pointing straight down
   from when a `RefineCup` goal is sent until its result is returned.
@@ -146,10 +146,15 @@ geometry_msgs/Point rough
 bool found
 string label
 geometry_msgs/Point position
+float64 bead_height
 ---
 # no feedback
 ```
 
+- **`bead_height`:** for a cup, how high the beads stand above its inside
+  floor, in meters, from how wide the circle of beads looks. NaN for the
+  shaker or if it could not be worked out. The planner works out how far to
+  tip the cup from it.
 - **When it is sent:** each time the arm has stopped with the camera straight
   above one rough position. The goal is the planner saying "I have arrived".
 - **`rough`:** the position from `FindCups` that the camera is now above.

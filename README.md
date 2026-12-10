@@ -84,8 +84,8 @@ flowchart LR
 ### Run sequence
 
 1. **Sweep.** The planner works out, from the table size and the camera's
-   intrinsics, one swing of the base joint that carries the wrist camera over
-   the whole table (left to right, looking straight down, without stopping).
+   intrinsics, one straight pass that carries the wrist camera along the
+   whole table (looking straight down, without stopping).
    It passes the camera images on to the vision node as it goes.
 2. **Find.** The planner sends `/find_cups`. The vision node answers with one
    rough position for each bead color and one for the shaker (the place seen
@@ -107,7 +107,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | `/sweep/image_raw` | topic | `sensor_msgs/Image` | planner → vision: the camera images, unchanged, during steps 1 to 3 |
 | `/find_cups` | action | `cup_interfaces/FindCups` | planner → vision. Result: `Point[] positions`, `string[] labels`, `table_z`, `table_measured` |
-| `/refine_cup` | action | `cup_interfaces/RefineCup` | planner → vision. Goal: `Point rough`. Result: `found`, `label`, `position` |
+| `/refine_cup` | action | `cup_interfaces/RefineCup` | planner → vision. Goal: `Point rough`. Result: `found`, `label`, `position`, `bead_height` |
 | `/bartender/goto_pose` | action | `bartender_interfaces/GoToPose` | planner → execution. Goal: `PoseStamped` for `wrist_3_link`, and `direct` for one smooth move in joint space, with `via` poses to pass through. Succeeds within 1 cm |
 | `/bartender/open_gripper`, `/bartender/close_gripper` | service | `std_srvs/Trigger` | planner → execution |
 

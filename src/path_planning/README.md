@@ -3,11 +3,10 @@
 The `planner` node. It decides where the arm goes: `arm_executor` does the
 moving and the vision node does the looking. A run goes:
 
-1. **Sweep.** The base joint swings the wrist camera over the table in one
-   move, left to right, without stopping, with the camera looking straight
-   down. The height, the distance out from the base and the angles are worked
-   out from the table size and the camera's intrinsics so the swing takes in
-   the whole table.
+1. **Sweep.** The wrist camera moves along the table in one straight line,
+   without stopping, looking straight down. The height and the two ends of
+   the line are worked out from the table size and the camera's intrinsics
+   so the pass takes in the whole table.
 2. **Find.** The planner asks the vision node roughly where everything is.
 3. **Refine.** The camera goes straight above each of those places. On arrival
    the planner tells the vision node, which answers with what is there (a cup
@@ -92,8 +91,8 @@ exits, the whole launch shuts down.
 
 **7. What you should see.** The planner logs `Waiting for ...` until MoveIt,
 `/joint_states`, `arm_executor`, the camera's `camera_info` and the camera
-transform are up. Then `Sweeping the base N degrees with the camera H m up
-and R m out`, `Moving to the start of the sweep`, `Moving to the end of the
+transform are up. Then `Sweeping L m along the table in one move with the camera
+H m up`, `Moving to the start of the sweep`, `Moving to the end of the
 sweep`, `N things on the table to look at more closely`, the position of each cup and the shaker as it is refined, then for
 each color in the recipe its moves and `Pouring 0.56 of red: tipping N degrees
 for S s`, then `Stirring: 4 circles of 2 cm with the spoon`. It ends with
@@ -144,7 +143,10 @@ ros2 launch path_planning bringup.launch.py stop_after:=refine debug_image:=true
   [planner_node.py](path_planning/planner_node.py) are placeholders. The cup
   and shaker heights there (0.10 and 0.18 m) disagree with
   [vision_params.yaml](../vision/vision/vision_params.yaml) (0.12 and 0.165 m).
-- **Pouring:** `POUR_TABLE` (amount to tilt and hold time) is not calibrated.
+- **Pouring:** `ANGLE_OF_REPOSE_DEG` (30) is a guess: heap the beads on a flat
+  surface and measure the slope of the heap's side. `CUP_INNER_TOP`,
+  `CUP_INNER_BOTTOM` and `CUP_INNER_DEPTH` have to match the vision node's
+  cup parameters. `POUR_TABLE` is only used for a cup with no bead height.
 - **Gripper:** `arm_executor` assumes the gripper starts open. See the
   [execution README](../execution/README.md) if it starts closed, or to run
   `arm_executor` on its own.
@@ -190,8 +192,8 @@ list and hands it to that job's handler. When the handler is done it calls
 
 Put it in the list where it should happen. There are four places:
 
-- `queue_sweep()`: runs once at startup. The move to the start of the swing,
-  the swing itself, then `Find()`.
+- `queue_sweep()`: runs once at startup. The move to the start of the line,
+  the pass along it, then `Find()`.
 - `queue_refine()`: runs when the rough positions arrive. A `Move` and a
   `Refine` for each, then `StartRecipe()`.
 - `queue_recipe()`: runs once the cups are known. One `Ingredient` per color,
@@ -260,15 +262,21 @@ the real vision node code on synthetic camera images; pouring and mixing were
 not part of that check.
 
 - Recipe loading and validation, from the file or `custom_recipe`.
-- Sweep as one swing of the base joint, its height, radius and angles worked
-  out from the table size and the camera intrinsics, tool pointing straight
-  down. It is one `direct` move with the base at 0.25 rad/s at most
-  (`SWEEP_PAN_SPEED`). With the placeholder table that is 82° in about 6 s,
-  with the camera 0.68 m above the table and 0.59 m out from the base.
+- Sweep as one straight line of the camera along x over the middle of the
+  table, its height and ends worked out from the table size and the camera
+  intrinsics, tool pointing straight down, long side of the image across
+  the table. It is one `direct` move through points 5 cm apart on the line
+  (`SWEEP_VIA_STEP`), so it does not stop, with no joint over 0.25 rad/s
+  (`SWEEP_JOINT_SPEED`). With the placeholder table that is 0.57 m in about
+  5 s at 0.17 m/s at most, the camera 0.61 m above the table; in a model of
+  the arm the wrist stays within 1 mm of the line and the tool level. The
+  vision node reads the images as they come. If `arm_executor` cannot run
+  it in one move, the planner logs `going in steps` and sends the line as
+  stops 20 cm apart.
 - The sweep runs 10 cm higher than it needs to to take in the table
   (`SWEEP_EXTRA_HEIGHT`), so things on the edge of the table are whole in the
-  images: that shows about 7 cm more at the near and far edges and 4 cm more
-  at the sides. If MoveIt finds no IK that high, the planner comes down 2 cm
+  images: that shows about 7 cm more at the front and back edges and 4 cm more
+  at the ends. If MoveIt finds no IK that high, the planner comes down 2 cm
   at a time and logs the height it settled on.
 - Image relay to the vision node from the start of the sweep to the last
   closer look.
@@ -293,7 +301,20 @@ not part of that check.
   like that in a straight line until the lip is 3.5 cm inside the shaker's
   rim (`POUR_INSIDE`), which is 1 cm from the shaker's middle, and 4.5 cm
   above its top (`POUR_ABOVE`). The rest of the tipping, the hold and the
-  tipping back happen there. Tilt and hold time come from `POUR_TABLE`.
+  tipping back happen there.
+- How far to tip: a recipe amount is the share of what is in the cup. The
+  vision node reports how deep the beads stand (`cup at ..., beads 6.6 cm
+  deep`). In a tipped cup beads run out until their surface, at the angle
+  of repose to the horizontal, just reaches the pouring lip; with the cup's
+  inside shape that gives the volume left at any tilt (`beads_left`), and
+  the planner tips to the tilt that leaves 1 − amount of what was there
+  (`pour_tilt`), holding `POUR_HOLD_SEC` (2 s). E.g. 6.6 cm of beads
+  (192 ml): first beads out at 78°, half poured at 92°, all at 111°. The
+  log line `Pouring 0.50 of red: ...` gives the numbers used.
+- The carry tilt is `CARRY_TILT_DEG` or 8° short of the tilt at which the
+  first beads come out (`SPILL_MARGIN_DEG`), whichever is less: a full cup
+  is carried more upright.
+- With no bead height for a cup, tilt and hold time come from `POUR_TABLE`.
 - Each of those six is one `direct` move through via poses, so it does not
   stop on the way: every 5° for a tipping (`POUR_VIA_DEG`), every 5 cm for a
   carry (`CARRY_VIA_STEP`). If `arm_executor` cannot run one like that, the
@@ -341,14 +362,7 @@ not part of that check.
   20 cm or less (`LINE_STEP`), and stops every 20 cm if longer.
   `arm_executor` runs each as a straight line; one MoveIt cannot solve as a
   line is planned in joint space and the tool may tilt on the way.
-- If something is in the way of the sweep, `arm_executor` plans it in joint
-  space instead: its images are then tilted and the vision node skips them, so the
-  sweep finds little or nothing.
-- The swing has to see the table from its nearest point to the base out to
-  its far corners, which is more than the table is deep. With
-  `SWEEP_EXTRA_HEIGHT` on top, the camera is about 17 cm higher than it was
-  when the sweep ran along the table, and things look smaller in the sweep
-  images.
+- The straight sweep has not been run on the robot as one move.
 - The sweep height is worked out from `TABLE_Z`, since the table is only
   measured during the sweep. If the real table is lower than `TABLE_Z` says,
   the camera is that much further from it.
@@ -362,7 +376,6 @@ not part of that check.
   pushed along by the palm: `STIR_PAST` has to stay under the length of the
   fingers, or the palm pushes the shaker over. The shaker is not held while
   stirring: lower `MIX_RADIUS` or `MIX_ACCEL` if it is dragged about.
-- The sweep has not been run on the robot.
 - Whether beads stay in a cup carried tipped 60° has not been tried: lower
   `CARRY_TILT_DEG` if they spill on the way.
 - The pour has only been checked in a model: with the constants as they are
