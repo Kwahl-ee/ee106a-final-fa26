@@ -175,7 +175,7 @@ class ArmExecutor(Node):
         self.declare_parameter('direct_max_turn', 2.0)
         self.direct_max_turn = self.get_parameter('direct_max_turn').value
         # A goal may ask for its own top speed and acceleration, up to these
-        self.declare_parameter('joint_speed_limit', 1.5)
+        self.declare_parameter('joint_speed_limit', 1.6)
         self.joint_speed_limit = self.get_parameter('joint_speed_limit').value
         self.declare_parameter('joint_accel_limit', 4.0)
         self.joint_accel_limit = self.get_parameter('joint_accel_limit').value
