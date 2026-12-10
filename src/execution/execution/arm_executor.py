@@ -168,14 +168,14 @@ class ArmExecutor(Node):
         # and no joint faster than max_joint_speed (rad/s)
         self.declare_parameter('straight_line_speed', 0.6)
         self.straight_line_speed = self.get_parameter('straight_line_speed').value
-        self.declare_parameter('max_joint_speed', 0.8)
+        self.declare_parameter('max_joint_speed', 1.2)
         self.max_joint_speed = self.get_parameter('max_joint_speed').value
         # Direct moves (straight lines in joint space): no joint speeds up harder
         # than this (rad/s^2), and a move that would turn a joint other than the
         # base further than direct_max_turn (rad) is planned the usual way
         # instead, since that is the arm flipping over to another way of
         # reaching the pose. The base may turn up to half a turn.
-        self.declare_parameter('max_joint_accel', 2.0)
+        self.declare_parameter('max_joint_accel', 3.0)
         self.max_joint_accel = self.get_parameter('max_joint_accel').value
         self.declare_parameter('direct_max_turn', 2.0)
         self.direct_max_turn = self.get_parameter('direct_max_turn').value
@@ -188,9 +188,9 @@ class ArmExecutor(Node):
         # up to about 0.7 rad, the flipped one by about 2.4 or more.
         self.declare_parameter('ik_max_base_off', 1.2)
         self.ik_max_base_off = self.get_parameter('ik_max_base_off').value
-        self.declare_parameter('joint_speed_limit', 1.6)
+        self.declare_parameter('joint_speed_limit', 2.4)
         self.joint_speed_limit = self.get_parameter('joint_speed_limit').value
-        self.declare_parameter('joint_accel_limit', 4.0)
+        self.declare_parameter('joint_accel_limit', 6.0)
         self.joint_accel_limit = self.get_parameter('joint_accel_limit').value
 
         self.active_goal = None  # the GoToPose goal being run, so it can be cancelled
