@@ -39,8 +39,8 @@ uses them now.
   of the shaker). The planner uses only `x` and `y`. It takes heights from its
   own measured constants, so `z` can be left at 0.
 - **Labels:** a cup's label is its color exactly as written in
-  `path_planning/config/recipes.yaml` (`red`, `green`, `blue`, `yellow`,
-  `purple`). The shaker's label is `shaker`.
+  `path_planning/config/recipes.yaml` (`red`, `green`,
+  `blue`). The shaker's label is `shaker`.
 
 ## How a run goes
 

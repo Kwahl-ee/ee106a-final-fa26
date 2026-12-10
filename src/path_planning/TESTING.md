@@ -90,7 +90,8 @@ ros2 launch path_planning bringup.launch.py custom_recipe:="{red: 0.25}" debug_i
 | Tilt worked out | `Pouring 0.25 of red: tipping A degrees for the carry and B degrees for 2.0 s (beads N cm deep, V ml, first out at C degrees)` | `the bead height is not known`: stage 2 gave no bead level |
 | Tip, carry, tip | the cup tips where it was lifted, is carried tipped to the shaker in one move, tips further, and the same back: 6 moves, each `Moving in one go through N poses` | `going in steps`: the executor's warning above says why |
 | Nothing spilt on the carry | no beads out before the shaker | lower `CARRY_TILT_DEG`, or raise `SPILL_MARGIN_DEG` |
-| Cup clears the shaker | the cup wall passes over the rim (0.7 cm in the model for a full cup) | raise `POUR_ABOVE` |
+| Fallback pour | with a pour MoveIt cannot do by either lip (cup close to the robot), `Pouring ... from the fallback side`: the cup is carried over the shaker to its +x side, lowered, tips toward -x, comes back; the run goes on | `No pour of ... can be planned`: the arm cannot pour from the +x side either. A move failing mid-pour logs `The ... pour cannot go on as planned`: the cup goes back, is set down and picked up again for the fallback pour |
+| Cup clears the shaker | the lip 4.5 cm over the shaker's top, the cup wall about 3 cm over the rim in the model | scrapes the rim: raise `POUR_WALL_CLEARANCE` (0); beads miss the shaker: check `SHAKER_HEIGHT` (0.165, not measured) |
 | Amount | about a quarter of the beads end up in the shaker | too little: lower `ANGLE_OF_REPOSE_DEG`; too much: raise it. Then longer `POUR_HOLD_SEC` if beads are still running when it tips back |
 | Speed | moves are about 1.6 times faster than before | `max_joint_speed` (0.8), `max_joint_accel` (2.0), `straight_line_speed` (0.6) in `arm_executor.py` |
 
