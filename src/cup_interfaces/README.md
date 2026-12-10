@@ -28,9 +28,9 @@ The launch file starts the vision node as executable `vision_node` in package
 `vision`. How it finds things, and its known gaps, are in the
 [vision README](../vision/README.md).
 
-`msg/CupPositions.msg` and `srv/GetCupPositions.srv` in this package are only
-for the older `cup_vision` and `bead_level` nodes. The planner does not use
-them.
+`msg/CupPositions.msg` and `srv/GetCupPositions.srv` in this package were
+for the older `cup_vision` and `bead_level` nodes, which are removed. Nothing
+uses them now.
 
 ## Conventions
 

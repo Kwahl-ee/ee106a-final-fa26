@@ -272,6 +272,26 @@ the nominal camera mount it is not, and the catch is 3 cm over the rim.
    shaker` in the log means the spoon is too short for the camera to clear
    the shaker: a longer spoon, or check `SPOON_LENGTH`.
 
+### 7. Simpler code, same behaviour
+
+Repeated planner code is now shared (`finger_yaw`, `heading`, `line_moves`,
+`_check_path`, `camera_offset`); the vision node reads every `Detector`
+setting from the parameter of the same name; `cup_vision`, `bead_level` and
+`ArmExecutor.move_to_joints` are gone. Checked offline: the same jobs for
+every pick, pour, spoon drop and stir (one repeated IK check fewer), and the
+same detections and debug images on every photo.
+
+1. `rm -rf build install log`, then `colcon build`: the removed executables
+   must not be left installed.
+2. `ros2 pkg executables vision` lists only `hsv_tuner` and `vision_node`.
+3. `ros2 launch path_planning bringup.launch.py stop_after:=refine`: no
+   parameter errors at startup, and the same things found as before the
+   pull. `ros2 param dump /vision` shows every setting the node took.
+4. One small pour, `custom_recipe:="{red: 0.25}"`: same moves as before.
+5. Snapshots: `ros2 service call /vision/save_snapshot std_srvs/srv/Trigger`,
+   copy the `.npz` off, `python3 scripts/check_reference_images.py
+   <file>.npz` gives what the node logged.
+
 ## Open issues
 
 - Colors: only red, green and blue have tuned HSV ranges. The recipes also use

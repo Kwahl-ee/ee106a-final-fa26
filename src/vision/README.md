@@ -182,7 +182,13 @@ spoon. To run the detector on them, without ROS:
 
 ```bash
 python3 scripts/check_reference_images.py            # needs numpy, opencv-python, pyyaml
+python3 scripts/check_reference_images.py /tmp/vision_snapshot_*.npz
 ```
+
+A `.npz` from `/vision/save_snapshot` is run as the node saw it: the
+RealSense image and depth, the real camera pose and intrinsics, and the
+hand-tuned ranges with no brightness curve. OpenCV's own threads can change a
+blob by a pixel from one run to the next; nothing else in it is random.
 
 It prints what each photo gives and writes the debug images to
 `reference_images/checked/` (not committed). The camera is taken to look
@@ -210,7 +216,11 @@ debug image.
 ## Tuning
 
 Parameters are in [vision_params.yaml](vision/vision_params.yaml), each with a
-comment. The ones that matter most:
+comment. Every setting of `Detector` (in `detection.py`) is a parameter of
+the same name with the same default, so a new one needs no change in
+`vision_node.py`; the cup's inside is `cup_inner_top_diameter`,
+`cup_inner_bottom_diameter` and `cup_floor_thickness`. The ones that matter
+most:
 
 | Parameter | Must match |
 | --- | --- |
@@ -270,8 +280,10 @@ gets, so it must match the color names in
 | Executable | What it is |
 | --- | --- |
 | `hsv_tuner` | the slider tool above |
-| `cup_vision` | the older node, serving the `GetCupPositions` service. Not used by the planner |
-| `bead_level` | bead height in each cup from the point cloud. Not used by the planner |
+
+The older `cup_vision` and `bead_level` were removed: the vision node does
+what they did. `msg/CupPositions.msg` and `srv/GetCupPositions.srv` in
+`cup_interfaces` were only for them and are now unused.
 
 ## Complete
 

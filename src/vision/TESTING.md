@@ -192,3 +192,8 @@ above the table:
 | Bead discs | as before | the bead ranges were not changed |
 | The spoon standing on its disc, bowl up | one disc labeled `spoon` | `small, fill X` under 0.5: lower `spoon_min_fill`; too wide: measure `spoon_max_diameter`, and check `spoon_height` |
 | The open shaker | `shaker`, never `spoon` | raise `shaker_dark_v` (120) |
+
+To look again later without the robot, save what the node sees with
+`ros2 service call /vision/save_snapshot std_srvs/srv/Trigger` (it logs the
+file name) and run `python3 scripts/check_reference_images.py <file>.npz`
+on any computer with numpy, opencv-python and pyyaml.
