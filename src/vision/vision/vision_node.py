@@ -334,9 +334,9 @@ class VisionNode(Node):
         # The sweep does not stop, so its images are taken on the move. They
         # are used if the camera was slower than this. The limits above are
         # for the closer looks, where the arm has stopped.
-        self.sweep_max_speed = float(self.declare_parameter('sweep_max_speed', 0.30).value)
+        self.sweep_max_speed = float(self.declare_parameter('sweep_max_speed', 0.45).value)
         self.sweep_max_turn_rate = math.radians(
-            float(self.declare_parameter('sweep_max_turn_rate_deg', 30.0).value))
+            float(self.declare_parameter('sweep_max_turn_rate_deg', 45.0).value))
 
         # Find: detections closer than this are the same thing
         self.cluster_radius = float(self.declare_parameter('cluster_radius', 0.04).value)
