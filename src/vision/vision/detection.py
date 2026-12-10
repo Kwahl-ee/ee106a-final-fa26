@@ -24,16 +24,14 @@ import numpy as np
 # A phone camera sees the beads much darker (reference_images/ has the numbers
 # and its own ranges file for check_reference_images.py): do not tune these
 # from phone photos.
-# yellow, purple and shaker are untuned placeholders. Override or add colors
-# with the hsv_ranges_file parameter. purple is left out because its guessed
-# hue overlaps red and blue; tune it before adding it.
+# Only these three colors are used. shaker is an untuned placeholder (only
+# for shaker_mode 'hsv'). Override or add colors with the hsv_ranges_file
+# parameter.
 # ---------------------------------------------------------------------------
 DEFAULT_RANGES = {
     'red':    {'h': [[124, 179]], 's_min': 113, 'v_min': 106},
     'green':  {'h': [[27, 90]],   's_min': 193, 'v_min': 29},
     'blue':   {'h': [[109, 151]], 's_min': 227, 'v_min': 63},
-    # 'yellow': {'h': [[23, 35]],   's_min': 100, 'v_min': 70},
-    # 'purple': {'h': [[131, 160]], 's_min': 80,  'v_min': 50},
     'shaker': {'h': [[0, 179]],   's_min': 0, 's_max': 50, 'v_min': 140},
 }
 

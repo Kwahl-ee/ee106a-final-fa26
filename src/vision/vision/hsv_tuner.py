@@ -1,6 +1,6 @@
 """Tool for finding the HSV range of one bead color (or the shaker).
 
-    ros2 run vision hsv_tuner --ros-args -p name:=yellow
+    ros2 run vision hsv_tuner --ros-args -p name:=red
 
 Drag the sliders until only the beads are white in the mask. Press p to print
 an entry for the hsv_ranges.yaml file that vision_node reads through its
