@@ -157,6 +157,15 @@ LINE_STEP = 0.20
 # MEASURE the angle of repose with repose_test (see the README), or heap the
 # beads on a flat surface and take the slope of the heap's side.
 ANGLE_OF_REPOSE_DEG = 30.0
+# The cup's walls lean out (about 9 degrees with CUP_INNER_*). The fingers
+# press the gripped wall flat against them, so the lifted cup hangs this far
+# off the gripper: held by the lip across from the pouring lip it hangs
+# tipped toward that lip, held by the pouring lip itself, away from it. The
+# pour model wants the cup's own tilt, so the gripper is tipped this much
+# less (or more), and the pouring lip, which hangs lower, is taken where it
+# is. MEASURE: the angle between the gripper and the lifted cup's axis; 0 if
+# the cup hangs straight.
+CUP_GRIP_TILT_DEG = 9.0
 POUR_HOLD_SEC = 2.0       # how long the cup is held tipped for the beads to run out
 # The cup is carried tipped at least this many degrees short of the tilt at
 # which the first beads would come out
@@ -361,6 +370,7 @@ class Pour:
     # points the lip passes through between pivot and pour_pivot (the
     # fallback pour goes over the shaker, then down to the pouring point)
     carry_via: tuple = ()
+    hang: float = 0.0  # how far the gripped cup hangs off the gripper (grip_hang)
     fallback: bool = False  # this is the fallback pour (see FALLBACK_POUR_SIDE)
 
 
@@ -546,6 +556,39 @@ def pre_tilt(tilt, first):
     """
     return max(0.0, min(math.radians(CARRY_TILT_DEG), tilt,
                         first - math.radians(SPILL_MARGIN_DEG)))
+
+
+def grip_hang(across):
+    """Return how far a gripped cup hangs tipped toward its pouring lip, in radians.
+
+    `across` is True if it is held by the lip across from the pouring lip,
+    False if by the pouring lip itself (see CUP_GRIP_TILT_DEG).
+    """
+    return math.radians(CUP_GRIP_TILT_DEG) * (1.0 if across else -1.0)
+
+
+def tool_tilt(cup_tilt, hang):
+    """Return how far to tip the gripper for the cup to be tipped `cup_tilt` (radians).
+
+    Upright (0) is the gripper straight, as the cup was lifted, whichever
+    way the cup hangs.
+    """
+    return 0.0 if cup_tilt <= 0.0 else max(0.0, cup_tilt - hang)
+
+
+def hanging_lip(lip, toward, hang, across):
+    """Return where the pouring lip is when the gripped cup hangs `hang` off the gripper.
+
+    `lip` is where it would be with the cup hanging straight, `toward` the
+    direction it pours toward (radians in base_link). Held across from it,
+    it turns `hang` about the gripped lip: CUP_LIP_DIAMETER sin(hang) lower,
+    and a little back. Held by it, it stays put.
+    """
+    if not across:
+        return lip
+    back = CUP_LIP_DIAMETER * (1.0 - math.cos(hang))
+    return (lip[0] - back * math.cos(toward), lip[1] - back * math.sin(toward),
+            lip[2] - CUP_LIP_DIAMETER * math.sin(hang))
 
 
 def tilt_steps(start, end, apart):
@@ -1053,10 +1096,13 @@ class Planner(Node):
         lifted = (pick_x, pick_y, carry_z)     # cup off the table
 
         # The cup is tipped about the point of its lip nearest the shaker,
-        # right where it was lifted: its lip is CARRY_LIFT above where it stood.
-        pivot = (cup.x - CUP_LIP_DIAMETER / 2.0 * dx, cup.y - CUP_LIP_DIAMETER / 2.0 * dy,
-                 self.table_z + CUP_HEIGHT + CARRY_LIFT)
+        # right where it was lifted: its lip is CARRY_LIFT above where it stood,
+        # or lower as the lifted cup hangs off the gripper (CUP_GRIP_TILT_DEG)
         toward = ray_angle + math.pi  # from the cup to the shaker
+        hang = grip_hang(far)
+        pivot = hanging_lip((cup.x - CUP_LIP_DIAMETER / 2.0 * dx,
+                             cup.y - CUP_LIP_DIAMETER / 2.0 * dy,
+                             self.table_z + CUP_HEIGHT + CARRY_LIFT), toward, hang, far)
         # Tipped, it is carried until that point of the lip is here, just
         # inside the shaker's rim and just above its top
         bead_height = self.bead_heights.get(color, math.nan)
@@ -1090,7 +1136,8 @@ class Planner(Node):
                   (over_shaker, pour_pivot, tilt)]
         checks += [(shifted(lifted, pivot, via), via, pre_tilt(tilt, first)) for via in carry_via]
         for wrist, about, angle in checks:
-            tipped, tipped_quat = tilted_pose(wrist, yaw, about, toward, angle)
+            tipped, tipped_quat = tilted_pose(wrist, yaw, about, toward,
+                                              tool_tilt(angle, hang))
             if self.moveit.compute_ik(self.joint_state, *tipped, tipped_quat) is None:
                 raise NoPath(f'Cannot tip {name} {math.degrees(angle):.0f} degrees '
                              f'when holding it by its {side} lip')
@@ -1105,7 +1152,7 @@ class Planner(Node):
             # tip it, carry it to the shaker, pour, and bring it back upright
             Pour(color, amount, toward=toward, wrist=lifted, yaw=yaw, pivot=pivot,
                  pour_pivot=pour_pivot, bead_height=bead_height, carry_via=carry_via,
-                 fallback=fallback),
+                 fallback=fallback, hang=hang),
             # put it back where it was
             *line_moves(lifted, hold, f'set {name} down', yaw=yaw, group=set_down),
             Grip(open=True),
@@ -1611,9 +1658,14 @@ class Planner(Node):
         self.execute_jobs()
 
     def _tipped(self, pour, pivot, angle, label, group=''):
-        """Return the Move that has the cup tipped `angle` about its lip at `pivot`."""
-        wrist = shifted(pour.wrist, pour.pivot, pivot)  # the cup upright, lip at pivot
-        position, quat = tilted_pose(wrist, pour.yaw, pivot, pour.toward, angle)
+        """Return the Move that has the cup tipped `angle` about its lip at `pivot`.
+
+        `angle` is the cup's own tilt: the gripper is tipped CUP_GRIP_TILT_DEG
+        less when the cup hangs off it toward the lip (see tool_tilt).
+        """
+        wrist = shifted(pour.wrist, pour.pivot, pivot)  # the gripper upright, lip at pivot
+        position, quat = tilted_pose(wrist, pour.yaw, pivot, pour.toward,
+                                     tool_tilt(angle, pour.hang))
         return Move(*position, label, yaw=pour.yaw, quat=quat, group=group)
 
     def _stops(self, pour, poses, group, poured):

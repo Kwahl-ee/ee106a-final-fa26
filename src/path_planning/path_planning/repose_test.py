@@ -9,9 +9,11 @@ inside, one outside, as the planner grips), and press Enter: it closes.
 Type how deep the beads stand, from the inside floor, in cm. Then each
 Enter tips the cup `step_deg` further about its pouring lip, the lip
 opposite the fingers. Hold a bowl under that lip. When the first beads come
-out, type p: the tilt is recorded and turned into the angle of repose the
-planner's pour model needs to expect the first beads at that tilt
-(repose_from_first_out). The cup then goes back upright for another try.
+out, type p: the cup's tilt is recorded and turned into the angle of repose
+the planner's pour model needs to expect the first beads at that tilt
+(repose_from_first_out). The cup's tilt is the gripper's plus
+CUP_GRIP_TILT_DEG, how far the cup hangs off the fingers toward the pouring
+lip; both are shown. The cup then goes back upright for another try.
 
 Keys, each followed by Enter:
     (nothing)  tip step_deg further
@@ -41,10 +43,11 @@ from rclpy.node import Node
 from std_srvs.srv import Trigger
 
 from path_planning.planner_node import (BASE_FRAME, CLOSE_GRIPPER_SERVICE, CUP_INNER_DEPTH,
-                                        CUP_LIP_DIAMETER, GOTO_POSE_ACTION, GRASP_DEPTH,
-                                        GRIPPER_LENGTH, OPEN_GRIPPER_SERVICE, POUR_VIA_DEG,
-                                        TABLE_Z, finger_yaw,
-                                        repose_from_first_out, tilt_steps, tilted_pose)
+                                        CUP_GRIP_TILT_DEG, CUP_LIP_DIAMETER, GOTO_POSE_ACTION,
+                                        GRASP_DEPTH, GRIPPER_LENGTH, OPEN_GRIPPER_SERVICE,
+                                        POUR_VIA_DEG, TABLE_Z, finger_yaw, grip_hang,
+                                        hanging_lip, repose_from_first_out, tilt_steps,
+                                        tilted_pose)
 
 MOVE_TIMEOUT_SEC = 60.0
 
@@ -76,9 +79,12 @@ class ReposeTest(Node):
         # wrist_3_link above the gripped lip; the cup pours over the lip
         # across from it, CUP_LIP_DIAMETER further along `toward`
         self.wrist = (self.hold_x, self.hold_y, lip_z - GRASP_DEPTH + GRIPPER_LENGTH)
-        self.pivot = (self.hold_x + CUP_LIP_DIAMETER * math.cos(self.toward),
-                      self.hold_y + CUP_LIP_DIAMETER * math.sin(self.toward), lip_z)
-        self.tilt = 0.0
+        # held across from the pouring lip, the cup hangs tipped toward it
+        self.hang = grip_hang(True)
+        self.pivot = hanging_lip((self.hold_x + CUP_LIP_DIAMETER * math.cos(self.toward),
+                                  self.hold_y + CUP_LIP_DIAMETER * math.sin(self.toward), lip_z),
+                                 self.toward, self.hang, True)
+        self.tilt = 0.0  # of the gripper; the cup is self.hang more
         self.results = []
 
     # ---- talking to the executor ------------------------------------------
@@ -166,7 +172,8 @@ class ReposeTest(Node):
         print('Hold a bowl under the far lip. Enter: tip more, b: back, p: beads came out, '
               's N: N degrees a step, u: upright, q: stop.')
         while True:
-            key = input(f'[{math.degrees(self.tilt):.0f} degrees] ').strip().lower()
+            key = input(f'[gripper {math.degrees(self.tilt):.0f}, cup '
+                        f'{math.degrees(self.tilt + self.hang):.0f} degrees] ').strip().lower()
             if key == '':
                 self.tip_to(self.tilt + self.step)
             elif key == 'b':
@@ -187,13 +194,15 @@ class ReposeTest(Node):
                 return True
 
     def record(self, bead_height):
-        first_out = self.tilt
+        first_out = self.tilt + self.hang  # the cup's own tilt
         repose = repose_from_first_out(first_out, bead_height)
         # the beads may have been ready to go a step earlier
         earlier = repose_from_first_out(max(0.0, first_out - self.step), bead_height)
-        print(f'First beads out at {math.degrees(first_out):.1f} degrees with the beads '
-              f'{bead_height * 100:.1f} cm deep: angle of repose {repose:.1f} degrees '
-              f'(at least {earlier:.1f}, from one step earlier).')
+        print(f'First beads out with the cup at {math.degrees(first_out):.1f} degrees (the '
+              f'gripper at {math.degrees(self.tilt):.1f}, plus CUP_GRIP_TILT_DEG '
+              f'{CUP_GRIP_TILT_DEG:.0f}) with the beads {bead_height * 100:.1f} cm deep: '
+              f'angle of repose {repose:.1f} degrees (at least {earlier:.1f}, from one step '
+              'earlier).')
         if math.isnan(repose):
             print('No angle of repose fits that: check the bead depth and CUP_INNER_* in '
                   'planner_node.py.')
@@ -204,9 +213,11 @@ class ReposeTest(Node):
         with open(self.csv, 'a', newline='') as out:
             writer = csv.writer(out)
             if new:
-                writer.writerow(['time', 'bead_height_cm', 'first_out_deg', 'step_deg',
-                                 'repose_deg', 'repose_one_step_earlier_deg'])
+                writer.writerow(['time', 'bead_height_cm', 'gripper_deg', 'cup_grip_tilt_deg',
+                                 'first_out_deg', 'step_deg', 'repose_deg',
+                                 'repose_one_step_earlier_deg'])
             writer.writerow([time.strftime('%Y-%m-%d %H:%M:%S'), f'{bead_height * 100:.1f}',
+                             f'{math.degrees(self.tilt):.1f}', f'{CUP_GRIP_TILT_DEG:.1f}',
                              f'{math.degrees(first_out):.1f}', f'{math.degrees(self.step):.1f}',
                              f'{repose:.1f}', f'{earlier:.1f}'])
         print(f'Added to {self.csv}.')
