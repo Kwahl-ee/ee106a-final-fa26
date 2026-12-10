@@ -214,7 +214,7 @@ def shaker_share(labels):
 
 
 def rough_positions(detections, radius, min_seen, box=None, spoon_min_seen=1,
-                    shaker_min_share=0.0):
+                    shaker_min_share=0.0, shaker_fallback_share=0.0):
     """Turn the sweep detections into one place for each color and one for the shaker.
 
     `detections` is a list of (x, y, label, camera_x, camera_y). Detections
@@ -234,9 +234,12 @@ def rough_positions(detections, radius, min_seen, box=None, spoon_min_seen=1,
     out of both as noise. The spoon is placed from its spoon detections only
     (they are at the spoon's top), but it is enough that the group as a whole
     was seen in min_seen images (see thing_label).
-    There must be a shaker: if every thing without beads came out as the
-    spoon (none had shaker_min_share of shaker readings), the one with the
-    fewest spoon readings, then the most shaker readings, is the shaker.
+    If every thing without beads came out as the spoon (none had
+    shaker_min_share of shaker readings), the one with the fewest spoon
+    readings, then the most shaker readings, is the shaker, but only if at
+    least shaker_fallback_share of its readings said shaker. A thing that
+    reads mostly spoon stays the spoon, and the planner is told there is no
+    shaker rather than being sent to stir in the spoon.
     """
     groups = []
     for group in cluster([d for d in detections if in_box(d[0], d[1], box)], radius):
@@ -248,7 +251,8 @@ def rough_positions(detections, radius, min_seen, box=None, spoon_min_seen=1,
     spoons = [g for g in groups if g[2] == SPOON_LABEL]
     if spoons and not any(g[2] == SHAKER_LABEL for g in groups):
         best = min(spoons, key=lambda g: (g[1].get(SPOON_LABEL, 0), -shaker_share(g[1])))
-        if best[1].get(SHAKER_LABEL, 0) >= min_seen:
+        if best[1].get(SHAKER_LABEL, 0) >= min_seen \
+                and shaker_share(best[1]) >= shaker_fallback_share:
             best[2] = SHAKER_LABEL
 
     things = []
@@ -375,6 +379,9 @@ class VisionNode(Node):
         self.spoon_min_seen = int(self.declare_parameter('spoon_min_seen', 1).value)
         # ... or if less than this share of its detections said shaker
         self.shaker_min_share = float(self.declare_parameter('shaker_min_share', 0.95).value)
+        # if no thing is the shaker, the least spoon-like one is, if this share said shaker
+        self.shaker_fallback_share = float(
+            self.declare_parameter('shaker_fallback_share', 0.5).value)
         # The planner's last Look can end a moment before its last image arrives
         self.response_delay = float(self.declare_parameter('response_delay_sec', 0.3).value)
         # A sweep image this long after the last one means a new run: forget the old one
@@ -626,7 +633,7 @@ class VisionNode(Node):
             detections, self.sweep = self.sweep, []
         positions, dropped = rough_positions(
             detections, self.cluster_radius, self.min_observations, self.table_box,
-            self.spoon_min_seen, self.shaker_min_share)
+            self.spoon_min_seen, self.shaker_min_share, self.shaker_fallback_share)
         # what the sweep saw outside the table area, to tell the user about
         outside = [d for d in detections if not in_box(d[0], d[1], self.table_box)]
         off_table = sum(rough_positions(outside, self.cluster_radius, self.min_observations), [])

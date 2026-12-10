@@ -138,8 +138,14 @@ vision:
     # It is also the spoon if less than this share of its detections said
     # shaker (a bead color or the spoon now and then): on the robot the
     # shaker reads steady, the spoon mixed. Lower it if the shaker is taken
-    # for the spoon; the sweep keeps one shaker whatever this says.
+    # for the spoon.
     shaker_min_share: 0.95
+    # If nothing came out as the shaker, the bead-less thing with the fewest
+    # spoon readings is taken for it, but only if at least this share of its
+    # readings said shaker. On the robot the spoon alone on the table (31 of
+    # 35 readings spoon) was taken for the shaker and the planner tried to
+    # stir in it. Lower this if a real shaker with mixed readings is missed.
+    shaker_fallback_share: 0.5
     response_delay_sec: 0.3      # wait for the last sweep images before answering
 
     # /refine_cup
