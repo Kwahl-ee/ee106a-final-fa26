@@ -190,7 +190,8 @@ above the table:
 | The shaker | one magenta disc with a circle | lower `thing_texture` |
 | An empty cup | labeled `empty cup` | add a `cup` entry (hsv_tuner on the cup's inside) |
 | Bead discs | as before | the bead ranges were not changed |
-| The spoon standing on its disc, bowl up | one disc labeled `spoon` | `small, fill X` under 0.5: lower `spoon_min_fill`; too wide: measure `spoon_max_diameter`, and check `spoon_height` |
+| The spoon standing on its disc, bowl up | one disc labeled `spoon by depth`, its numbers reading `tall` well over 0.1 and `top` near `spoon_height` | `depth` under 0.2 (too few readings): lower `depth_min_valid`, or it falls back to `spoon by shape` (fill over `spoon_min_fill`, size under `spoon_max_diameter`). `top` far from the real height: check `spoon_height` and the table height |
+| The shaker, depth | `no beads`, `tall` near 0, `top` near `shaker_height` | `tall` over 0.1: raise `spoon_tall_share` |
 | The open shaker | `shaker`, never `spoon` | raise `shaker_dark_v` (120) |
 
 To look again later without the robot, save what the node sees with

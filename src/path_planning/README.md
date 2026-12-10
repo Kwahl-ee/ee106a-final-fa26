@@ -434,7 +434,7 @@ not part of that check.
 ## Incomplete
 
 - `run_logger` and the events have only run on a simulated run, not on the
-  robot. See the [top-level README](../../README.md#8-run-records).
+  robot. See the [top-level README](../../README.md#9-run-records).
 - See [Before the first run](#before-the-first-run): the shaker, colors,
   measurements and the pour table.
 - Pouring is open loop: nothing measures how much came out.

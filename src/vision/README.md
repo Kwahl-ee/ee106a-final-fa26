@@ -126,7 +126,20 @@ its beads:
    `spoon_max_diameter` (5 cm) across when taken to be at the top of the
    standing spoon (`spoon_height`, which must match the planner's
    `SPOON_LENGTH`) is the spoon standing on its disc, bowl up. It is
-   reported as `spoon`, placed at that height. A spoon lying down or already
+   reported as `spoon`, placed at that height.
+   With depth (`spoon_by_depth: true`, the default) the height decides
+   instead of the shape: a thing is the spoon if at least
+   `spoon_tall_share` (10%) of its pixels with a depth reading stand higher
+   than halfway between the shaker's top and the spoon's top. The open
+   shaker's middle is its inside floor, the spoon's is the bowl. Only when
+   at least `depth_min_valid` (20%) of the thing's pixels have a reading
+   (shiny metal can leave holes); otherwise the shape test above decides.
+   The debug image shows the numbers under each thing with no beads:
+   `6.3cm fill 0.42 dark 0.10 tall 0.35 top 24cm` (size at the spoon's top,
+   fill, dark share, tall share, 90th-percentile height above the table),
+   or `... depth 0.12` when too few pixels had a reading. Each `seen` event
+   of the run record has the same numbers under `measured`. A spoon
+   standing inside the shaker would be read as the spoon. A spoon lying down or already
    in the shaker is not labeled: the planner then looks for it in the shaker.
    `spoon_height: 0` turns this off.
 7. Any other thing is reported as `shaker`, at the middle of its circle.

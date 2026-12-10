@@ -301,7 +301,26 @@ same detections and debug images on every photo.
    copy the `.npz` off, `python3 scripts/check_reference_images.py
    <file>.npz` gives what the node logged.
 
-### 8. Run records
+### 8. Spoon told from the shaker by depth (vision)
+
+On the robot the spoon was never labeled `spoon`: from the sweep it looked
+too wide and not round enough, so it was taken for a second shaker and
+dropped. Now the aligned depth image decides by height (the spoon's bowl
+stands above the shaker's top), and the shape test is only the fallback
+when shiny metal leaves too few depth readings. Not tried on the robot.
+
+1. `colcon build --packages-select vision && source install/setup.bash`
+2. Spoon on the table, bowl up, apart from the shaker and the cups.
+3. `ros2 launch path_planning bringup.launch.py stop_after:=refine debug_image:=true`
+4. On the debug image the spoon reads `spoon by depth`, the shaker
+   `no beads`. Under each, the numbers: the spoon's `tall` well over 0.1
+   and `top` near its height, the shaker's `tall` near 0.
+5. Log: `spoon standing at (x, y)`, and `find` keeps one `shaker`.
+6. If not, the rows for the spoon and the shaker in
+   [src/vision/TESTING.md](src/vision/TESTING.md). The same numbers are in
+   the run record's `seen` events (`measured`).
+
+### 9. Run records
 
 `run_logger` (started by the launch, `record:=false` to leave it out) writes
 each run to `~/bartender_runs/<date>_<time>/`: every planner job and move,
