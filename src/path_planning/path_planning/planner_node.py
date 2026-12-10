@@ -103,10 +103,9 @@ SWEEP_VIA_STEP = 0.05  # the line is held by passing through points this far apa
 LOOK_SEC = 1.0        # hold still this long at each end of the sweep
 # A sphere of this radius round the camera lens is fixed to the wrist in
 # MoveIt's planning scene, so nothing is planned that folds the arm onto the
-# camera or its mount, or puts them through the table. 10 cm, as asked: keeps
-# the camera well off the table and the shaker. Lower it only if low moves
-# are refused.
-CAMERA_GUARD_RADIUS = 0.10
+# camera or its mount, or puts them through the table. The camera fits in a
+# sphere 10 cm across.
+CAMERA_GUARD_RADIUS = 0.05
 REFINE_HEIGHT = 0.40  # how high the camera is above the table for the closer look
 # The sweep can take more than one place for the same thing (two "shakers",
 # say). The best seen gets the closer look. If that turns out not to be it, or
