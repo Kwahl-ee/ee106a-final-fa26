@@ -678,7 +678,8 @@ tried on the robot.
 ### 28. Stirring: handle caught 3 cm lower, a little faster (planner)
 
 The level gripper now catches the spoon's handle with its middle level with
-the shaker's top (`STIR_ABOVE` 0, was 0.03), and stirs about a third
+the shaker's top (`STIR_ABOVE` 0, was 0.03; now -0.01, 1 cm below it), and
+stirs about a third
 faster (`MIX_SPEED` 1.3 rad/s, `MIX_ACCEL` 4.0 rad/s², were 1.0 and 3.0).
 Not tried on the robot.
 

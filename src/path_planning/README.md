@@ -502,8 +502,8 @@ not part of that check.
   over its shoulder, it is turned 30, 60 or 90° either way,
   `SPOON_HEADINGS_DEG`, and the log says `Stirring with the gripper turned
   N degrees`),
-  with its middle level with the shaker's top (`STIR_ABOVE` 0; was 3 cm
-  above), or higher if
+  with its middle 1 cm below the shaker's top (`STIR_ABOVE` -0.01; was 3 cm
+  above, then level with it), or higher if
   the camera's guard sphere would not clear the shaker, which then needs the
   handle to stand that much higher (`SPOON_LENGTH`). It sweeps
   across the top from 3 cm short of the near rim until the fingertips are
