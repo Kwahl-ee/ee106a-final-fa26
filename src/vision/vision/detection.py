@@ -402,22 +402,6 @@ def cluster(points, radius):
     return groups
 
 
-def best_cluster(points, radius=0.04):
-    """Group (x, y, area, height) detections by position.
-
-    Return (x, y, n_seen, n_clusters, height). The group seen most often wins,
-    which throws away one-off false detections. Height is NaN if no detection
-    in the winning group had one.
-    """
-    groups = cluster(points, radius)
-    best = max(groups, key=lambda c: (len(c), sum(p[2] for p in c)))
-    heights = [p[3] for p in best if not math.isnan(p[3])]
-    return (float(np.median([p[0] for p in best])),
-            float(np.median([p[1] for p in best])),
-            len(best), len(groups),
-            float(np.median(heights)) if heights else float('nan'))
-
-
 def height_map(depth, intrinsics, pose, step, with_xy=False):
     """Return the height in the base frame of every `step`-th pixel of a depth image.
 
