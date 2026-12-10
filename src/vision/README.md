@@ -147,9 +147,11 @@ its beads:
    `spoon_min_seen` if the shaker ever comes out as the spoon. It is also
    the spoon if fewer than `shaker_min_share` (0.95) of all its detections
    said `shaker`: the shaker reads steady, the spoon mixed (shaker, spoon, a
-   bead color now and then). On the sweep there is always a shaker: if every
-   bead-less place came out as the spoon, the one with the fewest spoon
-   readings, then the steadiest, is the shaker. If the closer look calls the
+   bead color now and then). If every bead-less place came out as the
+   spoon, the one with the fewest spoon readings, then the steadiest, is the
+   shaker, but only if at least `shaker_fallback_share` (0.5) of its
+   readings said shaker: a thing that reads mostly spoon stays the spoon,
+   and the planner says the shaker was not found. If the closer look calls the
    sweep's shaker the spoon, the planner keeps it as the shaker (with a
    warning). Lower `shaker_min_share` if the shaker is taken for the spoon.
    A spoon lying down or already

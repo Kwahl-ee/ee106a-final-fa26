@@ -392,8 +392,8 @@ the spoon if fewer than 95% of its sweep (or closer-look) detections said
 `shaker` (`shaker_min_share` in vision_params.yaml): the shaker reads
 steady, the spoon flickers between shaker, spoon and a bead color. One
 `spoon` sighting still makes it the spoon too (`spoon_min_seen`). So the
-shaker cannot be lost that way, the sweep always keeps one shaker (the
-steadiest bead-less place if all came out as the spoon), and the planner
+shaker cannot be lost that way, the sweep keeps one shaker (the
+steadiest bead-less place if all came out as the spoon, see item 20), and the planner
 keeps the sweep's shaker if the closer look calls it the spoon. Not tried
 on the robot.
 
@@ -529,6 +529,41 @@ Not tried on the robot.
 1. `colcon build --packages-select path_planning execution && source install/setup.bash`
 2. A run: the arm moves to each next cup about twice as fast as before.
 3. If it is too fast or jerks, lower `CUP_TO_CUP_SPEED` and `CUP_TO_CUP_ACCEL`.
+
+### 19. No more swinging round the robot (execution)
+
+Going from above the shaker to beside the spoon, the arm turned the wrong
+way and swung most of a turn round the robot. The IK had answered with the
+arm reaching back over its shoulder, the base 2.7 rad from facing the
+spoon, and the executor let the base turn up to half a turn; its fallback
+planning would have gone to the same answer. Now an IK answer with the
+base more than `ik_max_base_off` (1.2 rad) from facing the goal is
+refused: the IK is tried again from two other seeds (wrist_1 a quarter turn
+either way), and if all answers are like that the move is refused and the
+log says so. This applies to every move, not only the spoon's. Not tried
+on the robot.
+
+1. `colcon build --packages-select execution && source install/setup.bash`
+2. The same run as before (just the spoon and the shaker,
+   `custom_recipe:="{red: 0}"`): the arm turns the short way to the spoon,
+   or stops with `The only IK answers for ... have the base turned ... rad
+   from facing it`.
+3. If ordinary moves are now refused with that message and a small number
+   (under about 1.5 rad), raise `ik_max_base_off`.
+
+### 20. The spoon alone is no longer taken for the shaker (vision)
+
+With no shaker on the table, the sweep took the spoon (31 of 35 readings
+spoon) for the shaker, because there had to be one, and the planner tried
+to stir in it. Now the least spoon-like bead-less thing is taken for the
+shaker only if at least `shaker_fallback_share` (0.5) of its readings said
+shaker. Not tried on the robot.
+
+1. `colcon build --packages-select vision && source install/setup.bash`
+2. A run with the spoon and no shaker: the planner logs `The shaker was not
+   found, nowhere to pour` and stops.
+3. With both on the table: still one `shaker` and one `spoon`. If the real
+   shaker is now missed, lower `shaker_fallback_share`.
 
 ## Open issues
 
