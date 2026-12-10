@@ -125,9 +125,13 @@ REFINE_BACKUPS = 2
 GRIPPER_LENGTH = 0.14   # fingertips are this far below wrist_3_link (from lab 5)
 HOVER_CLEARANCE = 0.10  # fingertips stop this far above a lip before coming down
 # How far below the lip the fingertips go, as CUP_HEIGHT and GRIPPER_LENGTH
-# have it. At 0.02 the fingers went too deep and caught on the cup, at 0 they
-# were too high. If this is still off, measure CUP_HEIGHT and GRIPPER_LENGTH.
-GRASP_DEPTH = 0.01
+# have it. With CUP_HEIGHT 0.10 a depth of 0.01 gripped well (0.02 caught on
+# the cup, 0 was too high). The cup is 0.12 tall, and with 0.01 the fingers
+# stopped 2 to 3 cm above its lip, so the lip sits about 2 cm lower in the
+# arm's frame than CUP_HEIGHT says (GRIPPER_LENGTH 2 cm long, or the table
+# measured 2 cm high). 0.03 puts the fingertips where 0.01 did before, and
+# keeps the lip where the pour geometry takes it to be, relative to the wrist.
+GRASP_DEPTH = 0.03
 # The same for the shaker. Deeper than for a cup: at 0.02 the fingers closed
 # above its lip and missed it. If they still miss, raise this, or measure
 # SHAKER_HEIGHT again.
