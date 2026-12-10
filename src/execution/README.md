@@ -63,7 +63,7 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
   turn more than `direct_max_turn` (2 rad, the arm flipping over; the base
   may turn up to half a turn), the move is planned as if `direct` were false.
   The goal's `max_joint_speed` and `max_joint_accel` replace those two limits
-  for that move, up to `joint_speed_limit` (1.5 rad/s) and
+  for that move, up to `joint_speed_limit` (1.6 rad/s) and
   `joint_accel_limit` (4.0 rad/s²). The IK starts from the current joints
   with the base turned to face the goal, so a goal that is the current pose
   turned about the base turns the base joint alone. The planner uses direct

@@ -516,6 +516,20 @@ Not tried on the robot.
 3. The cup should empty into the shaker. If beads are left, raise
    `DUMP_HOLD_SEC`; if the arm cannot tip that far, lower `DUMP_TILT_DEG`.
 
+### 18. Faster move from cup to cup (planner, execution)
+
+The empty gripper's move to above each cup's lip now runs at twice the
+executor's usual joint speed and acceleration: `CUP_TO_CUP_SPEED` 1.6 rad/s
+and `CUP_TO_CUP_ACCEL` 4.0 rad/s² (were 0.8 and 2.0). The executor's
+`joint_speed_limit` is raised from 1.5 to 1.6 rad/s to let it through. The
+cup-carrying moves keep their speeds.
+
+Not tried on the robot.
+
+1. `colcon build --packages-select path_planning execution && source install/setup.bash`
+2. A run: the arm moves to each next cup about twice as fast as before.
+3. If it is too fast or jerks, lower `CUP_TO_CUP_SPEED` and `CUP_TO_CUP_ACCEL`.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper
