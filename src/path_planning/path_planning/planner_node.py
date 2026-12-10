@@ -150,8 +150,8 @@ LINE_STEP = 0.20
 # reaches the pouring lip. With the shape of the cup that gives what is left
 # in it at any tilt, and so the tilt that leaves 1 - amount of what was there
 # (see beads_left and pour_tilt).
-# MEASURE the angle of repose: heap the beads on a flat surface and take the
-# slope of the heap's side.
+# MEASURE the angle of repose with repose_test (see the README), or heap the
+# beads on a flat surface and take the slope of the heap's side.
 ANGLE_OF_REPOSE_DEG = 30.0
 POUR_HOLD_SEC = 2.0       # how long the cup is held tipped for the beads to run out
 # The cup is carried tipped at least this many degrees short of the tilt at
@@ -452,16 +452,18 @@ def beads_in_cup(height):
     return math.pi * h * (bottom * bottom + bottom * top + top * top) / 3.0
 
 
-def beads_left(tilt, slices=200):
+def beads_left(tilt, slices=200, repose_deg=None):
     """Return the most beads a cup tipped by `tilt` (radians from upright) can hold, in m^3.
 
     The surface of the beads is a plane through the pouring lip, sloping
-    ANGLE_OF_REPOSE_DEG down from it into the cup. Seen from the cup, that
+    `repose_deg` (ANGLE_OF_REPOSE_DEG if None) down from it into the cup. Seen from the cup, that
     plane is tipped tilt - repose from the plane of the lip. The cup is cut
     into `slices` discs from the floor to the lip: of each, the part behind
     the plane still holds beads.
     """
-    slope = tilt - math.radians(ANGLE_OF_REPOSE_DEG)
+    if repose_deg is None:
+        repose_deg = ANGLE_OF_REPOSE_DEG
+    slope = tilt - math.radians(repose_deg)
     if slope <= 0.0:
         return beads_in_cup(CUP_INNER_DEPTH)  # the surface is above the lip all round
     if slope >= math.pi / 2.0:
@@ -479,12 +481,39 @@ def beads_left(tilt, slices=200):
     return volume
 
 
-def tilt_that_leaves(volume):
-    """Return the tilt in radians at which a cup holds just `volume` (m^3) of beads."""
-    low, high = math.radians(ANGLE_OF_REPOSE_DEG), math.radians(ANGLE_OF_REPOSE_DEG) + math.pi / 2
+def tilt_that_leaves(volume, repose_deg=None):
+    """Return the tilt in radians at which a cup holds just `volume` (m^3) of beads.
+
+    With the beads' angle of repose `repose_deg` (ANGLE_OF_REPOSE_DEG if None).
+    """
+    if repose_deg is None:
+        repose_deg = ANGLE_OF_REPOSE_DEG
+    low, high = math.radians(repose_deg), math.radians(repose_deg) + math.pi / 2
     for _ in range(40):
         middle = (low + high) / 2.0
-        if beads_left(middle) > volume:
+        if beads_left(middle, repose_deg=repose_deg) > volume:
+            low = middle
+        else:
+            high = middle
+    return (low + high) / 2.0
+
+
+def repose_from_first_out(first_out, bead_height):
+    """Return the angle of repose in degrees that makes the first beads come out at `first_out`.
+
+    `first_out` is the tilt in radians from upright at which beads first left
+    a cup in which they stood `bead_height` (m) deep and level. It inverts
+    the pour model (beads_left), so ANGLE_OF_REPOSE_DEG set to the answer
+    makes the planner expect the first beads at that tilt. For a cup full to
+    the lip it is the tilt itself. NaN if no angle from 1 to 89 degrees fits.
+    """
+    there = beads_in_cup(bead_height)
+    low, high = 1.0, 89.0
+    if not (tilt_that_leaves(there, low) <= first_out <= tilt_that_leaves(there, high)):
+        return math.nan
+    for _ in range(30):  # a steeper heap holds the beads in longer
+        middle = (low + high) / 2.0
+        if tilt_that_leaves(there, middle) < first_out:
             low = middle
         else:
             high = middle
