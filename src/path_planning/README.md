@@ -338,8 +338,9 @@ not part of that check.
   lets go. It goes back up, turns the camera back on top with the hand
   empty, waits 1 s (`SPOON_SETTLE_SEC`) and stirs as below. So the camera is
   only under the gripper high up, never near the shaker or the table. In a
-  model with the lens 8 cm off the tool's axis, the spoon is let go 41 cm
-  above the table (wrist) and the bowl falls about 6 cm. If the moves cannot
+  model with the lens 8 cm off the tool's axis, the half turn is 40 cm above
+  the table (wrist) and the spoon is let go 37 cm up, its bowl 2 cm over the
+  rim. If the moves cannot
   be solved the mixing is left out. With no spoon on the table it is taken
   to be in the shaker already.
 - Mixing: a spoon stands in the shaker, leaning on the rim somewhere. The
@@ -360,7 +361,7 @@ not part of that check.
   low.
 - The table is added to the MoveIt planning scene at startup, and moved to
   the measured height after the sweep.
-- The camera is guarded: at startup a sphere of 10 cm radius
+- The camera is guarded: at startup a sphere 10 cm across
   (`CAMERA_GUARD_RADIUS`) is fixed to `wrist_3_link` at the camera lens (from
   TF) in the planning scene, as the attached object `camera_guard`. MoveIt's
   IK, plans, straight lines and the executor's direct-move checks then all
@@ -400,9 +401,6 @@ not part of that check.
   rim. The half turn is checked with MoveIt only at its start and end
   poses. The spoon itself is not in the planning scene: the gripper is
   taken to swing it clear by the heights alone.
-- The camera's guard sphere was 5 cm and is now 10 cm (`CAMERA_GUARD_RADIUS`).
-  Moves near the table that passed before may now be refused: watch for
-  `Cannot reach` in the log.
 - The stirring has not been run on the robot. The spoon's handle has to
   stand more than 3 cm above the shaker's top and within the open fingers'
   width (the rim is 8.5 cm across). A handle the fingers do not pass is

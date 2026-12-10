@@ -239,15 +239,7 @@ are unchanged.
    spoon, and the shaker still labeled `shaker`. If not, see the spoon rows
    in [src/vision/TESTING.md](src/vision/TESTING.md).
 
-### 5. Camera guard 10 cm radius (planner)
-
-`CAMERA_GUARD_RADIUS` went from 0.05 to 0.10.
-
-1. `ros2 launch path_planning bringup.launch.py stop_after:=refine`
-2. Expect the same moves as before. A `Cannot reach` that was not there
-   before means the bigger sphere refuses a low move: note which one.
-
-### 6. Spoon pick, flip and drop (planner)
+### 5. Spoon pick, flip and drop (planner)
 
 `plan_spoon_drop`: grip the stem level 8 cm up, lift until the flipped spoon
 and the camera sphere clear everything by 5 cm, roll half a turn (bowl down,
@@ -268,12 +260,13 @@ camera under), carry over the shaker, drop, roll back, catch and stir.
    shaker, bowl first` in the log means the moves were solved; `Leaving the
    mixing out` means they were not: send the log.
 
-### 7. Catch with the camera clear of the shaker (planner)
+### 6. Catch with the camera clear of the shaker (planner)
 
-The catch height is raised so the camera sphere clears the shaker top.
+The catch is raised if the camera sphere would not clear the shaker top. With
+the nominal camera mount it is not, and the catch is 3 cm over the rim.
 
 1. Stand the spoon in the shaker yourself, handle up; nothing on the table.
-2. Run the command of test 6.
+2. Run the command of test 5.
 3. Expect the open gripper to pass over the shaker with the camera above its
    rim, catch the handle and stir. `does not stand high enough out of the
    shaker` in the log means the spoon is too short for the camera to clear

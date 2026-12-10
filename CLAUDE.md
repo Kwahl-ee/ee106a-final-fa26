@@ -127,7 +127,7 @@ the lab machine: say so when it happens.
    and back. The tilt comes from the bead level, the cup's inside shape and
    the beads' angle of repose (`pour_tilt`).
 5. **Mix.** Swirl the shaker (or stir with the spoon on `stir-pour-model`).
-   The camera is a sphere of 10 cm radius (`CAMERA_GUARD_RADIUS`) for
+   The camera is a sphere 10 cm across (`CAMERA_GUARD_RADIUS` 0.05) for
    collision checks: keep it clear of the table and the shaker.
 6. **Lid.** If vision reported a `lid` (`shaker_mode: metal`), put it on the
    shaker.
