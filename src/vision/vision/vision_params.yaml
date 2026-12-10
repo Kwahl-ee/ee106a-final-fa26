@@ -67,10 +67,10 @@ vision:
     max_tilt_deg: 8.0
     max_speed: 0.03              # m/s
     max_turn_rate_deg: 10.0      # deg/s
-    # Those two are for the closer looks. The sweep swings the camera over the
+    # Those two are for the closer looks. The sweep moves the camera along the
     # table without stopping, so its images are used up to these speeds. With
-    # the planner's SWEEP_PAN_SPEED of 0.25 rad/s the camera does about 0.15 m/s
-    # and 14 deg/s.
+    # the planner's SWEEP_JOINT_SPEED of 0.25 rad/s the camera does about
+    # 0.15 m/s and hardly turns.
     sweep_max_speed: 0.30        # m/s
     sweep_max_turn_rate_deg: 30.0
 

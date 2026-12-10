@@ -105,13 +105,83 @@ def round_blobs(mask, min_area):
     return blobs
 
 
+# A bead blob is measured by the circle its outline lies on only if at least
+# this share of the outline does
+MIN_ON_CIRCLE = 0.5
+
+
+def fit_circle(points):
+    """Return (u, v, radius) of the least-squares circle through (N, 2) points, or None."""
+    a = np.column_stack([2.0 * points, np.ones(len(points))])
+    b = (points ** 2).sum(axis=1)
+    try:
+        (u, v, c), *_ = np.linalg.lstsq(a, b, rcond=None)
+    except np.linalg.LinAlgError:
+        return None
+    squared = c + u * u + v * v
+    return (float(u), float(v), float(math.sqrt(squared))) if squared > 0.0 else None
+
+
+def outline_circle(contour, iterations=100, max_points=200):
+    """Return (u, v, diameter_px, share) of the circle most of a blob's outline lies on, or None.
+
+    The outline is taken as points about a pixel apart. Circles through three
+    of them at a time are tried, and the one that the most of the outline
+    lies on (to within 2% of the blob's width, 1.5 px at least) wins, then is
+    fitted to that part of the outline. `share` is how much of the outline
+    that is, 0 to 1. Where glare or shadow has taken a bite out of the disc,
+    or a tail sticks out of it, that stretch of outline is simply not on the
+    circle, and neither the size nor the middle moves with it.
+    """
+    corners = contour.reshape(-1, 2).astype(np.float64)
+    if len(corners) < 3:
+        return None
+    pieces = []
+    for a, b in zip(corners, np.roll(corners, -1, axis=0)):
+        count = max(1, int(math.ceil(float(np.linalg.norm(b - a)))))
+        pieces.append(a + (b - a) * np.linspace(0.0, 1.0, count, endpoint=False)[:, None])
+    points = np.vstack(pieces)
+    if len(points) > max_points:
+        points = points[np.linspace(0, len(points) - 1, max_points).astype(int)]
+
+    width = float(np.ptp(points, axis=0).max())
+    close = max(1.5, 0.02 * width)
+
+    def on_circle(circle):
+        u, v, radius = circle
+        if radius > width:  # nearly a straight line: not a disc this blob could be
+            return np.zeros(len(points), dtype=bool)
+        return np.abs(np.linalg.norm(points - (u, v), axis=1) - radius) <= close
+
+    rng = np.random.default_rng(0)  # the same answer for the same image
+    best, best_count = None, 0
+    for _ in range(iterations):
+        circle = fit_circle(points[rng.choice(len(points), 3, replace=False)])
+        if circle is None:
+            continue
+        count = int(on_circle(circle).sum())
+        if count > best_count:
+            best, best_count = circle, count
+    if best is None:
+        return None
+    for _ in range(3):  # fit to everything on it, kept if that brings more of the outline in
+        fitted = fit_circle(points[on_circle(best)])
+        if fitted is None or int(on_circle(fitted).sum()) <= best_count:
+            break
+        best, best_count = fitted, int(on_circle(fitted).sum())
+    return best[0], best[1], 2.0 * best[2], best_count / len(points)
+
+
 def bead_disc(mask, close_px, open_px, min_area, fits=None):
     """Return (u, v, diameter_px, area) of the bead disc in a speckled mask, or None.
 
     Beads are shiny and small, so their mask is full of holes. A big closing
     joins them into one blob, a smaller opening removes stray pixels, and the
-    convex hull fills what is left. The diameter is the one of a circle with the
-    same area as the hull. Discs cut off by the image edge are ignored, since
+    convex hull fills what is left. The middle and diameter are those of the
+    circle most of the blob's outline lies on (see outline_circle), or, if
+    under half of it lies on one circle, the middle of the hull and the
+    diameter of a circle with its area. Discs cut off by the image edge are
+    ignored, since
     both their middle and their size would be wrong.
 
     `fits(u, v, circle_px)` can turn a blob down: (u, v) is the middle of the
@@ -141,7 +211,12 @@ def bead_disc(mask, close_px, open_px, min_area, fits=None):
             (cu, cv_), radius = cv2.minEnclosingCircle(hull)
             if not fits(cu, cv_, 2.0 * radius):
                 continue
-        best = (m['m10'] / m['m00'], m['m01'] / m['m00'], 2.0 * math.sqrt(area / math.pi), area)
+        circle = outline_circle(contour)
+        if circle is not None and circle[3] >= MIN_ON_CIRCLE:
+            best = (circle[0], circle[1], circle[2], area)
+        else:
+            best = (m['m10'] / m['m00'], m['m01'] / m['m00'],
+                    2.0 * math.sqrt(area / math.pi), area)
     return best
 
 
@@ -627,6 +702,10 @@ class Detector:
             return 0.0
         fx = intrinsics[0] * width / intrinsics[4]  # focal length in this image's pixels
         return fx * self.d_top / along_axis
+
+    def bead_diameter(self, bead_height):
+        """Return how wide the cup is inside, in meters, where beads this deep have their top."""
+        return self.d_bottom + (self.d_top - self.d_bottom) * bead_height / self.depth
 
     def bead_height(self, u, v, diameter_px, intrinsics, width, height, pose):
         """Return bead height above the inside floor in meters, or NaN if it makes no sense."""

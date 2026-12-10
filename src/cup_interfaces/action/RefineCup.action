@@ -13,5 +13,9 @@ bool found
 string label
 # The middle of its top. base_link frame, meters. Only x and y are used.
 geometry_msgs/Point position
+# For a cup: how high the beads stand above the inside floor of the cup, in
+# meters, worked out from how wide the circle of beads looks. NaN for the
+# shaker, and when it could not be worked out. The planner pours by it.
+float64 bead_height
 ---
 # No feedback

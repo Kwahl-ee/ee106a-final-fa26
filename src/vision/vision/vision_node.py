@@ -24,8 +24,8 @@ of the table is a thing, and a thing with no beads of a known color in it is
 the shaker. shaker_mode:=hsv finds the shaker by a color range of its own.
 
 Only images taken with the camera close to straight down are used. During a
-closer look it must also be still. During the sweep the planner swings the
-camera over the table without stopping, so there it only has to be slower
+closer look it must also be still. During the sweep the planner moves the
+camera along the table without stopping, so there it only has to be slower
 than sweep_max_speed: the rough positions that come out are good enough to
 tell the planner where to look more closely.
 
@@ -198,7 +198,10 @@ def rough_positions(detections, radius, min_seen, box=None):
 def refine_answer(detections, rough, search_radius, cluster_radius, detector):
     """Pick the thing under the camera from the detections made since arriving.
 
-    `detections` is a list of (x, y, label, ...). Returns (found, label, (x, y, z)).
+    `detections` is a list of (x, y, label, camera_x, camera_y, bead_height).
+    Returns (found, label, (x, y, z), bead_height): the last is how high the
+    beads stand above the inside floor of the cup in meters, the median over
+    the images that gave one, and NaN for the shaker or if none did.
     The thing is the group of detections nearest `rough` among the groups seen
     at least half as often as the most-seen one (so a one-off false detection
     does not win just by being near). Its label comes from thing_label, and
@@ -206,7 +209,7 @@ def refine_answer(detections, rough, search_radius, cluster_radius, detector):
     """
     near = [d for d in detections if math.hypot(d[0] - rough[0], d[1] - rough[1]) <= search_radius]
     if not near:
-        return False, '', (0.0, 0.0, 0.0)
+        return False, '', (0.0, 0.0, 0.0), math.nan
     groups = cluster(near, cluster_radius)
     most = len(groups[0])
     candidates = [g for g in groups if len(g) * 2 >= most]
@@ -223,7 +226,9 @@ def refine_answer(detections, rough, search_radius, cluster_radius, detector):
     agreed = [p for p in group if p[2] == label]
     x = float(np.median([p[0] for p in agreed]))
     y = float(np.median([p[1] for p in agreed]))
-    return True, label, (x, y, detector.top_z(label))
+    heights = [p[5] for p in agreed if len(p) > 5 and not math.isnan(p[5])]
+    bead_height = float(np.median(heights)) if heights else math.nan
+    return True, label, (x, y, detector.top_z(label)), bead_height
 
 
 class VisionNode(Node):
@@ -450,7 +455,8 @@ class VisionNode(Node):
             self.measure_table(depth, pose)  # before detect, which casts onto the table
         # with where the camera was, to count the positions a thing was seen from
         camera_x, camera_y = float(pose[0][0]), float(pose[0][1])
-        found = [(x, y, label, camera_x, camera_y) for label, x, y, *_ in
+        found = [(x, y, label, camera_x, camera_y, bead_height)
+                 for label, x, y, _, bead_height, *_ in
                  self.detector.detect(bgr, self.intrinsics, pose, debug, depth=depth)]
         if self.want_snapshot:
             self.want_snapshot = False
@@ -624,15 +630,19 @@ class VisionNode(Node):
             with self.lock:
                 detections, self.refining = self.refining, None
 
-        found, label, (x, y, z) = refine_answer(
+        found, label, (x, y, z), bead_height = refine_answer(
             detections, rough, self.search_radius, self.cluster_radius, self.detector)
         result = RefineCup.Result()
         result.found = found
         result.label = label
         result.position = Point(x=x, y=y, z=z)
+        result.bead_height = bead_height
         if found:
+            beads = '' if math.isnan(bead_height) else (
+                f', beads {bead_height * 100:.1f} cm deep, their top '
+                f'{self.detector.bead_diameter(bead_height) * 100:.1f} cm across')
             self.get_logger().info(f'Refine ({rough[0]:.3f}, {rough[1]:.3f}): {label} '
-                                   f'at ({x:.3f}, {y:.3f})')
+                                   f'at ({x:.3f}, {y:.3f}){beads}')
         else:
             self.get_logger().warn(f'Refine ({rough[0]:.3f}, {rough[1]:.3f}): nothing there')
         goal_handle.succeed()  # always end with a result, the planner has no timeout
