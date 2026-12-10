@@ -251,7 +251,10 @@ FALLBACK_POUR_SIDE = 0.0
 MIX_TURNS = 4
 MIX_RADIUS = 0.02         # of the circle the gripper moves the handle round, in meters
 MIX_POINTS_PER_TURN = 16  # poses per circle that the executor passes through
-STIR_ABOVE = 0.03         # the middle of the level gripper is this far above the shaker's top
+# The middle of the level gripper is this far above the shaker's top: level
+# with it. Was 0.03, 3 cm too high to catch the handle well on the robot. The
+# fingers now sweep across at the rim's height: raise this if they catch it
+STIR_ABOVE = 0.0
 STIR_SHORT = 0.03         # the sweep starts with the fingertips this far short of the rim
 # The sweep ends once the fingertips are this far past the rim on the far
 # side, and the gripper closes there. A handle the fingers did not pass is
@@ -266,8 +269,8 @@ STIR_ENTRY = 0.10         # the gripper is laid level this far above where the s
 STIR_LIFT = 0.10          # and goes straight up this far after letting the spoon go
 # How hard the stirring goes: the most any joint does, in rad/s and rad/s^2.
 # The executor caps them at its joint_speed_limit and joint_accel_limit.
-MIX_SPEED = 1.0
-MIX_ACCEL = 3.0
+MIX_SPEED = 1.3   # was 1.0
+MIX_ACCEL = 4.0   # was 3.0
 
 # ---------------------------------------------------------------------------
 # The spoon standing on the table, on its flat disc with the bowl up. If the
