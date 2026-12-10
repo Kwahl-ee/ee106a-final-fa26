@@ -66,7 +66,12 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
   for that move, up to `joint_speed_limit` (1.6 rad/s) and
   `joint_accel_limit` (4.0 rad/s²). The IK starts from the current joints
   with the base turned to face the goal, so a goal that is the current pose
-  turned about the base turns the base joint alone. The planner uses direct
+  turned about the base turns the base joint alone. An IK answer with the
+  base more than `ik_max_base_off` (1.2 rad) from facing the goal is the arm
+  reaching back over its shoulder, and getting there swings it most of a
+  turn round the robot: the IK is tried again from seeds with wrist_1 turned
+  a quarter turn either way, and if every answer is like that the move is
+  refused, the fallback planning included. The planner uses direct
   moves to sweep the camera over the table and to get above each thing.
 - Via poses: a direct goal can list poses to pass through without stopping.
   Each is solved with IK starting from the one before, and the arm follows a

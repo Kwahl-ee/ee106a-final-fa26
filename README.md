@@ -431,6 +431,27 @@ Not tried on the robot.
 2. A run: the arm moves to each next cup about twice as fast as before.
 3. If it is too fast or jerks, lower `CUP_TO_CUP_SPEED` and `CUP_TO_CUP_ACCEL`.
 
+### 14. No more swinging round the robot (execution)
+
+Going from above the shaker to beside the spoon, the arm turned the wrong
+way and swung most of a turn round the robot. The IK had answered with the
+arm reaching back over its shoulder, the base 2.7 rad from facing the
+spoon, and the executor let the base turn up to half a turn; its fallback
+planning would have gone to the same answer. Now an IK answer with the
+base more than `ik_max_base_off` (1.2 rad) from facing the goal is
+refused: the IK is tried again from two other seeds (wrist_1 a quarter turn
+either way), and if all answers are like that the move is refused and the
+log says so. This applies to every move, not only the spoon's. Not tried
+on the robot.
+
+1. `colcon build --packages-select execution && source install/setup.bash`
+2. The same run as before (just the spoon and the shaker,
+   `custom_recipe:="{red: 0}"`): the arm turns the short way to the spoon,
+   or stops with `The only IK answers for ... have the base turned ... rad
+   from facing it`.
+3. If ordinary moves are now refused with that message and a small number
+   (under about 1.5 rad), raise `ik_max_base_off`.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper
