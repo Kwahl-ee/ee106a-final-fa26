@@ -307,10 +307,11 @@ IK_MAX_BASE_OFF = 1.2
 # The turning spoon, and the camera's guard sphere, stay this far above the
 # tallest thing on the table
 SPOON_CLEARANCE = 0.05
-# The bowl's tip is let go this far above the shaker's top: the same as a
-# cup's lip when it pours (POUR_ABOVE). Set from the shaker's height and where
-# the spoon is gripped only, not the camera's place
-SPOON_DROP_GAP = POUR_ABOVE
+# The bowl's tip is let go this far above the shaker's top; below 0 is inside
+# the shaker. Set from the shaker's height and where the spoon is gripped
+# only, not the camera's place. Was 0.015 (the cups' POUR_ABOVE): 5 cm too
+# high on the robot
+SPOON_DROP_GAP = -0.035
 # The turn passes through poses this many degrees apart. It is all wrist_3, and
 # the executor refuses a move that turns a joint more than 0.5 rad (29 degrees,
 # its VIA_MAX_STEP) between two poses: keep this well under that. 30 was refused
