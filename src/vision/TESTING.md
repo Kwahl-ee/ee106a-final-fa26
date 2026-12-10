@@ -174,3 +174,19 @@ Start again from nothing:
 ```bash
 ros2 service call /vision/clear_detections std_srvs/srv/Trigger
 ```
+
+## The robustness settings, on the RealSense
+
+`cut_to_table`, `thing_texture`, the empty-cup check (`cup` range,
+`empty_cup_share`), `max_thing_diameter` and the `spoon` label were tried
+only on iPhone photos (see the
+README's "Reference photos" section). With `debug_image:=true` and the camera
+above the table:
+
+| Check | Expect | If not |
+| --- | --- | --- |
+| Green outline round the table top | follows the table's edges, takes in all of it | a second table or the floor inside it: raise `table_min_share`; no outline at all: `cut_to_table: false` |
+| Table grain and shadows | not magenta | raise `thing_texture` (14) |
+| The shaker | one magenta disc with a circle | lower `thing_texture` |
+| An empty cup | labeled `empty cup` | add a `cup` entry (hsv_tuner on the cup's inside) |
+| Bead discs | as before | the bead ranges were not changed |

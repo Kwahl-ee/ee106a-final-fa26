@@ -103,14 +103,23 @@ its beads:
 
 **Shaker** (`shaker_mode: leftover`, the default). No depth image is needed:
 
-1. Everything that is not the color of the table is a thing on it. The table
-   is H 0–31 with any S and V (the `things` entry, which is inverted).
-2. Each whole blob of at least `min_thing_area` (5000) pixels is a thing: a cup
-   or the shaker. Blobs touching the image edge are ignored, which also drops
-   whatever lies past the edge of the table.
-3. A thing with a bead disc of a known color inside it is that cup.
-4. A thing with no beads in it is reported as `shaker`, at the middle of its
-   circle.
+1. The table top is the biggest patch of the table's color, H 0–31 with any
+   S and V (the `things` entry, which is inverted), and its convex hull is its
+   outline (`cut_to_table`). Nothing outside it counts, beads included: the
+   floor, the wall, tape or a second table beside it.
+2. Inside it, everything that is not the color of the table is a thing on it,
+   and so is every pixel where the brightness changes sharply
+   (`thing_texture`): polished metal mirrors the table and takes its color,
+   but not its smoothness. Holes in a blob are filled.
+3. Each whole blob of at least `min_thing_area` (5000) pixels is a thing: a cup
+   or the shaker. Blobs touching the image edge are ignored. Its middle and
+   size are those of the circle most of its outline lies on, so a shadow or a
+   spoon sticking out of it does not move them. A blob wider than
+   `max_thing_diameter` (14 cm) is things run together and is dropped.
+4. A thing with a bead disc of a known color inside it is that cup.
+5. A thing with no beads that is at least `empty_cup_share` (35%) cup-colored
+   (the `cup` range) is an empty cup and is left out.
+6. Any other thing is reported as `shaker`, at the middle of its circle.
 
 So during the sweep every thing on the table gets a rough position whatever
 is in it, and on the closer look it is a cup if beads of a known color show
@@ -155,6 +164,38 @@ an untuned placeholder.
 - `/refine_cup`: collects images for at least 1 s (and 3 images, 5 s at most),
   keeps detections within 8 cm of the rough position, and answers with the
   label (by the same 30% rule) and the median position.
+
+## Reference photos and the iPhone
+
+[reference_images/](../../reference_images) has iPhone photos of the real
+table from above: `swirl/` with the shaker and its lid, `stir/` with the
+spoon. To run the detector on them, without ROS:
+
+```bash
+python3 scripts/check_reference_images.py            # needs numpy, opencv-python, pyyaml
+```
+
+It prints what each photo gives and writes the debug images to
+`reference_images/checked/` (not committed). The camera is taken to look
+straight down from 0.55 m (`--height`); the close-ups (2392, 2393) need
+`--height 0.32`, and 2396 is from the side.
+
+The iPhone sees the beads far darker than the RealSense. Comparing the
+hand-tuned `v_min` of each bead color with the darkest tenth of those beads in
+the photos gives a brightness curve, V_rs = 255 (V_phone / 255)^0.57 (gamma
+0.48, 0.60, 0.63 for red, green, blue; a plain gain fits far worse). S agrees
+to about 10%. The check brings every photo through that curve and then uses
+the hand-tuned ranges as they are, which stay the ones to trust. With it they
+find all the red and blue bead discs, without it 3 of 15. Hue does not map:
+the phone sees the green beads at H 86–101, over the range's top of 90, so
+[phone_hsv_ranges.yaml](../../reference_images/phone_hsv_ranges.yaml) lets
+green reach 100 for the photos only. If the RealSense misses green beads too,
+that is the setting to try.
+
+On the photos (top-down ones, the curve and the green hue): every cup with
+beads and every shaker is found, once, and nothing else; empty cups are left
+out. The settings this section names are not hand-tuned: check them on the
+debug image.
 
 ## Tuning
 
@@ -251,7 +292,8 @@ gets, so it must match the color names in
     shaker candidate too, and wins if it is seen from more camera positions
     than the shaker. In the check a 16 cm patch tied with the shaker and won.
   - From sweep height an open-top shaker with a 3 mm rim may not be found:
-    the thin ring is cleaned out of the mask.
+    the thin ring is cleaned out of the mask. The texture test and the hole
+    filling should keep it now, but that is from the phone photos only.
   - Sweep images are taken on the move. Blur was not part of the check. With
     `use_latest_tf` the rough positions are also off by how far the camera
     went while the image was on its way, about 1 cm.
@@ -261,7 +303,9 @@ gets, so it must match the color names in
     is not found. The same goes for a thing touching the edge of the table as
     the camera sees it.
   - The check had a plain table filling the whole image. The floor, cables or
-    the gripper in view were not part of it.
+    the gripper in view were not part of it. In the phone photos the table's
+    outline cut those away; a gripper finger inside the outline would be a
+    thing.
 - **The table height has not been measured on the real camera.** Real depth
   is noisier than the check's, and has holes on shiny things. If more than
   about half of an image is floor, the floor is the bigger plane: the 0.30 m
