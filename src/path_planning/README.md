@@ -484,8 +484,9 @@ not part of that check.
   every 20° (`SPOON_TURN_STEP_DEG`; at 30° the executor refused it, a joint
   turning more than 0.5 rad between two poses): the bowl is down and the camera under
   the gripper. At that height it goes over the shaker, comes down until the
-  bowl's tip is 2 cm above the shaker's top (`SPOON_DROP_GAP`), or higher if
-  the camera's sphere would come within `SPOON_CLEARANCE` of the shaker, and
+  bowl's tip is 1.5 cm above the shaker's top (`SPOON_DROP_GAP`, the same as
+  a cup's lip when it pours, `POUR_ABOVE`), from the shaker's height and where
+  the spoon is gripped only, and
   lets go. It goes back up, turns the camera back on top with the hand
   empty, waits 1 s (`SPOON_SETTLE_SEC`) and stirs as below. So the camera is
   only under the gripper high up, never near the shaker or the table. In a

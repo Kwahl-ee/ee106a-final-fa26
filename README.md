@@ -611,6 +611,23 @@ Not tried on the robot.
    poses` and the spoon turns bowl down, the camera under the gripper.
 3. Still refused: send the executor's warning just before it.
 
+### 24. Spoon dropped from just above the shaker (planner)
+
+The spoon was let go far above the shaker: with the camera under the
+gripper, its guard sphere was kept 5 cm above the shaker's top, which held
+the wrist about 23 cm up. The drop height now comes from the shaker's
+height and where the spoon is gripped only: the bowl's tip is let go 1.5 cm
+above the shaker's top (`SPOON_DROP_GAP` = `POUR_ABOVE`, the cups' pouring
+level). The camera then hangs beside the shaker, about 12 cm from its
+middle, below its top; the table is still kept clear by MoveIt. Not tried
+on the robot.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. Just the spoon and the shaker, `custom_recipe:="{red: 0}"`, hand on the
+   e-stop: the bowl comes down to just above the shaker's rim before the
+   fingers open. Watch that the camera clears the shaker's side.
+3. If the bowl hits the rim, raise `SPOON_DROP_GAP`.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper
