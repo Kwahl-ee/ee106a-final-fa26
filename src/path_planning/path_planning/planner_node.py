@@ -251,10 +251,11 @@ FALLBACK_POUR_SIDE = 0.0
 MIX_TURNS = 4
 MIX_RADIUS = 0.02         # of the circle the gripper moves the handle round, in meters
 MIX_POINTS_PER_TURN = 16  # poses per circle that the executor passes through
-# The middle of the level gripper is this far above the shaker's top: level
-# with it. Was 0.03, 3 cm too high to catch the handle well on the robot. The
-# fingers now sweep across at the rim's height: raise this if they catch it
-STIR_ABOVE = 0.0
+# The middle of the level gripper is this far above the shaker's top: 1 cm
+# below it. Was 0.03, then 0.0: too high to catch the handle well on the
+# robot. The fingers sweep across at the rim's height: raise this if they
+# catch it
+STIR_ABOVE = -0.01
 STIR_SHORT = 0.03         # the sweep starts with the fingertips this far short of the rim
 # The sweep ends once the fingertips are this far past the rim on the far
 # side, and the gripper closes there. A handle the fingers did not pass is
