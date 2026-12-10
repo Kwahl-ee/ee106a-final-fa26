@@ -293,6 +293,15 @@ SPOON_GRIP_MAX_HEIGHT = 0.16
 SPOON_SHORT = 0.03        # the level gripper comes in with its fingertips this far short of it
 SPOON_PAST = 0.02         # and closes once they are this far past it
 SPOON_ENTRY = 0.10        # it is laid level this far above where it comes in
+# The gripper comes at the stem pointing straight out from the robot if it
+# can, else turned this many degrees from that, tried in this order. The
+# only rule for the level gripper is that the camera is on top; pointing out
+# from the robot is only the first choice.
+SPOON_HEADINGS_DEG = (0.0, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0)
+# An IK answer with the base further than this (rad) from facing the goal is
+# the arm reaching back over its shoulder: the executor refuses those
+# (its ik_max_base_off, keep the two the same), so the planner does too
+IK_MAX_BASE_OFF = 1.2
 # The turning spoon, and the camera's guard sphere, stay this far above the
 # tallest thing on the table; the camera's sphere also stays this far above
 # the shaker when the spoon is let go
@@ -316,6 +325,7 @@ EVENTS_QOS = QoSProfile(depth=1000, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                         reliability=ReliabilityPolicy.RELIABLE)
 BASE_FRAME = 'base_link'
 WRIST_FRAME = 'wrist_3_link'
+PAN_JOINT = 'shoulder_pan_joint'
 CAMERA_FRAME = 'camera_color_optical_frame'  # broadcast by bringup.launch.py
 
 CAMERA_IMAGE_TOPIC = '/camera/camera/color/image_raw'   # from the RealSense driver
@@ -1373,28 +1383,38 @@ class Planner(Node):
             height += SPOON_GRIP_STEP
         first = None
         for height in heights:
-            try:
-                jobs = self.spoon_drop_at(height)
-            except NoPath as error:
-                first = first or error
-                self._event('no_path', what=f'the spoon gripped {height * 100:.0f} cm up',
-                            why=str(error))
-                self.get_logger().warn(
-                    f'Gripping the spoon {height * 100:.0f} cm above the table: {error}')
-                continue
-            if height > SPOON_GRIP_HEIGHT:
-                self.get_logger().warn(
-                    f'Gripping the spoon {height * 100:.0f} cm above the table, not '
-                    f'{SPOON_GRIP_HEIGHT * 100:.0f} (SPOON_GRIP_HEIGHT), where MoveIt could not')
-            return jobs
+            errors = []
+            for turn in SPOON_HEADINGS_DEG:
+                try:
+                    jobs = self.spoon_drop_at(height, math.radians(turn))
+                except NoPath as error:
+                    first = first or error
+                    errors.append(f'{turn:+.0f} deg: {error}')
+                    self._event('no_path', what=f'the spoon gripped {height * 100:.0f} cm up, '
+                                f'turned {turn:+.0f} degrees', why=str(error))
+                    continue
+                if height > SPOON_GRIP_HEIGHT:
+                    self.get_logger().warn(
+                        f'Gripping the spoon {height * 100:.0f} cm above the table, not '
+                        f'{SPOON_GRIP_HEIGHT * 100:.0f} (SPOON_GRIP_HEIGHT), where MoveIt '
+                        'could not')
+                if turn:
+                    self.get_logger().warn(
+                        f'Coming at the spoon turned {turn:+.0f} degrees from pointing '
+                        'straight out from the robot, which MoveIt could not do')
+                return jobs
+            self.get_logger().warn(
+                f'Gripping the spoon {height * 100:.0f} cm above the table: no heading '
+                f'works ({"; ".join(errors)})')
         raise NoPath(f'{first} with the spoon gripped {SPOON_GRIP_HEIGHT * 100:.0f} to '
                      f'{heights[-1] * 100:.0f} cm above the table')
 
-    def spoon_drop_at(self, grip_height):
+    def spoon_drop_at(self, grip_height, turn=0.0):
         """Return the jobs that drop the spoon in the shaker, gripping it `grip_height` up.
 
-        The gripper lies level, pointing away from the robot, camera on top,
-        and comes in to the stem `grip_height` above the table, as the
+        The gripper lies level, camera on top, pointing away from the robot
+        turned by `turn` (rad, counterclockwise seen from above), and comes
+        in to the stem `grip_height` above the table, as the
         stirring does to the handle. Holding it, it goes straight up until the
         spoon, turned end over end about the fingers, and the camera's guard
         sphere, turned with it, clear the tallest thing on the table by
@@ -1411,8 +1431,9 @@ class Planner(Node):
         camera_y = self.camera_mount[1]
         held = GRIPPER_LENGTH - SPOON_PAST  # from wrist_3_link out to the stem in the fingers
 
-        dx, dy = heading(spoon, 'spoon')
-        up = level_quat(math.atan2(dy, dx), camera_y)
+        out = math.atan2(*reversed(heading(spoon, 'spoon'))) + turn
+        dx, dy = math.cos(out), math.sin(out)  # the way the gripper points
+        up = level_quat(out, camera_y)
         down = rolled_quat(up, math.pi)
         sx, sy = heading(shaker, 'shaker')
         up_at_shaker = level_quat(math.atan2(sy, sx), camera_y)
@@ -1450,7 +1471,7 @@ class Planner(Node):
 
         self._check_path(entry, [start, hold, lifted], up,
                          'Cannot lay the gripper level beside the spoon',
-                         'the way in to the spoon and up')
+                         'the way in to the spoon and up', facing=True)
         for point, quat, what in [(lifted, down, 'turn the spoon over'),
                                   (over, up_at_shaker, 'turn the camera back on top')]:
             if self.moveit.compute_ik(self.joint_state, *point, quat) is None:
@@ -1476,19 +1497,57 @@ class Planner(Node):
             Wait(SPOON_SETTLE_SEC, 'let the spoon settle in the shaker'),
         ]
 
-    def _check_path(self, start, points, quat, cannot_reach, path):
+    def _check_path(self, start, points, quat, cannot_reach, path, facing=False):
         """Raise NoPath unless MoveIt can reach `start` and go in straight lines through `points`.
 
         The tool keeps the orientation `quat` all the way. `cannot_reach` is
         the NoPath message if `start` has no IK solution; `path` names the
-        lines in the message if only part of them can be solved.
+        lines in the message if only part of them can be solved. With
+        `facing`, `start` is solved as the executor solves a move's goal (see
+        _facing_ik), and an answer it would refuse is no answer.
         """
-        state = self.moveit.compute_ik(self.joint_state, *start, quat)
+        if facing:
+            state = self._facing_ik(start, quat)
+        else:
+            state = self.moveit.compute_ik(self.joint_state, *start, quat)
         if state is None:
             raise NoPath(cannot_reach)
         solved = self.moveit.straight_line_fraction(state, points, quat)
         if solved < 0.999:
             raise NoPath(f'Only {solved:.0%} of {path} can be solved')
+
+    def _facing_ik(self, point, quat):
+        """Return the IK answer at `point` with the base facing it, or None.
+
+        As the executor does: the IK starts from the current joints with the
+        base turned so the wrist points at `point`, and an answer with the
+        base more than IK_MAX_BASE_OFF from that is the arm reaching back
+        over its shoulder, which the executor would refuse to go to. Without
+        the wrist's place in TF the answer is taken as it is.
+        """
+        seed = self.joint_state
+        names = list(getattr(seed, 'name', []))
+        try:
+            tf = self.tf_buffer.lookup_transform(BASE_FRAME, WRIST_FRAME, Time())
+        except TransformException:
+            tf = None
+        if tf is None or PAN_JOINT not in names:
+            return self.moveit.compute_ik(seed, *point, quat)
+        wrist = tf.transform.translation
+        if math.hypot(wrist.x, wrist.y) < 0.05 or math.hypot(*point[:2]) < 0.05:
+            return self.moveit.compute_ik(seed, *point, quat)
+        turn = math.atan2(point[1], point[0]) - math.atan2(wrist.y, wrist.x)
+        turn = (turn + math.pi) % (2.0 * math.pi) - math.pi
+        pan = names.index(PAN_JOINT)
+        turned = JointState()
+        turned.header = seed.header
+        turned.name = names
+        turned.position = [p + turn if i == pan else p for i, p in enumerate(seed.position)]
+        answer = self.moveit.compute_ik(turned, *point, quat)
+        if answer is None or PAN_JOINT not in list(answer.name):
+            return answer
+        off = abs(answer.position[list(answer.name).index(PAN_JOINT)] - turned.position[pan])
+        return answer if off <= IK_MAX_BASE_OFF else None
 
     # -----------------------------------------------------------------------
     # Working through the job queue
