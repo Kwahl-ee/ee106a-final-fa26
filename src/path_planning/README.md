@@ -124,6 +124,41 @@ ros2 launch path_planning bringup.launch.py stop_after:=refine debug_image:=true
   results in the launch terminal: the planner's lines start with `[planner`,
   the vision node's with `[vision_node`.
 
+### Measuring the angle of repose
+
+`repose_test` tips a cup the gripper holds a little at a time until the
+first beads come out, and works out the angle of repose from that tilt and
+how deep the beads stood: the angle that makes the planner's pour model
+(`repose_from_first_out`, the inverse of `beads_left`) expect the first
+beads at the same tilt. With the cup full to the lip it is the tilt itself.
+
+```bash
+ros2 launch path_planning repose.launch.py    # terminal 2: MoveIt and arm_executor only
+ros2 run path_planning repose_test            # terminal 3: it reads the keyboard
+```
+
+1. The arm goes to the hold pose, the gripped lip at (0, 0.40) and 30 cm
+   over the table (`hold_x`, `hold_y`, `lip_height`), and opens. Put the
+   cup's lip between the fingers, one inside and one outside, and press
+   Enter: it closes.
+2. Level the beads, measure how deep they stand from the inside floor, type
+   it in cm.
+3. Hold a bowl under the lip across from the fingers (the cup pours
+   straight away from the robot unless `toward_deg` is set). Press Enter to
+   tip `step_deg` (2) further each time; `b` goes back a step, `s 1` makes
+   steps 1 degree.
+4. Type `p` as soon as the first beads come out. It prints the angle of
+   repose, and the one from a step earlier (the real one is between), adds
+   them to `~/bartender_runs/repose.csv`, and goes back upright. Pour the
+   beads back, and go again from 2; at different depths is a good check
+   of the model.
+5. `q` goes upright and opens the gripper when you press Enter (hold the
+   cup). It prints the mean: put it in `ANGLE_OF_REPOSE_DEG`.
+
+For example: `ros2 run path_planning repose_test --ros-args -p step_deg:=1.0`.
+The table is not in the planning scene in this test, so keep `lip_height`
+high enough that the tipped cup and wrist clear it.
+
 ### Before the first run
 
 - **Shaker:** the vision node takes the shaker to be the thing on the table
@@ -148,8 +183,9 @@ ros2 launch path_planning bringup.launch.py stop_after:=refine debug_image:=true
   shaker's height (0.165 m) now matches
   [vision_params.yaml](../vision/vision/vision_params.yaml), but is not
   measured; the cup's height (0.10 m) still disagrees with the yaml's 0.12 m.
-- **Pouring:** `ANGLE_OF_REPOSE_DEG` (30) is a guess: heap the beads on a flat
-  surface and measure the slope of the heap's side. `CUP_INNER_TOP`,
+- **Pouring:** `ANGLE_OF_REPOSE_DEG` (30) is a guess: measure it with
+  `repose_test` (see [Measuring the angle of repose](#measuring-the-angle-of-repose)),
+  or heap the beads on a flat surface and measure the slope of the heap's side. `CUP_INNER_TOP`,
   `CUP_INNER_BOTTOM` and `CUP_INNER_DEPTH` have to match the vision node's
   cup parameters. `POUR_TABLE` is only used for a cup with no bead height.
 - **Gripper:** `arm_executor` assumes the gripper starts open. See the
@@ -371,8 +407,8 @@ not part of that check.
   above lying flat) about the point of its lip nearest the shaker. Tipped,
   that lip is its lowest point on the shaker's side, and the cup is carried
   like that in a straight line until the lip is 3.5 cm inside the shaker's
-  rim (`POUR_INSIDE`), which is 1 cm from the shaker's middle, and 4.5 cm
-  above its top (`POUR_ABOVE`). Carried in tipped under
+  rim (`POUR_INSIDE`), which is 1 cm from the shaker's middle, and 1.5 cm
+  above its top (`POUR_ABOVE`, lowered from 4.5 cm). Carried in tipped under
   90°, the cup's wall runs down and away from that lip and passes over the
   rim lower than it; for a nearly full cup, carried more upright, the lip is
   raised just enough that the wall clears the rim by `POUR_WALL_CLEARANCE`
