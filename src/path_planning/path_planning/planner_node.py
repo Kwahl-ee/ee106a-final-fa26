@@ -309,7 +309,10 @@ IK_MAX_BASE_OFF = 1.2
 # the shaker when the spoon is let go
 SPOON_CLEARANCE = 0.05
 SPOON_DROP_GAP = 0.02     # the bowl's tip is let go this far above the shaker's top
-SPOON_TURN_STEP_DEG = 30.0  # the turn passes through poses this many degrees apart
+# The turn passes through poses this many degrees apart. It is all wrist_3, and
+# the executor refuses a move that turns a joint more than 0.5 rad (29 degrees,
+# its VIA_MAX_STEP) between two poses: keep this well under that. 30 was refused
+SPOON_TURN_STEP_DEG = 20.0
 SPOON_SETTLE_SEC = 1.0    # wait this long for the dropped spoon to come to rest
 
 # ---------------------------------------------------------------------------
