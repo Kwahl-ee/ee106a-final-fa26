@@ -1,0 +1,161 @@
+# CLAUDE.md
+
+Instructions and context for Claude Code in this repository.
+
+## Preferences
+
+### Tone & Style
+- Be concise, direct, and pragmatic.
+- Prioritize raw code blocks over long conversational explanations.
+- If multiple solutions exist, briefly present the trade-offs.
+
+### Git & Workflow Conventions
+- Follow Conventional Commits format (e.g., `feat: add auth`, `fix: resolve crash`).
+- Start every commit message with the type of commit it is i.e. 'feat:', 'fix:', 'doc:', etc.
+- Commit messages should never be more than 50 characters
+- Never commit secrets, `.env` files, or API keys.
+- Write commit messages in the imperative mood (e.g., "Fix bug" not "Fixed bug").
+- Unless absolutely needed, never write commits that are more than one line
+- Never add Claude as a co-author or attribution (no `Co-Authored-By: Claude` trailers, no "Generated with Claude Code" lines) in commits or PRs
+- Commit and push only when asked. A force-push needs its own yes.
+- Code and docs go in separate commits (`feat:`/`fix:` then `docs:`).
+
+### Shell & System Environment
+- Preferred shell: bash (change to zsh/powershell if needed).
+- Use standard Unix tools (`grep`, `find`, `sed`) where possible.
+
+## The project
+
+EECS 106A final project, fall 2026: "Robot Bartender". A UR7e arm with a
+gripper and a wrist camera (RealSense) finds cups of colored beads and a
+shaker on a table, pours a recipe's amount of each cup into the shaker, and
+mixes. Team: Elise, Nathan, Kevin, Jonathan.
+
+- Remote: `https://github.com/Kwahl-ee/ee106a-final-fa26.git`
+- The top-level [README.md](README.md) and each package's README describe how
+  everything works. Keep them in step with the code in the same piece of work.
+
+### Branches
+
+| Branch | What it is |
+| --- | --- |
+| `swirl-pour-model` | Current work. Mixing = pick the shaker up and swirl it. Has the metal shaker mode and the lid placement |
+| `stir-pour-model` | Same up to the lid work, but mixing = catch a spoon standing in the shaker and stir |
+| `vision-pour-mix` | Rewound to the state of 2026-12-09 14:40. Older code |
+| `main`, `Kevin-Planning-Node`, `Elise` | Teammates' and merged work. Read with `git show`, do not check out over local work |
+
+### Where code runs
+
+- **This laptop has no ROS.** Do not try `colcon build`, `ros2 ...` or to
+  import `rclpy` here. Code is written here, pushed, and pulled on a lab
+  computer (ROS 2 Humble, Python 3.10, inside a distrobox, no venv), where it
+  is built and run on the real arm. The user reports back logs and what the
+  arm did.
+- So nothing new is verified on the robot when it is written. Say so. What
+  has not run on the robot yet is listed, with what to run, in
+  [src/path_planning/TESTING.md](src/path_planning/TESTING.md) and
+  [src/vision/TESTING.md](src/vision/TESTING.md). Update them when adding
+  untested behavior, and drop entries the user reports as working.
+- To check logic without ROS: `python3 -m py_compile` every edited file, and
+  keep geometry and timing code free of ROS imports so it can be run with
+  plain Python (`execution/joint_path.py`, `vision/detection.py`, and the
+  module-level functions of `planner_node.py` are like that). A venv with
+  numpy, scipy and opencv is needed for those; the system Python has only
+  `yaml`. Node classes can be exercised by stubbing `rclpy` and the message
+  packages with `unittest.mock.MagicMock` and building the node with
+  `Class.__new__(Class)`.
+- Lab build, after a pull:
+
+  ```bash
+  colcon build && source install/setup.bash
+  ros2 run ur7e_utils enable_comms                        # terminal 1
+  ros2 launch path_planning bringup.launch.py recipe:=A   # terminal 2
+  ```
+
+  `stop_after:=sweep` or `stop_after:=refine` ends the run before anything is
+  picked up. `debug_image:=true` publishes `/vision/debug_image`.
+- Reference code from the course labs is on this laptop in
+  `/home/nathan/Projects/classes/eecs-106a-student-labs` (lab5 planning and
+  IK, lab7 wrist camera transform) and homework in
+  `/home/nathan/Projects/classes/eecs106a-fa26`.
+
+## Layout
+
+| Package | Main files | Does |
+| --- | --- | --- |
+| `src/path_planning` | `planner_node.py`, `moveit_check.py`, `launch/bringup.launch.py`, `config/recipes.yaml` | The planner: a queue of jobs (`Move`, `Look`, `Find`, `Refine`, `Ingredient`, `Pour`, `Mix`, `Lid`, ...) worked through one at a time. All tunable constants are at the top of `planner_node.py` |
+| `src/execution` | `arm_executor.py`, `ik.py`, `joint_path.py` | Serves `/bartender/goto_pose` and the gripper services. Plans with MoveIt and sends joint trajectories |
+| `src/vision` | `vision_node.py`, `detection.py`, `vision_params.yaml`, `metal_check.py` | Finds cups by bead color and the shaker; serves `/find_cups` and `/refine_cup` |
+| `src/cup_interfaces` | `action/FindCups.action`, `action/RefineCup.action` | planner ↔ vision |
+| `src/bartender_interfaces` | `action/GoToPose.action` | planner ↔ execution |
+
+A change to an `.action` file means the interface package must be rebuilt on
+the lab machine: say so when it happens.
+
+## How a run goes
+
+1. **Sweep.** The camera moves in one straight line along the table, looking
+   straight down, without stopping. The vision node reads the images as they
+   come and measures the table height from depth.
+2. **Find.** `/find_cups` returns every place something was seen, best seen
+   first, with labels. The first place per label is looked at; later ones are
+   second choices.
+3. **Refine.** A closer look from above each place, left to right.
+   `/refine_cup` returns the label, the exact position and, for a cup, how
+   deep the beads stand (`bead_height`).
+4. **Recipe.** Furthest cup from the robot first. Each cup: grip the lip,
+   lift, tip, carry tipped to the shaker in one move, tip further to pour,
+   and back. The tilt comes from the bead level, the cup's inside shape and
+   the beads' angle of repose (`pour_tilt`).
+5. **Mix.** Swirl the shaker (or stir with the spoon on `stir-pour-model`).
+6. **Lid.** If vision reported a `lid` (`shaker_mode: metal`), put it on the
+   shaker.
+
+### Moves
+
+- A `Move` is a `GoToPose` goal. `direct=True` is one smooth move in joint
+  space (IK seeded with the base turned to face the goal, collision-checked
+  one state at a time through `/check_state_validity`, timed
+  ramp-cruise-ramp). With `via` poses it follows a smooth curve through all of
+  them without stopping, and fails without moving if it cannot; the planner
+  then runs the `Move`'s `fallback` jobs.
+- A non-direct move is a Cartesian straight line if 25 cm or less, else an
+  RRTConnect plan, which may wander and tilt the tool.
+- A UR tool pointing straight down stays straight down along any joint-space
+  line between two tool-down poses on the same IK branch. That is why direct
+  moves are safe for a level camera.
+- MoveIt services keep only the last 10 requests: never send a burst of
+  requests at once.
+
+## Things that are still guesses
+
+Measure these on the real setup before trusting a run. All are flagged in the
+READMEs.
+
+- Table: `TABLE_CENTER`, `TABLE_SIZE` (planner) and `table_center`,
+  `table_size` (vision yaml) are placeholders. `TABLE_Z = -0.175` was measured.
+- Cup: `CUP_HEIGHT` is 0.10 in the planner and `cup_height` 0.12 in the vision
+  yaml. They must agree. Also `CUP_INNER_TOP`, `CUP_INNER_BOTTOM`,
+  `CUP_INNER_DEPTH` against the yaml's cup parameters.
+- `ANGLE_OF_REPOSE_DEG` (30), `GRIPPER_LENGTH`, `SHAKER_HEIGHT` (0.18 planner,
+  0.165 yaml), the lid's `LID_*` constants.
+- `SHAKER_DIAMETER = 0.085` was measured.
+- Only red, green and blue have HSV ranges. A yellow or purple cup is taken
+  for a shaker.
+- In the default `shaker_mode: leftover`, anything that is not the table's
+  color and has no beads is a shaker candidate, and a gray shaker (the
+  table's hue) may be missed. `shaker_mode: metal` uses depth for that and is
+  untested.
+
+## Code conventions
+
+- Lines up to 99 characters. Check with
+  `awk 'length > 99 {print FILENAME": "FNR": "length}' <files>`.
+- Comments and docstrings say why, in plain words, and name the constant to
+  change when something is off. Log lines are full sentences a person at the
+  robot can act on.
+- Tunable numbers are named constants at the top of `planner_node.py` or
+  parameters in `vision_params.yaml`, each with a comment saying what it is
+  and whether it was measured.
+- Prefer one continuous move to several stop-start ones, and give a move that
+  might be refused a fallback rather than failing the run.
