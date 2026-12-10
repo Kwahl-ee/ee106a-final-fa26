@@ -167,7 +167,7 @@ READMEs.
 - Cup: `CUP_HEIGHT` is 0.10 in the planner and `cup_height` 0.12 in the vision
   yaml. They must agree. Also `CUP_INNER_TOP`, `CUP_INNER_BOTTOM`,
   `CUP_INNER_DEPTH` against the yaml's cup parameters.
-- `ANGLE_OF_REPOSE_DEG` (30), `GRIPPER_LENGTH`, `SHAKER_HEIGHT` (0.165 in both,
+- `ANGLE_OF_REPOSE_DEG` (30), `CUP_GRIP_TILT_DEG` (9), `GRIPPER_LENGTH`, `SHAKER_HEIGHT` (0.165 in both,
   not measured), the lid's `LID_*` constants.
 - `SHAKER_DIAMETER = 0.085` was measured.
 - Only red, green and blue cups are used (yellow and purple were dropped). A

@@ -147,8 +147,9 @@ ros2 run path_planning repose_test            # terminal 3: it reads the keyboar
    straight away from the robot unless `toward_deg` is set). Press Enter to
    tip `step_deg` (2) further each time; `b` goes back a step, `s 1` makes
    steps 1 degree.
-4. Type `p` as soon as the first beads come out. It prints the angle of
-   repose, and the one from a step earlier (the real one is between), adds
+4. Type `p` as soon as the first beads come out. The cup's tilt is the
+   gripper's plus `CUP_GRIP_TILT_DEG` (the prompt shows both). It prints the
+   angle of repose, and the one from a step earlier (the real one is between), adds
    them to `~/bartender_runs/repose.csv`, and goes back upright. Pour the
    beads back, and go again from 2; at different depths is a good check
    of the model.
@@ -188,6 +189,9 @@ high enough that the tipped cup and wrist clear it.
   or heap the beads on a flat surface and measure the slope of the heap's side. `CUP_INNER_TOP`,
   `CUP_INNER_BOTTOM` and `CUP_INNER_DEPTH` have to match the vision node's
   cup parameters. `POUR_TABLE` is only used for a cup with no bead height.
+  `CUP_GRIP_TILT_DEG` (9, from the wall slant) is how far the lifted cup
+  hangs off the gripper, because the fingers press its slanted wall flat:
+  measure it (0 if the cup hangs straight).
 - **Gripper:** `arm_executor` assumes the gripper starts open. See the
   [execution README](../execution/README.md) if it starts closed, or to run
   `arm_executor` on its own.
@@ -402,6 +406,14 @@ not part of that check.
 - Lip grasp: pick up at the lip furthest from the shaker with the fingertips
   1 cm below the lip (`GRASP_DEPTH`), carry to the shaker, set the cup back. Falls back to the nearest lip, then skips the
   color, if MoveIt cannot solve the path.
+- The cup's tilt, not the gripper's: the fingers press the cup's slanted
+  wall flat, so the lifted cup hangs `CUP_GRIP_TILT_DEG` (9) off the
+  gripper, toward the pouring lip when held by the far lip, away from it
+  when held by the near (pouring) lip. Every tilt of the pour (the model's,
+  the log's, the run record's) is the cup's; the gripper is tipped that
+  much less (or more) (`tool_tilt`), and the pouring lip is taken where it
+  hangs, `CUP_LIP_DIAMETER` sin 9° (1.3 cm) lower when held across from it
+  (`hanging_lip`).
 - Pouring is six moves: tip, carry, tip, and the same back. Right where it
   was lifted the cup is tipped 60° (`CARRY_TILT_DEG`, which leaves it 30°
   above lying flat) about the point of its lip nearest the shaker. Tipped,

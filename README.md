@@ -342,6 +342,25 @@ Not tried on the robot.
 3. A few tries, at two or three bead depths: the angles should agree within
    a few degrees. Put the mean in `ANGLE_OF_REPOSE_DEG`.
 
+### 10. Cup hanging off the gripper (planner)
+
+The cup's walls lean out about 9 degrees, and the fingers press the gripped
+wall flat, so the lifted cup hangs that far off the gripper
+(`CUP_GRIP_TILT_DEG`). In the angle of repose test the cup was at about 89
+degrees when the gripper was at 80. Now every tilt the pour model and the
+test use is the cup's own: the planner tips the gripper 9 degrees less
+when held by the far lip (more by the near lip), and takes the pouring lip
+where it hangs, 1.3 cm lower. `repose_test` adds the 9 degrees to the
+gripper's tilt and shows both. Not tried on the robot.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. Lift a cup with the arm (or in `repose_test`) and measure the angle
+   between the gripper and the cup's axis. Set `CUP_GRIP_TILT_DEG` to it
+   (0 if the cup hangs straight).
+3. Run `repose_test` again: `p` prints the cup's tilt (gripper plus
+   `CUP_GRIP_TILT_DEG`) and the angle of repose from it.
+4. A pour: the first beads should come out at about the tilt the log gives.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper
