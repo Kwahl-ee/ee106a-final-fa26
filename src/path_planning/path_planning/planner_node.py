@@ -331,7 +331,7 @@ SPOON_SHORT = 0.05
 # past the stem; below 0 they stop short of it. Was 0.02, then 0.0: on the
 # robot the gripper still went too far and the tips did not catch the stem
 # (the real fingers reach further than GRIPPER_LENGTH says)
-SPOON_PAST = -0.02
+SPOON_PAST = -0.01
 SPOON_ENTRY = 0.10        # it is laid level this far above where it comes in
 # How the gripper gets level (for the spoon, on the table or in the shaker):
 # in two moves, so the executor never has to plan a path of its own, which
