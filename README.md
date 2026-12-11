@@ -1039,6 +1039,25 @@ run ended. Not tried on the robot.
    a move that used to be refused may now run. If one swings, send the run
    folder.
 
+### 35. Spoon in the shaker taken pointing up to 17° down (planner)
+
+The spoon leans about 17° in the shaker, so the gripper may point down by
+up to that and still close across its handle. At each heading the planner
+now tries the gripper level first and then pointing 17° down
+(`GRAB_PITCHES_DEG`), for both the grab where the tape put the handle and
+the sweep across the mouth. The fingertips go where they did; the wrist is
+4 cm higher and a little further back, which should be easier for the arm
+to reach low down close to the robot, where the level gripper has often had
+no solution. Not tried on the robot, and not checked against MoveIt here.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. Spoon and shaker, `custom_recipe:="{red: 0}"`, hand on the e-stop. The
+   log says `Stirring by ..., pointing 17 degrees down from level` when
+   level could not be solved; the `no_path` events in the run record say
+   which headings and tilts were refused and why.
+3. Pointing down, check the fingers still close on the handle and the
+   gripper's body clears the shaker's lip.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper

@@ -550,6 +550,12 @@ not part of that check.
   seen, is within 1.5 cm of the middle (`TAPE_MIN_OFFSET`), the camera
   cannot get above the shaker, or no heading can be solved, the mouth is
   swept as follows.
+- Either way of taking the spoon in the shaker is tried level first, then
+  pointing 17° down from level at the same heading (`GRAB_PITCHES_DEG`; the
+  spoon leans about that much, so the fingers still close across its
+  handle). The fingertips go where they would level; the wrist is 4 cm
+  higher and a little further back, easier to reach low down close to the
+  robot.
 - Mixing without the tape: a spoon stands in the shaker, leaning on the rim
   somewhere. The
   open gripper is laid level, pointing away from the robot, fingers closing
