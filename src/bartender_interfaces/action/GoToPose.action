@@ -21,10 +21,17 @@ float64 max_joint_accel
 # space and stops once, at `pose`. If that cannot be done the goal fails and
 # the arm does not move.
 geometry_msgs/Pose[] via
+# true: the goal fails, without moving, rather than being planned another
+# way: a direct move that cannot be direct, or a short move whose straight
+# line cannot be followed all the way. It then fails in about a second, and
+# never with a planned path that may wander. For a caller that has another
+# way to try. false (the default): plan it the usual way instead.
+bool exact
 ---
 # success is true once the arm has stopped with wrist_3_link within the
 # executor's arrive_tolerance (1 cm unless changed) of the pose.
 bool success
+# 'Arrived', or why the move failed (no IK answer, something in the way, ...)
 string message
 # How far wrist_3_link ended up from the pose, in meters. NaN if it never moved.
 float64 distance

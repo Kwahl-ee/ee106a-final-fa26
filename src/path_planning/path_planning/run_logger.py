@@ -9,8 +9,8 @@ Into ~/bartender_runs/<date>_<time>/ (the `folder` parameter) it writes:
                 failed, what the vision node saw in each image, what
                 /find_cups and /refine_cup answered (see run_events.py)
   wrist.csv     where wrist_3_link and the camera lens were in base_link,
-                `wrist_rate_hz` times a second while they move, and whether
-                the gripper was open or closed
+                `wrist_rate_hz` times a second while they move, whether
+                the gripper was open or closed, and the arm's joint angles
   images/       /vision/debug_image, at most one every `image_period_sec`
                 (only published with debug_image:=true)
 
@@ -31,7 +31,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.time import Time
-from sensor_msgs.msg import Image
+from sensor_msgs.msg import Image, JointState
 from std_msgs.msg import String
 from tf2_ros import Buffer, TransformException, TransformListener
 
@@ -63,6 +63,7 @@ class RunLogger(Node):
         super().__init__('run_logger')
         self.last_image = 0.0
         self.last_wrist = None
+        self.joints = {}  # joint name -> angle, from the last /joint_states
         self.events_seen = 0
         root = self.declare_parameter('folder', '~/bartender_runs').value
         rate = float(self.declare_parameter('wrist_rate_hz', 10.0).value)
@@ -84,6 +85,7 @@ class RunLogger(Node):
         # the events are latched: those published before this node was up still come
         self.create_subscription(String, EVENTS_TOPIC, self.event_callback, EVENTS_QOS)
         self.create_subscription(Image, DEBUG_IMAGE_TOPIC, self.image_callback, 1)
+        self.create_subscription(JointState, '/joint_states', self.joint_state_callback, 1)
         self.create_timer(1.0 / rate, self.wrist_callback)
         self.create_timer(30.0, self.status_callback)
         self.get_logger().info(f'Recording this run in {self.folder}')
@@ -96,6 +98,9 @@ class RunLogger(Node):
                 self.events_seen += 1
         except Exception as error:  # a record is never worth stopping the run for
             self.get_logger().warn(f'Could not keep an event: {error}')
+
+    def joint_state_callback(self, msg):
+        self.joints = dict(zip(msg.name, msg.position))
 
     def wrist_callback(self):
         try:
@@ -115,7 +120,8 @@ class RunLogger(Node):
                 camera = (c.x, c.y, c.z)
             except TransformException:
                 camera = None
-            self.recorder.wrist(time.time(), position, (q.x, q.y, q.z, q.w), camera)
+            self.recorder.wrist(time.time(), position, (q.x, q.y, q.z, q.w), camera,
+                                self.joints)
         except Exception as error:
             self.get_logger().warn(f'Could not keep the wrist position: {error}')
 

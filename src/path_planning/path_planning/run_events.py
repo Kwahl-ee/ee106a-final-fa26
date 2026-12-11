@@ -21,10 +21,14 @@ import time
 EVENTS_TOPIC = '/bartender/events'
 
 EVENTS_FILE = 'events.jsonl'   # one JSON object per line
-WRIST_FILE = 'wrist.csv'       # where wrist_3_link and the camera were, over time
+WRIST_FILE = 'wrist.csv'       # where wrist_3_link, the camera and the joints were, over time
 IMAGES_DIR = 'images'          # the vision node's debug images
+# The arm's joints, in radians, as /joint_states names them: a base swing or
+# a wrist flip shows in these where the wrist's pose may not
+ARM_JOINTS = ('shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
+              'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint')
 WRIST_COLUMNS = ('t', 'x', 'y', 'z', 'qx', 'qy', 'qz', 'qw',
-                 'camera_x', 'camera_y', 'camera_z', 'gripper')
+                 'camera_x', 'camera_y', 'camera_z', 'gripper', *ARM_JOINTS)
 
 
 def plain(value):
@@ -64,13 +68,15 @@ def job_fields(job):
     Recover's `back`) only how many jobs it holds: enough to draw it, not
     every orientation. They are counted before anything is copied: each pour
     stop's fallback holds the stops before it, each with its own fallback.
+    A Next's `jobs`, the next way, which holds the ways after it, is counted
+    the same way.
     """
     if not dataclasses.is_dataclass(job) or isinstance(job, type):
         return {}
     fields = {}
     for field in dataclasses.fields(job):
         value = getattr(job, field.name)
-        if field.name in ('fallback', 'back') and isinstance(value, (list, tuple)):
+        if field.name in ('fallback', 'back', 'jobs') and isinstance(value, (list, tuple)):
             fields[field.name] = len(value)
         elif dataclasses.is_dataclass(value):
             fields[field.name] = job_fields(value)
@@ -125,12 +131,18 @@ class RunRecorder:
         self.events.flush()
         return event
 
-    def wrist(self, t, position, quat, camera=None):
-        """Keep where wrist_3_link (and the camera lens, if known) was at time t."""
+    def wrist(self, t, position, quat, camera=None, joints=None):
+        """Keep where wrist_3_link (and the camera lens, joints, if known) was at time t.
+
+        `joints` is a dict of joint name to angle; ARM_JOINTS are kept.
+        """
         camera = camera if camera is not None else (None, None, None)
         row = [round(t, 3)] + [round(float(v), 5) for v in (*position, *quat)]
         row += ['' if v is None else round(float(v), 5) for v in camera]
-        self.wrist_writer.writerow(row + [self.gripper])
+        joints = joints or {}
+        row += [self.gripper] + ['' if joints.get(name) is None else round(float(joints[name]), 4)
+                                 for name in ARM_JOINTS]
+        self.wrist_writer.writerow(row)
         self.wrist_file.flush()
 
     def image(self, t, jpeg_bytes):

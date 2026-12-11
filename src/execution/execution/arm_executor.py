@@ -197,6 +197,7 @@ class ArmExecutor(Node):
 
         self.joint_state = None
         self.busy = threading.Lock()  # one motion / gripper command at a time
+        self.fail_reason = ''  # why the last move failed, for the GoToPose result
 
         self.create_subscription(
             JointState, '/joint_states', self._joint_state_callback, 1,
@@ -235,7 +236,7 @@ class ArmExecutor(Node):
     # Motion
     # -----------------------------------------------------------
     def move_to_pose(self, x, y, z, qx=0.0, qy=1.0, qz=0.0, qw=0.0, direct=False, speed=0.0,
-                     accel=0.0, via=()):
+                     accel=0.0, via=(), exact=False):
         """Plan and execute a move of wrist_3_link to a pose in base_link.
 
         With `direct`, go in a straight line in joint space if nothing is in
@@ -244,10 +245,14 @@ class ArmExecutor(Node):
         means max_joint_speed and max_joint_accel. `via` is a list of
         (x, y, z, qx, qy, qz, qw) poses for a direct move to pass through
         without stopping; with those, the move fails if it cannot be direct.
+        With `exact` it also fails, instead of being planned another way,
+        when a direct move cannot be direct or a short move's straight line
+        cannot be followed whole. On failure, self.fail_reason says why.
         """
+        self.fail_reason = ''
         with self.busy:
             if not self._wait_for_joint_state():
-                return False
+                return self._fail('No /joint_states from the arm')
             if direct:
                 traj = self._direct_trajectory((x, y, z, qx, qy, qz, qw), via, speed, accel)
                 if traj is not None:
@@ -255,7 +260,7 @@ class ArmExecutor(Node):
                         f'Moving in one go through {len(via)} poses' if via
                         else 'Moving in a straight line in joint space')
                     return self._execute_joint_trajectory(traj)
-                if via:
+                if via or exact:
                     return False
             start = self._wrist_position()
             if start is not None and math.dist(start, (x, y, z)) <= self.straight_line_max:
@@ -265,14 +270,23 @@ class ArmExecutor(Node):
                     self.get_logger().info('Moving in a straight line')
                     return self._execute_joint_trajectory(slow_down(
                         traj.joint_trajectory, self.straight_line_speed, self.max_joint_speed))
+                if exact:
+                    return self._fail(f'Only {fraction:.0%} of the straight line could be solved')
                 self.get_logger().info(
                     f'Only {fraction:.0%} of the straight line solved, planning in joint space')
 
+            self.fail_reason = ''  # why it could not be direct no longer matters
             target = self._facing_ik(x, y, z, qx, qy, qz, qw)
             if target is None:
-                self.get_logger().error(f'No IK solution for ({x:.3f}, {y:.3f}, {z:.3f})')
-                return False
+                return self._fail(self.fail_reason
+                                  or f'No IK answer for ({x:.3f}, {y:.3f}, {z:.3f})')
             return self._plan_and_execute(target)
+
+    def _fail(self, reason, warn=False):
+        """Log why a move failed, keep it in fail_reason for the goal's result, return None."""
+        (self.get_logger().warn if warn else self.get_logger().error)(reason)
+        self.fail_reason = reason
+        return None
 
     def _direct_trajectory(self, pose, via=(), speed=0.0, accel=0.0):
         """Return the direct move to `pose` through the `via` poses, or None if there is none.
@@ -283,8 +297,7 @@ class ArmExecutor(Node):
         """
         start = arm_positions(self.joint_state)
         if start is None:
-            self.get_logger().warn('The arm joints are not all in /joint_states')
-            return None
+            return self._fail('The arm joints are not all in /joint_states', warn=True)
         knots = [start]
         seed = None
         for waypoint in [*via, pose]:
@@ -294,36 +307,31 @@ class ArmExecutor(Node):
             angles = arm_positions(seed) if seed is not None else None
             if angles is None:
                 x, y, z = waypoint[:3]
-                self.get_logger().warn(
-                    f'No IK solution at ({x:.3f}, {y:.3f}, {z:.3f}) for a direct move')
-                return None
+                return self._fail(self.fail_reason or (
+                    f'No IK answer at ({x:.3f}, {y:.3f}, {z:.3f}) for a direct move'), warn=True)
             knots.append(angles)
 
         if via:
             step = max(segment_lengths(knots))
             if step > VIA_MAX_STEP:
-                self.get_logger().warn(
+                return self._fail(
                     f'A joint would turn {step:.2f} rad between two poses of this move, the arm '
-                    'would flip over on the way')
-                return None
+                    'would flip over on the way', warn=True)
         else:
             pan = ARM_JOINTS.index(PAN_JOINT)
             base_turn = abs(knots[1][pan] - start[pan])
             turn = max(abs(b - a) for i, (a, b) in enumerate(zip(start, knots[1])) if i != pan)
             if turn > self.direct_max_turn or base_turn > math.pi:
-                self.get_logger().warn(
+                return self._fail(
                     f'A direct move would turn the base {base_turn:.2f} rad and another joint '
-                    f'{turn:.2f} rad (direct_max_turn = {self.direct_max_turn:.2f}): planning '
-                    'the usual way')
-                return None
+                    f'{turn:.2f} rad (direct_max_turn = {self.direct_max_turn:.2f})', warn=True)
 
         states = states_to_check(knots, DIRECT_CHECK_STEP)
         blocked = self.ik_planner.first_blocked(ARM_JOINTS, states)
         if blocked is not None:
-            self.get_logger().warn(
+            return self._fail(
                 f'Something is in the way {blocked / max(len(states) - 1, 1):.0%} along the '
-                'direct move' + ('' if via else ', planning the usual way'))
-            return None
+                'direct move', warn=True)
         top_speed = min(speed, self.joint_speed_limit) if speed > 0.0 else self.max_joint_speed
         top_accel = min(accel, self.joint_accel_limit) if accel > 0.0 else self.max_joint_accel
         return joint_line_trajectory(knots, top_speed, top_accel)
@@ -360,7 +368,7 @@ class ArmExecutor(Node):
             if off <= self.ik_max_base_off:
                 return answer
         if not math.isnan(off):
-            self.get_logger().error(
+            return self._fail(
                 f'The only IK answers for ({x:.3f}, {y:.3f}, {z:.3f}) have the base turned '
                 f'{off:.2f} rad from facing it (ik_max_base_off = {self.ik_max_base_off:.2f}): '
                 'the arm would reach back over its shoulder and swing round the robot. '
@@ -391,22 +399,19 @@ class ArmExecutor(Node):
     def _plan_and_execute(self, target_joint_state):
         traj = self.ik_planner.plan_to_joints(target_joint_state)
         if traj is None:
-            self.get_logger().error('Failed to plan to target')
-            return False
+            return self._fail('MoveIt could not plan a path there')
         return self._execute_joint_trajectory(traj.joint_trajectory)
 
     def _execute_joint_trajectory(self, joint_traj):
         if not self.exec_ac.wait_for_server(timeout_sec=5.0):
-            self.get_logger().error(f'{TRAJ_ACTION} not available')
-            return False
+            return self._fail(f'{TRAJ_ACTION} not available')
 
         goal = FollowJointTrajectory.Goal()
         goal.trajectory = joint_traj
 
         goal_handle = self._wait(self.exec_ac.send_goal_async(goal), timeout_sec=5.0)
         if goal_handle is None or not goal_handle.accepted:
-            self.get_logger().error('Trajectory goal rejected')
-            return False
+            return self._fail('The trajectory controller rejected the trajectory')
 
         self.get_logger().info('Executing...')
         result_future = goal_handle.get_result_async()
@@ -414,18 +419,16 @@ class ArmExecutor(Node):
             if self.active_goal is not None and self.active_goal.is_cancel_requested:
                 self.get_logger().warn('Cancelled, stopping the arm')
                 self._wait(goal_handle.cancel_goal_async(), timeout_sec=5.0)
-                return False
+                return self._fail('Cancelled', warn=True)
             time.sleep(0.01)
         wrapped = result_future.result() if result_future.done() else None
         if wrapped is None:
-            self.get_logger().error('No result from the trajectory controller')
-            return False
+            return self._fail('No result from the trajectory controller')
 
         result = wrapped.result
         if result.error_code != FollowJointTrajectory.Result.SUCCESSFUL:
-            self.get_logger().error(
+            return self._fail(
                 f'Execution failed, code {result.error_code}: {result.error_string}')
-            return False
 
         self.get_logger().info('Execution complete.')
         return True
@@ -499,8 +502,9 @@ class ArmExecutor(Node):
         p = target.pose.position
         if not self.move_to_pose(
                 *flat(target.pose), direct=request.direct, speed=request.max_joint_speed,
-                accel=request.max_joint_accel, via=[flat(pose) for pose in request.via]):
-            return False, math.nan, 'Could not solve or run the move'
+                accel=request.max_joint_accel, via=[flat(pose) for pose in request.via],
+                exact=request.exact):
+            return False, math.nan, self.fail_reason or 'Could not solve or run the move'
 
         distance = self._settle((p.x, p.y, p.z))
         if math.isnan(distance):

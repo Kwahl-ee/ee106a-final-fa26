@@ -65,7 +65,9 @@ class IKPlanner(Node):
         ik_req = GetPositionIK.Request()
         # TODO: Lookup the format for ik request and build ik_req by filling in necessary parameters. What is your end-effector link name?
         ik_req.ik_request.avoid_collisions = True
-        ik_req.ik_request.timeout = Duration(sec=5)
+        # 1 s: an unreachable pose is then given up on quickly, and the planner tries
+        # its next way. A reachable one is solved in well under that
+        ik_req.ik_request.timeout = Duration(sec=1)
         ik_req.ik_request.group_name = 'ur_manipulator'
         ik_req.ik_request.robot_state.joint_state = current_joint_state
         ik_req.ik_request.pose_stamped = pose
