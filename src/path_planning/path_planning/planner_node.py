@@ -1337,11 +1337,20 @@ class Planner(Node):
         # then stays level on the way and the arm does not wander.
         # high enough for the camera's guard sphere to clear a standing spoon
         height = max(REFINE_HEIGHT, SPOON_LENGTH + CAMERA_GUARD_RADIUS + SPOON_CLEARANCE)
-        return [self._camera_move(x, y, self.table_z + height, yaw,
-                                  f'above the {label or "thing"} at ({x:.2f}, {y:.2f})',
-                                  optional=True, direct=True, speed=REFINE_SPEED,
-                                  accel=REFINE_ACCEL),
-                Refine(x, y, label)]
+        name = f'above the {label or "thing"} at ({x:.2f}, {y:.2f})'
+        look = self._camera_move(x, y, self.table_z + height, yaw, name, direct=True,
+                                 speed=REFINE_SPEED, accel=REFINE_ACCEL)
+        # For a thing close to the robot that puts the wrist nearly over the
+        # base, where the shoulder has to lean back further than the executor
+        # lets it (lift_back_limit_deg): a red cup 42 cm out was never looked
+        # at. If the move is refused, look from the other side: the tool
+        # turned half a turn, the wrist further out than the thing. The
+        # vision node does not mind which way up the image is
+        look.fallback = (self._camera_move(
+            x, y, self.table_z + height, (yaw + 2.0 * math.pi) % (2.0 * math.pi) - math.pi,
+            f'{name}, from its far side', optional=True, direct=True, speed=REFINE_SPEED,
+            accel=REFINE_ACCEL),)
+        return [look, Refine(x, y, label)]
 
     def _try_backup(self, label):
         """Queue a closer look at the next place the sweep took for `label`, if we lack it."""
@@ -2159,6 +2168,9 @@ class Planner(Node):
                     f'Could not {job.label} ({why}): the arm has not moved, trying the next way')
             elif isinstance(job.fallback[0], Recover):
                 self.get_logger().warn(f'Could not reach {job.label} ({why})')
+            elif getattr(job.fallback[0], 'label', '').endswith('from its far side'):
+                self.get_logger().warn(
+                    f'Could not get {job.label} ({why}): looking from its far side instead')
             else:
                 self.get_logger().warn(
                     f'Could not reach {job.label} in one move ({why}), going in steps')

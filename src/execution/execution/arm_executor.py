@@ -357,7 +357,13 @@ class ArmExecutor(Node):
 
     def _fail(self, reason, warn=False):
         """Log why a move failed, keep it in fail_reason for the goal's result, return None."""
-        (self.get_logger().warn if warn else self.get_logger().error)(reason)
+        # Two calls on two lines: rclpy raises "Logger severity cannot be
+        # changed between calls" if one line logs at two levels, and that
+        # exception ended the goal with an empty result
+        if warn:
+            self.get_logger().warn(reason)
+        else:
+            self.get_logger().error(reason)
         self.fail_reason = reason
         return None
 
