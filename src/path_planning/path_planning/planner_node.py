@@ -317,22 +317,23 @@ SPOON_LABEL = 'spoon'
 # vision yaml must match. MEASURE
 SPOON_LENGTH = 0.225
 # The fingers close on the stem this high above the table. Was 0.08: lower
-# than about 15 cm, a shoulder of the arm ran at the table's edge on the robot
-SPOON_GRIP_HEIGHT = 0.15
+# than about 15 cm, a shoulder of the arm ran at the table's edge on the
+# robot. Then 0.15: 2 cm too low on the stem
+SPOON_GRIP_HEIGHT = 0.17
 # If MoveIt cannot lay the gripper level that low (the wrist meets the table),
 # the grip is tried this much higher each time, up to SPOON_GRIP_MAX_HEIGHT:
 # keep that under where the bowl starts
 SPOON_GRIP_STEP = 0.01
-SPOON_GRIP_MAX_HEIGHT = 0.16
+SPOON_GRIP_MAX_HEIGHT = 0.18
 # The level gripper comes down in line with the stem with its fingertips this
-# far short of it. Was 0.03: moved back 2 cm with SPOON_PAST, so it still
-# comes in 3 cm along its own axis before closing
-SPOON_SHORT = 0.05
+# far short of it. Was 0.03, then 0.05: moved back with SPOON_PAST each time,
+# so it still comes in 3 cm along its own axis before closing
+SPOON_SHORT = 0.06
 # It closes once the fingertips (GRIPPER_LENGTH from the wrist) are this far
-# past the stem; below 0 they stop short of it. Was 0.02, then 0.0: on the
-# robot the gripper still went too far and the tips did not catch the stem
-# (the real fingers reach further than GRIPPER_LENGTH says)
-SPOON_PAST = -0.01
+# past the stem; below 0 they stop short of it. Was 0.02, then 0.0, -0.02
+# and -0.01: on the robot the grasp was still 2 cm too deep each time (the
+# real fingers reach further than GRIPPER_LENGTH says)
+SPOON_PAST = -0.03
 SPOON_ENTRY = 0.10        # it is laid level this far above where it comes in
 # How the gripper gets level (for the spoon, on the table or in the shaker):
 # in two moves, so the executor never has to plan a path of its own, which
@@ -378,6 +379,12 @@ SPOON_DROP_GAP = -0.035
 # the executor refuses a move that turns a joint more than 0.5 rad (29 degrees,
 # its VIA_MAX_STEP, then; now 1.0) between two poses: keep this well under that. 30 was refused
 SPOON_TURN_STEP_DEG = 20.0
+# Once the spoon is let go, the empty gripper is turned back with the camera
+# on top while it rises: the most any joint does on that move, rad/s and
+# rad/s^2. These are the executor's own caps (joint_speed_limit,
+# joint_accel_limit); at its usual 1.2 and 3.0 the turn was too slow
+SPOON_RETURN_SPEED = 2.4
+SPOON_RETURN_ACCEL = 6.0
 SPOON_SETTLE_SEC = 1.0    # wait this long for the dropped spoon to come to rest
 
 # ---------------------------------------------------------------------------
@@ -1733,9 +1740,9 @@ class Planner(Node):
         it goes over the shaker, tipped `pitch` the other way so the stem
         hangs straight down, comes down until the bowl's tip is
         SPOON_DROP_GAP above the shaker's top and lets go. With the hand
-        empty it goes back up in one move: straight up until the fingers are
-        clear of the spoon's top, then on up while the gripper is levelled
-        and the camera turned back on top.
+        empty it goes straight up until the fingers are clear of the spoon's
+        top, then on up while the gripper is levelled and the camera turned
+        back on top, at SPOON_RETURN_SPEED.
 
         Raises NoPath if MoveIt cannot solve the moves. Nothing moves in here.
         """
@@ -1805,26 +1812,32 @@ class Planner(Node):
                          'the way down to the shaker')
         level_again = [Move(*over, 'level the empty gripper', quat=down_at_shaker,
                             direct=True)] if pitch else []
-        # Away from the shaker in one move: straight up with the open fingers
-        # still either side of the stem until they are SPOON_CLEARANCE above
-        # the spoon's top, then on up while the tool is levelled and turned
-        # back, so the camera is on top again when it gets to `over`. If the
-        # executor cannot do that: up, level, and turn back there, one by one
+        # Away from the shaker in two moves. First straight up, the open
+        # fingers still either side of the stem, until they are
+        # SPOON_CLEARANCE above the spoon's top. Then on up while the tool is
+        # levelled and turned back, so the camera is on top again when it
+        # gets to `over`: every joint turns steadily all the way, which is a
+        # straight line in joint space and so runs at full speed. (As one
+        # move the corner between the two slowed all of it: the executor
+        # slows a whole move to the pace of its sharpest bend.) If the
+        # executor cannot do the second: up, level, and turn back there
         free_z = min(turn_z, max(drop_z, self.table_z + SPOON_LENGTH + SPOON_CLEARANCE))
-        count = max(1, math.ceil((free_z - drop_z) / CARRY_VIA_STEP))
-        leaving = [(drop[0], drop[1], drop_z + (free_z - drop_z) * i / count, drop_quat)
-                   for i in range(1, count + 1)]
-        for i in range(1, steps):
-            share = i / steps
-            leaving.append((drop[0], drop[1], free_z + (turn_z - free_z) * share, pitched_quat(
-                rolled_quat(down_at_shaker, -math.pi * share), pitch * (1.0 - share))))
+        free = (drop[0], drop[1], free_z)
+        clear = [Move(*free, 'up clear of the spoon', quat=drop_quat, direct=True,
+                      speed=SPOON_RETURN_SPEED, accel=SPOON_RETURN_ACCEL)] \
+            if free_z > drop_z + 1e-6 else []
+        leaving = tuple(
+            (drop[0], drop[1], free_z + (turn_z - free_z) * i / steps, pitched_quat(
+                rolled_quat(down_at_shaker, -math.pi * i / steps), pitch * (1.0 - i / steps)))
+            for i in range(1, steps))
         away = Move(*over, 'up from the shaker, turning the camera back on top',
-                    quat=up_at_shaker, direct=True, via=tuple(leaving))
+                    quat=up_at_shaker, direct=True, via=leaving,
+                    speed=SPOON_RETURN_SPEED, accel=SPOON_RETURN_ACCEL)
         away.fallback = (
-            *line_moves(drop, over, 'up from the shaker', quat=drop_quat),
+            *line_moves(free, over, 'up from the shaker', quat=drop_quat),
             *level_again,
             Move(*over, 'turn the camera back on top', quat=up_at_shaker, direct=True,
-                 via=back),
+                 via=back, speed=SPOON_RETURN_SPEED, accel=SPOON_RETURN_ACCEL),
         )
 
         return [
@@ -1841,6 +1854,7 @@ class Planner(Node):
             Move(*over, 'carry the spoon over the shaker', quat=drop_quat, direct=True),
             *line_moves(over, drop, 'lower the spoon to the shaker', quat=drop_quat),
             Grip(open=True),
+            *clear,
             away,
             Wait(SPOON_SETTLE_SEC, 'let the spoon settle in the shaker'),
         ]
