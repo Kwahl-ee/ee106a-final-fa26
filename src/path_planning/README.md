@@ -545,8 +545,8 @@ not part of that check.
   (`spoon_side`; the log says `The spoon leans on the shaker's rim N degrees
   round from +x`). That puts the handle roughly: on the rim on that side
   (`GRAB_HANDLE_RADIUS` out from the middle). The level gripper, camera on
-  top and pointing straight out from the robot, then goes forward to it, its middle 0.5 cm under the shaker's top as
-  the planner has it (`GRAB_ABOVE` -0.005; 3.5 cm above was 6 cm too high
+  top and pointing straight out from the robot, then goes forward to it, its middle 1 cm under the shaker's top as
+  the planner has it (`GRAB_ABOVE` -0.01; 3.5 cm above was 6 cm too high
   on the robot, 2.5 cm under 2 cm too low). The shaker is not in MoveIt's scene: watch the fingers at
   the lip. It stops with the
   fingertips at the handle (`GRAB_PAST` 0; 2 cm past was too deep), closes, carries the handle
