@@ -48,8 +48,12 @@ PAN_JOINT = 'shoulder_pan_joint'
 DIRECT_CHECK_STEP = 0.05  # a direct move is checked for collisions every this many radians
 # Between two poses in a row of a move with via poses no joint should turn
 # more than this (rad). More means the IK jumped to another way of reaching
-# the pose, and the arm would flip over on the way.
-VIA_MAX_STEP = 0.5
+# the pose (an elbow or wrist flip turns a joint by 2 rad or more), and the
+# arm would flip over on the way. Not a limit of the arm: the path between
+# the poses is still checked for collisions and timed within the joint speed
+# limits. Was 0.5, which also refused honest moves: tipping the gripper up to
+# level near a wrist singularity turns a wrist joint 0.76 rad in 15 degrees
+VIA_MAX_STEP = 1.0
 # Seeds tried, in turn, when the IK answer has the base turned away from the
 # goal: wrist_1 turned this much (rad) either way from the usual seed, which
 # helps the IK find the answer on the arm's usual branch for a tool that

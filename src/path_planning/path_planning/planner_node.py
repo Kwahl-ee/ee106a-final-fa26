@@ -331,9 +331,13 @@ SPOON_ENTRY = 0.10        # it is laid level this far above where it comes in
 # once swung the arm round behind the robot. First to above the place with
 # the tool still pointing down, high enough that the fingertips clear the
 # tallest thing on the table by LEVEL_TURN_CLEARANCE. Then, on the spot, the
-# tool is tipped up to level through poses this many degrees apart (well
-# under the executor's 29 degrees a joint between two poses, VIA_MAX_STEP)
-LEVEL_TURN_STEP_DEG = 15.0
+# tool is tipped up to level through poses this many degrees apart. Was 15:
+# near level, with the gripper pointing off to one side of the arm, the wrist
+# joints turn several times faster than the tool, and the executor refused
+# the move (a joint turning 0.76 rad between two poses, over what was then
+# its limit of 0.5, VIA_MAX_STEP). The planner checks the same thing first
+LEVEL_TURN_STEP_DEG = 5.0
+VIA_MAX_STEP = 1.0  # rad: the executor's (was 0.5), keep the two the same
 LEVEL_TURN_CLEARANCE = 0.03
 # If the tool has to turn more than this about the vertical to get there, it
 # does so in steps of at most this: a direct move may not turn a joint over
@@ -364,7 +368,7 @@ SPOON_CLEARANCE = 0.05
 SPOON_DROP_GAP = -0.035
 # The turn passes through poses this many degrees apart. It is all wrist_3, and
 # the executor refuses a move that turns a joint more than 0.5 rad (29 degrees,
-# its VIA_MAX_STEP) between two poses: keep this well under that. 30 was refused
+# its VIA_MAX_STEP, then; now 1.0) between two poses: keep this well under that. 30 was refused
 SPOON_TURN_STEP_DEG = 20.0
 SPOON_SETTLE_SEC = 1.0    # wait this long for the dropped spoon to come to rest
 
@@ -400,6 +404,8 @@ SHAKER_LABEL = 'shaker'
 # The blue tape on the base of the spoon, on top once it stands in the
 # shaker: asked for from the vision node (RefineCup's `want`) before stirring
 TAPE_LABEL = 'tape'
+# how the Move that tips the gripper up to level is labeled (see level_approach)
+LEVEL_LABEL = 'lay the gripper level'
 
 
 # ---------------------------------------------------------------------------
@@ -478,6 +484,7 @@ class Grip:
     """Open or close the gripper."""
 
     open: bool
+    group: str = ''  # the way of a step it belongs to: see Drop
 
 
 @dataclass
@@ -525,7 +532,10 @@ class SpoonDrop:
 
     Expands into the jobs that do it (plan_spoon_drop). If MoveIt cannot
     solve them the spoon stays on the table and the stirring is left out.
+    `skip` is how many ways were tried and refused by the executor.
     """
+
+    skip: int = 0
 
 
 @dataclass
@@ -534,10 +544,23 @@ class Mix:
 
     First into a look at the shaker from above for the tape on the spoon's
     base, which says which side the spoon leans on, and a second Mix with
-    looked True.
+    looked True. `skip` is how many ways of catching the spoon were tried
+    and refused by the executor: the next one is planned.
     """
 
     looked: bool = False
+    skip: int = 0
+
+
+@dataclass
+class Drop:
+    """Take every queued job of `group` off the queue: what is left of a way that was refused.
+
+    The move that lays the gripper level falls back to this and a new
+    SpoonDrop or Mix that skips the ways tried so far.
+    """
+
+    group: str
 
 
 class NoPath(Exception):
@@ -1380,53 +1403,40 @@ class Planner(Node):
             *line_moves(hold, above, f'let go of {name}', yaw=yaw, group=set_down),
         ]
 
-    def plan_mix(self):
-        """Return the jobs that catch the spoon in the shaker and stir with it.
+    def plan_mix(self, skip=0):
+        """Return (number, jobs): the jobs that catch the spoon in the shaker and stir with it.
 
-        If the tape said which side the spoon leans on (spoon_side), straight
-        forward to the handle there, pointing out from the robot, else
-        turned by each of SPOON_HEADINGS_DEG (see grab_at). Without it, or if
-        none of those can be solved, sweeping across the mouth: pointing straight out from the
-        robot if MoveIt can solve that, else
-        turned by each of SPOON_HEADINGS_DEG in turn (see stir_at): the only
-        rule is that the camera is on top. Raises NoPath, with the reason for
-        pointing straight out, if no heading works. Nothing moves in here.
+        The ways, in order: if the tape said which side the spoon leans on
+        (spoon_side), straight forward to the handle there, pointing out
+        from the robot, then turned by each of SPOON_HEADINGS_DEG (see
+        grab_at); then sweeping across the mouth, pointing straight out from
+        the robot and turned by each of SPOON_HEADINGS_DEG (see stir_at). The
+        first `skip` are left out (the executor refused them), and the first
+        of the rest that MoveIt can solve is returned with its number.
+        Raises NoPath if none can be. Nothing moves in here.
         """
-        if self.spoon_side is not None:
-            # the tape said roughly where the handle is: go straight forward to it
-            for turn in SPOON_HEADINGS_DEG:
-                try:
-                    jobs = self.grab_at(math.radians(turn))
-                except NoPath as error:
-                    self._event('no_path', what='the grab of the spoon\'s handle turned '
-                                f'{turn:+.0f} degrees', why=str(error))
-                    continue
-                self.get_logger().info(
-                    'Going forward to the spoon\'s handle where the tape put it, the gripper '
-                    + ('pointing straight out from the robot' if not turn else
-                       f'turned {turn:+.0f} degrees from pointing straight out from the '
-                       'robot, which MoveIt could not do'))
-                return jobs
-            self.get_logger().warn(
-                'No way of going straight to the spoon\'s handle can be solved: sweeping '
-                'across the whole mouth for it')
-        first, errors = None, []
-        for turn in SPOON_HEADINGS_DEG:
+        ways = [(self.grab_at, turn, 'going forward to the spoon\'s handle where the tape '
+                 'put it') for turn in SPOON_HEADINGS_DEG] if self.spoon_side is not None else []
+        ways += [(self.stir_at, turn, 'sweeping across the mouth of the shaker')
+                 for turn in SPOON_HEADINGS_DEG]
+        first = None
+        for number, (plan, turn, what) in enumerate(ways):
+            if number < skip:
+                continue
             try:
-                jobs = self.stir_at(math.radians(turn))
+                jobs = plan(math.radians(turn))
             except NoPath as error:
                 first = first or error
-                errors.append(f'{turn:+.0f} deg: {error}')
-                self._event('no_path', what=f'the stirring turned {turn:+.0f} degrees',
+                self._event('no_path', what=f'{what}, turned {turn:+.0f} degrees',
                             why=str(error))
                 continue
-            if turn:
-                self.get_logger().warn(
-                    f'Stirring with the gripper turned {turn:+.0f} degrees from pointing '
-                    'straight out from the robot, which MoveIt could not do')
-            return jobs
-        self.get_logger().warn(f'No heading works for the stirring ({"; ".join(errors)})')
-        raise NoPath(f'{first}, at every heading')
+            self.get_logger().info(
+                f'Stirring by {what}, the gripper '
+                + ('pointing straight out from the robot' if not turn else
+                   f'turned {turn:+.0f} degrees from pointing straight out from the robot'))
+            return number, jobs
+        raise NoPath(f'{first or "The executor refused every way of catching the spoon"}, '
+                     'and no other way of catching the spoon can be solved')
 
     def level_approach(self, point, quat, where):
         """Return (top, jobs): the jobs that lay the gripper level as `quat`, above `point`.
@@ -1449,8 +1459,28 @@ class Planner(Node):
         axis = Rotation.from_quat(quat).apply((0.0, 0.0, 1.0))
         angle = math.acos(max(-1.0, min(1.0, -float(axis[2]))))
         down = pitched_quat(quat, angle)
-        if self.moveit.compute_ik(self.joint_state, *top, down) is None:
+        state = self._facing_ik(top, down)
+        if state is None:
             raise NoPath(f'Cannot get above the place beside {where} with the tool pointing down')
+        steps = max(2, math.ceil(math.degrees(angle) / LEVEL_TURN_STEP_DEG))
+        tipping = tuple((*top, pitched_quat(quat, angle * (1.0 - i / steps)))
+                        for i in range(1, steps))
+        # As the executor will: each pose solved from the one before, and no
+        # joint may turn more than VIA_MAX_STEP between two of them
+        for pose in (*tipping, (*top, quat)):
+            after = self.moveit.compute_ik(state, *pose[:3], pose[3])
+            if after is None:
+                raise NoPath(f'Cannot tip the gripper up to level beside {where}')
+            before, state = state, after
+            if not (hasattr(before, 'position') and hasattr(after, 'position')):
+                continue
+            was = dict(zip(before.name, before.position))
+            turn = max((abs(angle_now - was[name])
+                        for name, angle_now in zip(after.name, after.position) if name in was),
+                       default=0.0)
+            if turn > VIA_MAX_STEP:
+                raise NoPath(f'Tipping the gripper up to level beside {where} would turn a '
+                             f'joint {turn:.2f} rad between two poses')
 
         jobs = []
         if isinstance(self.at, Move) and self.at.quat is None:
@@ -1463,13 +1493,9 @@ class Planner(Node):
                 part = now * Rotation.from_rotvec(turn * i / count)
                 jobs.append(Move(*top, f'above the place beside {where}, turning the tool',
                                  quat=tuple(float(v) for v in part.as_quat()), direct=True))
-        steps = max(2, math.ceil(math.degrees(angle) / LEVEL_TURN_STEP_DEG))
-        tipping = tuple((*top, pitched_quat(quat, angle * (1.0 - i / steps)))
-                        for i in range(1, steps))
         jobs += [
             Move(*top, f'above the place beside {where}, tool down', quat=down, direct=True),
-            Move(*top, f'lay the gripper level beside {where}', quat=quat, direct=True,
-                 via=tipping),
+            Move(*top, f'{LEVEL_LABEL} beside {where}', quat=quat, direct=True, via=tipping),
         ]
         return top, jobs
 
@@ -1626,51 +1652,43 @@ class Planner(Node):
         """Return (x, y, z) of the camera lens from wrist_3_link, in base_link, for a tool turn."""
         return tuple(float(v) for v in Rotation.from_quat(quat).apply(self.camera_mount))
 
-    def plan_spoon_drop(self):
-        """Return the jobs that take the spoon standing on the table and drop it in the shaker.
+    def plan_spoon_drop(self, skip=0):
+        """Return (number, jobs): the jobs that take the spoon off the table into the shaker.
 
-        Gripping the stem SPOON_GRIP_HEIGHT above the table, or if MoveIt
-        cannot solve that, SPOON_GRIP_STEP higher each time up to
-        SPOON_GRIP_MAX_HEIGHT (see spoon_drop_at). Raises NoPath, with the
-        reason at the lowest grip, if no height works. Nothing moves in here.
+        The ways, in order: gripping the stem SPOON_GRIP_HEIGHT above the
+        table, then SPOON_GRIP_STEP higher each time up to
+        SPOON_GRIP_MAX_HEIGHT; at each height every heading of
+        SPOON_HEADINGS_DEG, and at each heading every tilt of
+        SPOON_PITCHES_DEG (see spoon_drop_at). The first `skip` are left out
+        (the executor refused them), and the first of the rest that MoveIt
+        can solve is returned with its number. Raises NoPath if none can be.
+        Nothing moves in here.
         """
         heights, height = [], SPOON_GRIP_HEIGHT
         while height <= SPOON_GRIP_MAX_HEIGHT + 1e-9:
             heights.append(height)
             height += SPOON_GRIP_STEP
+        ways = [(h, t, p) for h in heights for t in SPOON_HEADINGS_DEG
+                for p in SPOON_PITCHES_DEG]
         first = None
-        for height in heights:
-            errors = []
-            for turn, pitch in [(t, p) for t in SPOON_HEADINGS_DEG for p in SPOON_PITCHES_DEG]:
-                try:
-                    jobs = self.spoon_drop_at(height, math.radians(turn), math.radians(pitch))
-                except NoPath as error:
-                    first = first or error
-                    errors.append(f'{turn:+.0f} deg tipped {pitch:+.0f}: {error}')
-                    self._event('no_path', what=f'the spoon gripped {height * 100:.0f} cm up, '
-                                f'turned {turn:+.0f} degrees, tipped {pitch:+.0f}',
-                                why=str(error))
-                    continue
-                if height > SPOON_GRIP_HEIGHT:
-                    self.get_logger().warn(
-                        f'Gripping the spoon {height * 100:.0f} cm above the table, not '
-                        f'{SPOON_GRIP_HEIGHT * 100:.0f} (SPOON_GRIP_HEIGHT), where MoveIt '
-                        'could not')
-                if turn:
-                    self.get_logger().warn(
-                        f'Coming at the spoon turned {turn:+.0f} degrees from pointing '
-                        'straight out from the robot, which MoveIt could not do')
-                if pitch:
-                    self.get_logger().warn(
-                        f'Gripping the spoon with the gripper tipped {pitch:+.0f} degrees from '
-                        'level (positive: fingers down), which MoveIt could do where level '
-                        'it could not')
-                return jobs
-            self.get_logger().warn(
-                f'Gripping the spoon {height * 100:.0f} cm above the table: no heading '
-                f'or tilt works ({"; ".join(errors)})')
-        raise NoPath(f'{first} with the spoon gripped {SPOON_GRIP_HEIGHT * 100:.0f} to '
-                     f'{heights[-1] * 100:.0f} cm above the table')
+        for number, (height, turn, pitch) in enumerate(ways):
+            if number < skip:
+                continue
+            what = (f'the spoon gripped {height * 100:.0f} cm up, turned {turn:+.0f} degrees, '
+                    f'tipped {pitch:+.0f}')
+            try:
+                jobs = self.spoon_drop_at(height, math.radians(turn), math.radians(pitch))
+            except NoPath as error:
+                first = first or error
+                self._event('no_path', what=what, why=str(error))
+                continue
+            if number:
+                self.get_logger().warn(
+                    f'Taking {what} (degrees from pointing straight out from the robot, and '
+                    'from level, fingers down): the ways before it cannot be done')
+            return number, jobs
+        raise NoPath(f'{first or "The executor refused every way of gripping the spoon"}, and '
+                     'no other way of gripping the spoon can be solved')
 
     def spoon_drop_at(self, grip_height, turn=0.0, pitch=0.0):
         """Return the jobs that drop the spoon in the shaker, gripping it `grip_height` up.
@@ -1867,7 +1885,10 @@ class Planner(Node):
         elif isinstance(job, Wait):
             self._wait(job)
         elif isinstance(job, SpoonDrop):
-            self._spoon_drop()
+            self._spoon_drop(job)
+        elif isinstance(job, Drop):
+            self.job_queue = [j for j in self.job_queue if getattr(j, 'group', '') != job.group]
+            self.execute_jobs()
         elif isinstance(job, Mix):
             self._mix(job)
         else:
@@ -1956,7 +1977,10 @@ class Planner(Node):
         self._event('move_failed', label=job.label, why=why,
                     then='fallback' if job.fallback else 'skip' if job.optional else 'give up')
         if job.fallback:
-            if isinstance(job.fallback[0], Recover):
+            if isinstance(job.fallback[0], Drop):
+                self.get_logger().warn(
+                    f'Could not {job.label} ({why}): the arm has not moved, trying the next way')
+            elif isinstance(job.fallback[0], Recover):
                 self.get_logger().warn(f'Could not reach {job.label} ({why})')
             else:
                 self.get_logger().warn(
@@ -2348,9 +2372,23 @@ class Planner(Node):
         # _tick moves on once look_until has passed
 
     # ---- Mix ---------------------------------------------------------------
-    def _spoon_drop(self):
+    def _one_way(self, jobs, group, again):
+        """Tag `jobs`, one way of a step, so that a refused tipping goes on to the next way.
+
+        Every job gets `group`. The move that tips the gripper up to level is
+        the one the executor may refuse, without moving: it falls back to
+        dropping the rest of the way and `again`, the job that plans the
+        next one.
+        """
+        for job in jobs:
+            job.group = group
+            if isinstance(job, Move) and job.label.startswith(LEVEL_LABEL):
+                job.fallback = (Drop(group), again)
+        return jobs
+
+    def _spoon_drop(self, job):
         try:
-            jobs = self.plan_spoon_drop()
+            number, jobs = self.plan_spoon_drop(job.skip)
         except NoPath as error:
             self.spoon_on_table = True
             self._event('no_path', what='the spoon drop', why=str(error),
@@ -2360,6 +2398,7 @@ class Planner(Node):
             jobs = []
         else:
             self.get_logger().info('Putting the spoon from the table in the shaker, bowl first')
+            jobs = self._one_way(jobs, 'spoon drop', SpoonDrop(skip=number + 1))
         self.job_queue = jobs + self.job_queue
         self.execute_jobs()
 
@@ -2385,7 +2424,7 @@ class Planner(Node):
             return
         self.streaming = False
         try:
-            jobs = self.plan_mix()
+            number, jobs = self.plan_mix(job.skip)
         except NoPath as error:
             self._event('no_path', what='the mixing', why=str(error), then='leaving it out')
             self.get_logger().error(f'{error}. Leaving the mixing out')
@@ -2393,6 +2432,7 @@ class Planner(Node):
         else:
             self.get_logger().info(
                 f'Stirring: {MIX_TURNS} circles of {MIX_RADIUS * 100:.0f} cm with the spoon')
+            jobs = self._one_way(jobs, 'stir', Mix(looked=True, skip=number + 1))
         self.job_queue = jobs + self.job_queue
         self.execute_jobs()
 
