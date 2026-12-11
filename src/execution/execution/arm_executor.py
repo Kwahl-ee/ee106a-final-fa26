@@ -273,13 +273,14 @@ class ArmExecutor(Node):
                     self.joint_state, x, y, z, qx, qy, qz, qw)
                 if traj is not None and fraction >= 0.999:
                     self.get_logger().info('Moving in a straight line')
-                    # a goal that asks for its own top speed runs that much
-                    # faster (or slower) than a straight line usually does
-                    top = min(speed, self.joint_speed_limit) if speed > 0.0 \
-                        else self.max_joint_speed
+                    # A goal that asks for its own top speed runs that much
+                    # faster (or slower) than a straight line usually does. No
+                    # joint goes over joint_speed_limit, whatever it asks for
+                    asked = speed if speed > 0.0 else self.max_joint_speed
                     return self._execute_joint_trajectory(slow_down(
                         traj.joint_trajectory,
-                        self.straight_line_speed * top / self.max_joint_speed, top))
+                        self.straight_line_speed * asked / self.max_joint_speed,
+                        min(asked, self.joint_speed_limit)))
                 self.get_logger().info(
                     f'Only {fraction:.0%} of the straight line solved, planning in joint space')
 

@@ -136,6 +136,18 @@ CUP_TO_CUP_ACCEL = 6.0   # was 4.0
 FAST_SPEED = 2.4
 FAST_ACCEL = 6.0
 FAST = {'speed': FAST_SPEED, 'accel': FAST_ACCEL}
+# The moves with a cup in the hand (lifting it, carrying and tipping it, the
+# way back) run twice as fast again. Tipping and carrying go through poses
+# on the way, and the pace of such a move is set by the acceleration (the
+# executor slows it to its sharpest bend) and goes with its square root: four
+# times the acceleration, twice as fast. The speed asked for is over the
+# executor's cap (joint_speed_limit 2.4 rad/s, kept under what the arm's
+# big joints can do), so no joint goes over that; a straight lift runs
+# CUP_SPEED over 1.2 times as fast as a line usually does. Lower CUP_ACCEL
+# if beads leave a cup on the way
+CUP_SPEED = 4.8
+CUP_ACCEL = 24.0
+CUP_FAST = {'speed': CUP_SPEED, 'accel': CUP_ACCEL}
 # A sphere of this radius round the camera lens is fixed to the wrist in
 # MoveIt's planning scene, so nothing is planned that folds the arm onto the
 # camera or its mount, or puts them through the table. The camera fits in a
@@ -219,7 +231,7 @@ DUMP_WHOLE_CUP = True
 # out (wall_out). Was 95: not deep enough on the robot, beads stayed in.
 # Raise it if beads still stay in.
 DUMP_TILT_DEG = 105.0
-DUMP_HOLD_SEC = 4.0  # longer than at a steeper tilt: the beads run out more slowly
+DUMP_HOLD_SEC = 1.0  # was 4.0: on the robot the beads are out well before that
 # The cup is carried tipped at least this many degrees short of the tilt at
 # which the first beads would come out
 SPILL_MARGIN_DEG = 8.0
@@ -272,7 +284,7 @@ FALLBACK_POUR_SIDE = 0.0
 # on it, bring it back to the middle and move it round in circles.
 # Set MIX_TURNS to 0 to leave mixing out. Placeholders: try these on the robot!
 # ---------------------------------------------------------------------------
-MIX_TURNS = 4
+MIX_TURNS = 8             # was 4
 MIX_RADIUS = 0.02         # of the circle the gripper moves the handle round, in meters
 MIX_POINTS_PER_TURN = 16  # poses per circle that the executor passes through
 # The middle of the level gripper is this far above the shaker's top: 1 cm
@@ -1446,7 +1458,7 @@ class Planner(Node):
                  speed=CUP_TO_CUP_SPEED, accel=CUP_TO_CUP_ACCEL),
             *line_moves(above, hold, f'the {side} lip of {name}', yaw=yaw),
             Grip(open=False),
-            *line_moves(hold, lifted, f'lift {name}', yaw=yaw, **FAST),
+            *line_moves(hold, lifted, f'lift {name}', yaw=yaw, **CUP_FAST),
             # tip it, carry it to the shaker, pour, and bring it back upright
             Pour(color, amount, toward=toward, wrist=lifted, yaw=yaw, pivot=pivot,
                  pour_pivot=pour_pivot, bead_height=bead_height, carry_via=carry_via,
@@ -2456,7 +2468,7 @@ class Planner(Node):
         move.via = tuple((m.x, m.y, m.z, m.quat)
                          for m in (self._tipped(pour, pivot, a, label) for a in on_the_way))
         move.direct = True
-        move.speed, move.accel = FAST_SPEED, FAST_ACCEL
+        move.speed, move.accel = CUP_SPEED, CUP_ACCEL
         move.fallback = self._stops(
             pour, [self._tipped(pour, pivot, a, label)
                    for a in tilt_steps(start, end, POUR_STEP_DEG)], group, poured)
@@ -2487,7 +2499,7 @@ class Planner(Node):
         move.via = tuple((m.x, m.y, m.z, m.quat)
                          for m in (pose(i / count) for i in range(1, count)))
         move.direct = True
-        move.speed, move.accel = FAST_SPEED, FAST_ACCEL
+        move.speed, move.accel = CUP_SPEED, CUP_ACCEL
         carry = max(start, end) if carry is None else carry
         stops = max(1, math.ceil(math.dist(a, b) / LINE_STEP))
         poses = [pose(i / stops, carry) for i in range(1, stops + 1)]
@@ -2512,7 +2524,7 @@ class Planner(Node):
         assert math.dist(path[0], (pa.x, pa.y, pa.z)) < 1e-9
         move.via = tuple(path_points(path, CARRY_VIA_STEP)[:-1])
         move.direct = True
-        move.speed, move.accel = FAST_SPEED, FAST_ACCEL
+        move.speed, move.accel = CUP_SPEED, CUP_ACCEL
         # if the executor cannot do that, go along the same path in stops
         move.fallback = self._stops(
             pour, [Move(*point, label, yaw=pour.yaw, quat=move.quat)
