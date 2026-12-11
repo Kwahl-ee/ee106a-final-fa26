@@ -549,7 +549,7 @@ not part of that check.
   the planner has it (`GRAB_ABOVE` -0.01; 3.5 cm above was 6 cm too high
   on the robot, 2.5 cm under 2 cm too low). The shaker is not in MoveIt's scene: watch the fingers at
   the lip. It stops with the
-  fingertips at the handle (`GRAB_PAST` 0; 2 cm past was too deep), closes, carries the handle
+  fingertips 1 cm short of the handle (`GRAB_PAST` -0.01; 2 cm past and at it were too deep), closes, carries the handle
   to the middle and stirs as below (`grab_at`). If MoveIt cannot solve
   that it is turned 30, 60 or 90° either way about the handle
   (`SPOON_HEADINGS_DEG`). If the tape is not
@@ -582,7 +582,7 @@ not part of that check.
   middle (`STIR_BACK`) and moves it round four circles of 2 cm
   (`MIX_TURNS`, `MIX_RADIUS`) in one `direct` move through 16 points a
   circle, then lets go and goes straight up. In a model of the arm the
-  circles take about 7 s; `MIX_ACCEL` (4.0) and `MIX_SPEED` (1.3) set the pace. If the
+  circles took about 7 s at `MIX_ACCEL` 4.0 and `MIX_SPEED` 1.3; they are now 9.0 and 2.4 (the executor's caps), about 1.5 times faster. Once the fingers close, the gripper goes up 1.5 cm (`STIR_RAISE`) as it brings the handle to the middle, so the bowl does not jam against the shaker's bottom. If the
   executor cannot run the circles, the spoon is let go. The planner warns
   if a cup stands between the robot and the shaker, where the arm comes in
   low.

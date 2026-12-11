@@ -1125,6 +1125,30 @@ slips in the fingers or swings. Not tried on the robot.
 3. `going in steps` after it means the executor refused the single move:
    send the run folder.
 
+### 38. Stirring: spoon lifted off the bottom, shallower grab, faster (planner, execution)
+
+From the robot. Not tried on the robot as changed.
+
+- Once the fingers have closed on the spoon in the shaker, the gripper goes
+  up 1.5 cm as it brings the handle to the middle, and stirs at that height
+  (`STIR_RAISE`): held where it was caught, the bowl jammed against the
+  bottom of the shaker. Both ways of catching the spoon do this.
+- The grab where the tape put the handle stops 1 cm short of it
+  (`GRAB_PAST` -0.01, was 0): still a centimeter too deep.
+- The stirring asks for 2.4 rad/s and 9.0 rad/s² (`MIX_SPEED`, `MIX_ACCEL`,
+  were 1.3 and 4.0), and the executor's cap on what a move may ask for is
+  raised to match (`joint_accel_limit` 9.0, was 6.0; only the stirring asks
+  for more than 6). The circles are all bends, so the acceleration sets the
+  pace: about 1.5 times faster, some 5 s for the four circles where it was 7.
+
+1. `colcon build --packages-select execution path_planning && source
+   install/setup.bash`
+2. Spoon and shaker, `custom_recipe:="{red: 0}"`, hand on the e-stop.
+3. The spoon comes up a little before it is moved: if it still jams, raise
+   `STIR_RAISE`; if it comes out of the beads, lower it.
+4. The stirring is harder on the shaker now: if it is dragged about or
+   tips, lower `MIX_ACCEL` (and `MIX_RADIUS`).
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper
