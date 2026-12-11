@@ -69,7 +69,7 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
   may turn up to half a turn), the move is planned as if `direct` were false.
   The goal's `max_joint_speed` and `max_joint_accel` replace those two limits
   for that move, up to `joint_speed_limit` (2.4 rad/s) and
-  `joint_accel_limit` (36.0 rad/s², was 6.0 and then 9.0: raised for the stirring). The IK starts from the current joints
+  `joint_accel_limit` (54.0 rad/s², was 6.0, 9.0 and 36.0: raised for the stirring and for carrying a cup). The IK starts from the current joints
   with the base turned to face the goal, so a goal that is the current pose
   turned about the base turns the base joint alone. An IK answer with the
   base more than `ik_max_base_off` (1.2 rad) from facing the goal is the arm

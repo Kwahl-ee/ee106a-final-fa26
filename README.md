@@ -1282,6 +1282,31 @@ another heading before anything moves. Not tried on the robot.
 4. The spoon in the place that made it go round the back: it should now
    take another heading, or leave the spoon on the table and say so.
 
+### 43. Faster closer looks and cup carries, spoon raised more (planner, execution)
+
+Not tried on the robot.
+
+- The moves to above each place for its closer look ask for four times the
+  acceleration (`REFINE_ACCEL` 24 rad/s², was 6): they are short, so that
+  is about twice as fast. Their top joint speed stays at the executor's
+  2.4 rad/s.
+- Lifting a cup, carrying it to the shaker and bringing it back run 1.5
+  times as fast again (`CUP_CARRY_SPEED` 7.2, `CUP_CARRY_ACCEL` 54 rad/s²:
+  1.5 times the pace takes 2.25 times the acceleration). The executor's cap
+  is raised to match (`joint_accel_limit` 54, was 36). Tipping the cup to
+  pour, at the shaker, is as it was (`CUP_SPEED`, `CUP_ACCEL`).
+- Before stirring the spoon is raised 2.5 cm (`STIR_RAISE`, was 1.5).
+
+1. `colcon build --packages-select execution path_planning && source
+   install/setup.bash`
+2. `stop_after:=refine` first: every closer look still answers. `Only N
+   usable images` from the vision node means the arm is still shaking when
+   it looks: lower `REFINE_ACCEL`.
+3. One cup, hand on the e-stop: beads leaving the cup on the carry, the
+   cup slipping on the lift, or the arm stopping itself (a protective stop
+   on the pendant) all mean `CUP_CARRY_ACCEL` is too much (24 was the last
+   value that ran).
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper

@@ -593,7 +593,7 @@ not part of that check.
   middle (`STIR_BACK`) and moves it round eight circles of 2 cm
   (`MIX_TURNS`, `MIX_RADIUS`) in one `direct` move through 16 points a
   circle, then lets go and goes straight up. In a model of the arm the
-  circles took about 7 s at `MIX_ACCEL` 4.0 and `MIX_SPEED` 1.3; they are now 9.0 and 2.4 (the executor's caps), about 1.5 times faster. Once the fingers close, the gripper goes up 1.5 cm (`STIR_RAISE`) as it brings the handle to the middle, so the bowl does not jam against the shaker's bottom. If the
+  circles took about 7 s at `MIX_ACCEL` 4.0 and `MIX_SPEED` 1.3; they are now 9.0 and 2.4 (the executor's caps), about 1.5 times faster. Once the fingers close, the gripper goes up 2.5 cm (`STIR_RAISE`) as it brings the handle to the middle, so the bowl does not jam against the shaker's bottom. If the
   executor cannot run the circles, the spoon is let go. The planner warns
   if a cup stands between the robot and the shaker, where the arm comes in
   low.
