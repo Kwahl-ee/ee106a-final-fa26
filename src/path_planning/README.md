@@ -460,7 +460,7 @@ not part of that check.
   Only if no pour at all can be planned is the color left out.
 - **For now every cup is poured out whole** (`DUMP_WHOLE_CUP`): tipped to
   105° (`DUMP_TILT_DEG`; 95° was not deep enough on the robot: the wall
-  below the lip then slopes 24° down to it) and held 1 s (`DUMP_HOLD_SEC`, was 4), whatever the
+  below the lip then slopes 24° down to it) and held 2 s (`DUMP_HOLD_SEC`, was 4, then 1), whatever the
   recipe's amount; the log says `Pouring all of red`. With the measured
   angles of repose the model below cannot measure out part of a cup: past
   a cup tilt of about 82° the wall below the pouring lip slopes down to it
@@ -594,7 +594,7 @@ not part of that check.
   across the top from 3 cm short of the near rim until the fingertips are
   2 cm past the far rim (`STIR_PAST`), so the fingers pass either side of the
   handle wherever it is, and closes there. It pulls the handle back to the
-  middle (`STIR_BACK`) and moves it round eight circles of 2 cm
+  middle (`STIR_BACK`) and moves it round eight circles of 2.35 cm (was 2)
   (`MIX_TURNS`, `MIX_RADIUS`) in one `direct` move through 16 points a
   circle, then lets go and goes straight up. In a model of the arm the
   circles took about 7 s at `MIX_ACCEL` 4.0 and `MIX_SPEED` 1.3; they are now 9.0 and 2.4 (the executor's caps), about 1.5 times faster. Once the fingers close, the gripper goes up 2.5 cm (`STIR_RAISE`) as it brings the handle to the middle, so the bowl does not jam against the shaker's bottom. If the

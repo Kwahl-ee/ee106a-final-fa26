@@ -648,8 +648,8 @@ the cup's shape.
   these angles a tilt cannot measure out part of a cup, as nothing comes
   out until the wall slides and then all of it does. Each cup is tipped to
   105 degrees (`DUMP_TILT_DEG`; 95 was not deep enough on the robot; the
-  wall below the lip then slopes 24 degrees down to it), and held 1 s
-  (`DUMP_HOLD_SEC`; 4 s until item 41). A recipe
+  wall below the lip then slopes 24 degrees down to it), and held 2 s
+  (`DUMP_HOLD_SEC`; 4 s until item 41, then 1 s). A recipe
   amount above 0 now only says which cups to pour.
 - **Grasp height.** With the 12 cm `CUP_HEIGHT` the fingers stopped 2 to 3
   cm above the lip. `GRASP_DEPTH` is now 0.03, which puts the fingertips 9
@@ -659,7 +659,7 @@ Not tried on the robot.
 
 1. `colcon build --packages-select path_planning && source install/setup.bash`
 2. A run: the fingers close about 1 cm under each lip, and the log says
-   `Pouring all of red: ... 105 degrees for 1.0 s`.
+   `Pouring all of red: ... 105 degrees for 2.0 s`.
 3. The cup should empty into the shaker. If beads are left, raise
    `DUMP_HOLD_SEC`; if the arm cannot tip that far, lower `DUMP_TILT_DEG`.
 
