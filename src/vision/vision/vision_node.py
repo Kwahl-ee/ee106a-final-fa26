@@ -63,8 +63,8 @@ from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from vision.detection import (DEFAULT_RANGES, DEFAULT_TAPE_RANGE, SHAKER_LABEL, SPOON_LABEL,
-                              TAPE_LABEL, Detector, cluster, pixel_to_plane, table_plane,
-                              tape_blobs)
+                              TAPE_LABEL, Detector, cluster, disc_mask, heights_in,
+                              pixel_to_plane, table_plane, tape_blobs)
 
 BASE_FRAME = 'base_link'
 SWEEP_IMAGE_TOPIC = '/sweep/image_raw'
@@ -400,9 +400,13 @@ class VisionNode(Node):
         # place it: which side of the shaker it is on does not depend on it
         # when the camera is straight above the shaker. MEASURE
         self.tape_height = float(self.declare_parameter('tape_height', 0.21).value)
-        self.tape_min_area = int(self.declare_parameter('tape_min_area', 40).value)  # pixels
+        # The tape stands above the shaker's top, on the spoon. A patch of its
+        # color that the depth image puts lower than this far above the
+        # shaker's top is something else: blue beads in the shaker, a cup
+        self.tape_min_above = float(self.declare_parameter('tape_min_above', 0.01).value)
+        self.tape_min_area = int(self.declare_parameter('tape_min_area', 25).value)  # pixels
         # tape further than this from the shaker's middle is something else
-        self.tape_search_radius = float(self.declare_parameter('tape_search_radius', 0.12).value)
+        self.tape_search_radius = float(self.declare_parameter('tape_search_radius', 0.09).value)
 
         ranges = dict(DEFAULT_RANGES)
         if ranges_file:
@@ -538,7 +542,7 @@ class VisionNode(Node):
         # with where the camera was, to count the positions a thing was seen from
         camera_x, camera_y = float(pose[0][0]), float(pose[0][1])
         if closer_look and self.refine_want == TAPE_LABEL:
-            found = self.find_tape(bgr, pose, debug)
+            found = self.find_tape(bgr, pose, debug, depth)
             found = [(x, y, TAPE_LABEL, camera_x, camera_y, math.nan) for x, y in found]
         else:
             found = [(x, y, label, camera_x, camera_y, bead_height)
@@ -571,20 +575,31 @@ class VisionNode(Node):
             self.debug_pub.publish(
                 bgr_to_msg(cv2.resize(debug, None, fx=0.5, fy=0.5), msg.header))
 
-    def find_tape(self, bgr, pose, debug=None):
+    def find_tape(self, bgr, pose, debug=None, depth=None):
         """Return [(x, y)] of the spoon's tape in this image: one place, or none.
 
         The biggest patch of tape color within tape_search_radius of the
         place the planner asked about, cast onto the height the tape is at.
+        With a depth image, a patch that it puts lower than tape_min_above
+        over the shaker's top is passed over (blue beads in the shaker); a
+        patch with too few depth readings to tell is taken as it is.
         """
         height, width = bgr.shape[:2]
         plane_z = self.detector.table_z + self.tape_height
+        lowest = self.detector.table_z + self.detector.shaker_height + self.tape_min_above
+        if depth is not None and depth.shape[:2] != (height, width):
+            depth = cv2.resize(depth, (width, height), interpolation=cv2.INTER_NEAREST)
         for u, v, area in tape_blobs(bgr, self.tape_range, self.tape_min_area):
             point = pixel_to_plane(u, v, self.intrinsics, width, height, plane_z, pose)
             if point is None or math.hypot(point[0] - self.refine_rough[0],
                                            point[1] - self.refine_rough[1]) \
                     > self.tape_search_radius:
                 continue
+            if depth is not None:
+                patch = disc_mask(bgr.shape, u, v, 2.0 * math.sqrt(area / math.pi))
+                z = heights_in(depth, patch, self.intrinsics, pose)
+                if len(z) >= max(5, 0.2 * np.count_nonzero(patch)) and np.median(z) < lowest:
+                    continue
             if debug is not None:
                 cv2.circle(debug, (int(u), int(v)), int(math.sqrt(area / math.pi)) + 6,
                            (255, 0, 255), 3)
@@ -782,13 +797,13 @@ class VisionNode(Node):
     def tape_answer(self, goal_handle, rough, detections, images):
         """End a RefineCup goal that asked for the spoon's tape. Returns its result.
 
-        Found if the tape was seen in at least half of the images looked at;
+        Found if the tape was seen in at least a third of the images looked at;
         its place is the median over them.
         """
         result = RefineCup.Result()
         result.label = TAPE_LABEL
         result.bead_height = math.nan
-        result.found = bool(detections) and 2 * len(detections) >= images
+        result.found = bool(detections) and 3 * len(detections) >= images
         if result.found:
             x = float(np.median([d[0] for d in detections]))
             y = float(np.median([d[1] for d in detections]))

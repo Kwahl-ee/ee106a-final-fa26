@@ -156,10 +156,18 @@ vision:
 
     # /refine_cup with want "tape", before the stirring: the blue painter's
     # tape on the base of the spoon standing bowl down in the shaker, seen
-    # from straight above the shaker. Its color is the 'tape' range (H 75-117,
-    # S 255, V 138 and up, from hsv_tuner; override it in the hsv_ranges_file).
+    # from straight above the shaker. Its color is the 'tape' range (H 70-122,
+    # S 190 and up, V 100 and up: looser than the hsv_tuner run's H 75-117,
+    # S 255, V 138, which missed it in one run; override it in the
+    # hsv_ranges_file). Found if seen in a third of the images looked at.
     tape_height: 0.21            # table to the tape, the spoon leaning in the shaker. MEASURE
-    tape_min_area: 40            # pixels: a smaller patch of that color is not the tape
-    tape_search_radius: 0.12     # tape further than this from the shaker's middle is not it
+    # With a depth reading, a patch lower than this far above the shaker's top
+    # is not the tape: the blue beads lying in the shaker have its color
+    tape_min_above: 0.01
+    tape_min_area: 25            # pixels: a smaller patch of that color is not the tape (was 40)
+    # Tape further than this from the shaker's middle is not it. Was 0.12:
+    # tighter now that the color range is looser, so a blue cup beside the
+    # shaker is not taken for it. The tape was seen 5.4 cm out
+    tape_search_radius: 0.09
 
     debug_image: false           # true: publish /vision/debug_image

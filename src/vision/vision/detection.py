@@ -51,10 +51,14 @@ DEFAULT_THINGS_RANGE = {'h': [[0, 31]], 'invert': True}
 
 # The blue painter's tape on the base of the spoon (a small circle, on top
 # once the spoon stands bowl down in the shaker). From an hsv_tuner run on
-# the RealSense. Only looked for when the planner asks for it (/refine_cup
-# with want "tape"); override it with a 'tape' entry in the hsv_ranges_file.
+# the RealSense (H 75-117, S 255, V 138 and up), then loosened: with S at 255
+# only, the tape was seen in every image of one run and in none of the next.
+# Only looked for when the planner asks for it (/refine_cup with want
+# "tape"), and only close to the shaker, so the blue beads and the light
+# blue cups do not matter. Override it with a 'tape' entry in the
+# hsv_ranges_file.
 TAPE_LABEL = 'tape'
-DEFAULT_TAPE_RANGE = {'h': [[75, 117]], 's_min': 255, 'v_min': 138}
+DEFAULT_TAPE_RANGE = {'h': [[70, 122]], 's_min': 190, 'v_min': 100}
 
 # The light blue of a cup, inside and out. A thing with no beads that is
 # mostly this color is an empty cup, not the shaker. From phone photos (H
