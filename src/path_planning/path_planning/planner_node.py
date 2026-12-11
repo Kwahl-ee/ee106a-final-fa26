@@ -272,8 +272,9 @@ STIR_PAST = 0.02
 # and is pulled back this far to the middle of the shaker
 STIR_BACK = SHAKER_DIAMETER / 2.0
 # If the tape on the spoon's base was seen (see TAPE_LABEL), the gripper does
-# not sweep across the mouth: it comes straight at the handle from the side
-# of the shaker the spoon leans on, over the lip there. Its middle is then
+# not sweep across the whole mouth: the tape says roughly where the handle
+# is, and the gripper goes straight forward to it, pointing out from the
+# robot (else turned by SPOON_HEADINGS_DEG). Its middle is then
 # this far above the shaker's top; below 0 is under it, as SHAKER_HEIGHT has
 # it. Was 0.02, then 0.035: 6 cm too high on the robot, the spoon leans in
 # the shaker and its handle ends lower. The shaker is not in MoveIt's scene,
@@ -282,11 +283,6 @@ GRAB_ABOVE = -0.025
 # The handle is taken to cross that height this far out from the shaker's
 # middle: it rests on the rim and leans out a little above it
 GRAB_HANDLE_RADIUS = SHAKER_DIAMETER / 2.0
-# The gripper comes at the handle from the spoon's side if the arm can, else
-# turned this many degrees from that, tried in this order (180 is from the
-# opposite side, across the mouth, stopping at the handle)
-GRAB_HEADINGS_DEG = (0.0, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0, 120.0, -120.0, 150.0,
-                     -150.0, 180.0)
 # Tape seen closer than this to the shaker's middle does not say which side
 # the spoon leans on: the mouth is swept as without it
 TAPE_MIN_OFFSET = 0.015
@@ -1388,17 +1384,17 @@ class Planner(Node):
         """Return the jobs that catch the spoon in the shaker and stir with it.
 
         If the tape said which side the spoon leans on (spoon_side), straight
-        at the handle from that side, else turned by each of
-        GRAB_HEADINGS_DEG (see grab_at). Without it, or if none of those can
-        be solved, sweeping across the mouth: pointing straight out from the
+        forward to the handle there, pointing out from the robot, else
+        turned by each of SPOON_HEADINGS_DEG (see grab_at). Without it, or if
+        none of those can be solved, sweeping across the mouth: pointing straight out from the
         robot if MoveIt can solve that, else
         turned by each of SPOON_HEADINGS_DEG in turn (see stir_at): the only
         rule is that the camera is on top. Raises NoPath, with the reason for
         pointing straight out, if no heading works. Nothing moves in here.
         """
         if self.spoon_side is not None:
-            # the tape said which side the spoon leans on: go straight at the handle
-            for turn in GRAB_HEADINGS_DEG:
+            # the tape said roughly where the handle is: go straight forward to it
+            for turn in SPOON_HEADINGS_DEG:
                 try:
                     jobs = self.grab_at(math.radians(turn))
                 except NoPath as error:
@@ -1406,13 +1402,13 @@ class Planner(Node):
                                 f'{turn:+.0f} degrees', why=str(error))
                     continue
                 self.get_logger().info(
-                    'Taking the spoon\'s handle over the lip, the gripper coming from '
-                    + ('the side it leans on' if not turn else
-                       f'{turn:+.0f} degrees round from the side it leans on, where MoveIt '
-                       'could not'))
+                    'Going forward to the spoon\'s handle where the tape put it, the gripper '
+                    + ('pointing straight out from the robot' if not turn else
+                       f'turned {turn:+.0f} degrees from pointing straight out from the '
+                       'robot, which MoveIt could not do'))
                 return jobs
             self.get_logger().warn(
-                'No way of coming straight at the spoon\'s handle can be solved: sweeping '
+                'No way of going straight to the spoon\'s handle can be solved: sweeping '
                 'across the whole mouth for it')
         first, errors = None, []
         for turn in SPOON_HEADINGS_DEG:
@@ -1482,10 +1478,11 @@ class Planner(Node):
 
         For when the tape on the spoon's base said which side of the shaker
         it leans on (spoon_side). The handle is taken to be
-        GRAB_HANDLE_RADIUS out from the shaker's middle on that side. The
-        gripper lies level, camera on top, its middle GRAB_ABOVE over the
-        shaker's top, and comes along its own axis from outside the shaker on
-        the spoon's side toward its middle, turned by `turn` (rad,
+        GRAB_HANDLE_RADIUS out from the shaker's middle on that side: the
+        tape only says roughly where. The gripper lies level, camera on top,
+        its middle GRAB_ABOVE over the shaker's top, and goes forward along
+        its own axis to the handle, pointing away from the robot along the
+        line from its base to the handle, turned by `turn` (rad,
         counterclockwise seen from above) about the handle. Open, it stops
         with the fingertips STIR_PAST past the handle, closes, carries the
         handle to the middle of the shaker and stirs as stir_at does.
@@ -1496,7 +1493,8 @@ class Planner(Node):
         side = self.spoon_side
         handle = (shaker.x + GRAB_HANDLE_RADIUS * math.cos(side),
                   shaker.y + GRAB_HANDLE_RADIUS * math.sin(side))
-        out = side + math.pi + turn  # the way the gripper points: in from the spoon's side
+        # the way the gripper points: out from the robot, toward the handle
+        out = math.atan2(handle[1], handle[0]) + turn
         dx, dy = math.cos(out), math.sin(out)
         quat = level_quat(out, self.camera_mount[1])
         shaker_top = self.table_z + SHAKER_HEIGHT
@@ -1534,7 +1532,7 @@ class Planner(Node):
             Grip(open=True),
             *approach,
             *line_moves(top, near, 'level with the spoon\'s handle', quat=quat),
-            Move(*hold, 'fingers round the spoon\'s handle over the lip', quat=quat),
+            Move(*hold, 'forward to the spoon\'s handle', quat=quat),
             Grip(open=False),
             Move(*middle, 'bring the spoon to the middle of the shaker', quat=quat),
             # as in stir_at: one move round the circles; if it cannot be done, let go
