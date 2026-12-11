@@ -407,6 +407,10 @@ not part of that check.
   out to be something else, or cannot be reached, the next best place the
   sweep had for that thing is looked at (`REFINE_BACKUPS`, 2 per thing), with
   `Still no shaker: looking at the next best place for it`.
+- A closer look that the executor refuses (a thing close to the robot puts
+  the wrist nearly over the base) is tried again from the thing's far
+  side: the tool turned half a turn, the camera over the same spot. Only if
+  that is refused too is the place skipped.
 - Pour order: not the order of the recipe. The cup furthest from the robot
   goes first, then each time the cup left that is nearest to the one before
   it (`cup_order`; the log says `Pouring in this order: ...`).

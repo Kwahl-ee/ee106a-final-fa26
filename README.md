@@ -1307,6 +1307,37 @@ Not tried on the robot.
    on the pendant) all mean `CUP_CARRY_ACCEL` is too much (24 was the last
    value that ran).
 
+### 44. The cup close to the robot that was never looked at (planner, execution)
+
+In the run after item 43 the red cup, 42 cm from the base at (0.12, 0.40),
+was left out. The sweep saw it (23 images), but the move to above it for
+the closer look failed at once, with no reason, and was skipped; without
+that look the planner does not know the cup. Two causes:
+
+- **No reason in the record.** The executor logged a refusal as a warning
+  or an error from the same line of code, and rclpy raises an exception
+  when one line logs at two levels. That ended the goal with an empty
+  result. Fixed: two lines. Every refusal since item 30 that came after one
+  of the other kind had this.
+- **The pose itself.** For the closer look the tool is turned so the
+  camera is on the far side of the wrist, which for this cup puts the
+  wrist 28 cm from the base, nearly over it. Most likely the shoulder has
+  to lean back past the new limit there (`lift_back_limit_deg`, item 42:
+  at 34 cm it was at -79°), so the executor refused it. Now, if that move
+  is refused, the camera looks from the other side: the tool turned half a
+  turn, the wrist 55 cm out for this cup, the camera over the same spot.
+
+Not tried on the robot.
+
+1. `colcon build --packages-select execution path_planning && source
+   install/setup.bash`
+2. `stop_after:=refine` with a cup as close to the robot as the red one
+   was. The log says `Could not get above the red at ... (the shoulder
+   would lean back to N degrees ...): looking from its far side instead`,
+   then `red cup at ...`.
+3. If the far-side look is refused too, send the run folder: the reason is
+   in `move_failed.why` again.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper
