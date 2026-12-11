@@ -1425,13 +1425,13 @@ class Planner(Node):
         """Return (number, jobs): the jobs that catch the spoon in the shaker and stir with it.
 
         The ways, in order: if the tape said which side the spoon leans on
-        (spoon_side), straight forward to the handle there, pointing out
-        from the robot, then turned by each of SPOON_HEADINGS_DEG (see
-        grab_at); then sweeping across the mouth, pointing straight out from
-        the robot and turned by each of SPOON_HEADINGS_DEG (see stir_at). With
-        the tape, right after the first of those: from the inside of the
-        shaker outward, the way the spoon leans and turned by each of
-        GRAB_TILT_HEADINGS_DEG, pointing GRAB_TILT_DEG down. The
+        (spoon_side), from the inside of the shaker outward, the way the
+        spoon leans and turned by each of GRAB_TILT_HEADINGS_DEG, pointing
+        GRAB_TILT_DEG down; then level, straight forward to the handle,
+        pointing out from the robot and turned by each of SPOON_HEADINGS_DEG
+        (see grab_at); then sweeping across the mouth, pointing straight out
+        from the robot and turned by each of SPOON_HEADINGS_DEG (see
+        stir_at). The
         first `skip` are left out (the executor refused them), and the first
         of the rest that MoveIt can solve is returned with its number.
         Raises NoPath if none can be. Nothing moves in here.
@@ -1441,9 +1441,9 @@ class Planner(Node):
                    f'gripper pointing {GRAB_TILT_DEG:.0f} degrees down')
         ways = []
         if self.spoon_side is not None:
-            ways.append((self.grab_at, SPOON_HEADINGS_DEG[0], False, forward))
+            # first the way that lines the gripper up with the leaning handle
             ways += [(self.grab_at, turn, True, outward) for turn in GRAB_TILT_HEADINGS_DEG]
-            ways += [(self.grab_at, turn, False, forward) for turn in SPOON_HEADINGS_DEG[1:]]
+            ways += [(self.grab_at, turn, False, forward) for turn in SPOON_HEADINGS_DEG]
         ways += [(self.stir_at, turn, False, 'sweeping across the mouth of the shaker, the '
                   'gripper level') for turn in SPOON_HEADINGS_DEG]
         first = None
