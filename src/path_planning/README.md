@@ -418,11 +418,14 @@ not part of that check.
   much less (or more) (`tool_tilt`), and the pouring lip is taken where it
   hangs, `CUP_LIP_DIAMETER` sin 12° (1.9 cm) lower when held across from it
   (`hanging_lip`).
-- Pouring is six moves: tip, carry, tip, and the same back. Right where it
-  was lifted the cup is tipped 60° (`CARRY_TILT_DEG`, which leaves it 30°
-  above lying flat) about the point of its lip nearest the shaker. Tipped,
-  that lip is its lowest point on the shaker's side, and the cup is carried
-  like that in a straight line until the lip is 3.5 cm inside the shaker's
+- Pouring is four moves: carry while tipping, tip, and the same back
+  (`_tip_carry`, `_tip`). From where it was lifted the cup is carried in a
+  straight line to the shaker and tipped on the way, in step with the way
+  gone, to 60° when it gets there (`CARRY_TILT_DEG`, which leaves it 30°
+  above lying flat), about the point of its lip nearest the shaker. (It
+  used to be tipped where it was lifted and then carried: two moves. The
+  fallback pour, which goes over the shaker and down, still does that.)
+  That lip leads, and is carried until it is 3.5 cm inside the shaker's
   rim (`POUR_INSIDE`), which is 1 cm from the shaker's middle, and 1.5 cm
   above its top (`POUR_ABOVE`, lowered from 4.5 cm). Carried in tipped under
   90°, the cup's wall runs down and away from that lip and passes over the
@@ -470,7 +473,9 @@ not part of that check.
   first beads come out (`SPILL_MARGIN_DEG`), whichever is less: a full cup
   is carried more upright.
 - With no bead height for a cup, tilt and hold time come from `POUR_TABLE`.
-- Each of those six is one `direct` move through via poses, so it does not
+- Each of those is one `direct` move through via poses, at twice the
+  executor's usual joint speed and acceleration (`FAST_SPEED`,
+  `FAST_ACCEL`), so it does not
   stop on the way: every 5° for a tipping (`POUR_VIA_DEG`), every 5 cm for a
   carry (`CARRY_VIA_STEP`). If `arm_executor` cannot run one like that, the
   planner logs `going in steps` and sends the same path as stops

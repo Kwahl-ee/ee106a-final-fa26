@@ -50,7 +50,9 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
   result says whether it arrived and how far off it stopped.
 - Straight lines: a move of 25 cm or less (`straight_line_max`) is planned
   with `/compute_cartesian_path` and run at 0.6 of MoveIt's speed
-  (`straight_line_speed`, with no joint over `max_joint_speed` 1.2 rad/s). If
+  (`straight_line_speed`, with no joint over `max_joint_speed` 1.2 rad/s; a
+  goal that asks for its own `max_joint_speed` runs that much faster or
+  slower, up to `joint_speed_limit`). If
   the line cannot be solved, or the move is longer, it is an RRTConnect plan
   in joint space.
 - Direct moves: a goal with `direct: true` is run as a straight line in joint
@@ -67,7 +69,7 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
   may turn up to half a turn), the move is planned as if `direct` were false.
   The goal's `max_joint_speed` and `max_joint_accel` replace those two limits
   for that move, up to `joint_speed_limit` (2.4 rad/s) and
-  `joint_accel_limit` (9.0 rad/s², was 6.0: raised for the stirring). The IK starts from the current joints
+  `joint_accel_limit` (36.0 rad/s², was 6.0 and then 9.0: raised for the stirring). The IK starts from the current joints
   with the base turned to face the goal, so a goal that is the current pose
   turned about the base turns the base joint alone. An IK answer with the
   base more than `ik_max_base_off` (1.2 rad) from facing the goal is the arm

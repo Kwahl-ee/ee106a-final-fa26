@@ -1149,6 +1149,50 @@ From the robot. Not tried on the robot as changed.
 4. The stirring is harder on the shaker now: if it is dragged about or
    tips, lower `MIX_ACCEL` (and `MIX_RADIUS`).
 
+### 39. Faster: clear-of-table moves, cups tipped on the way, stirring (planner, execution)
+
+The run works end to end; this is for speed. Not tried on the robot.
+
+- **Moves clear of the table run twice as fast** (`FAST_SPEED` 2.4 rad/s,
+  `FAST_ACCEL` 6.0 rad/s², twice the executor's usual 1.2 and 3.0): the
+  closer looks, lifting a cup, tipping and carrying it, letting go and
+  rising, laying the gripper level, lifting the spoon. The move from cup to
+  cup goes from 1.6 to 2.4 rad/s, the most the executor allows
+  (`joint_speed_limit`), not to 3.2. Moves that come down onto something (a
+  cup's lip, the spoon's stem, setting a cup down, the spoon into the
+  shaker, the gripper to the spoon in the shaker) and the sweep keep the
+  usual pace.
+- **Straight lines can be asked to go faster.** `GoToPose`'s
+  `max_joint_speed` used to matter only for direct moves. A short move that
+  is not direct (a straight line of the wrist, e.g. lifting a cup) now runs
+  that much faster than usual: 2.4 asked for, twice as fast.
+- **A cup is tipped on the way to the shaker,** in one move (`_tip_carry`):
+  its lip goes in a straight line from where it was lifted to the pouring
+  point while the cup tips from upright to the carry tilt, in step with the
+  way gone. The same back. It was two moves each way (tip, then carry). The
+  cup's wall clears the shaker's rim as before: the lip only gets inside
+  the rim at the end, tipped all the way by then. The fallback pour (over
+  the shaker and down) is still tipped first. If the executor cannot do the
+  one move: tip, then carry, in stops.
+- **Stirring twice as fast again:** `MIX_ACCEL` 36 rad/s² (was 9; the
+  circles are all bends, so twice the pace takes four times the
+  acceleration), and the executor's cap raised to match (`joint_accel_limit`
+  36). This is hard on the arm and the shaker.
+
+1. `colcon build && source install/setup.bash` (the comment in the
+   `GoToPose` action changed; no field did).
+2. First `stop_after:=refine`, hand on the e-stop: the closer looks are
+   twice as fast. Check the vision node still gets its images at each
+   (`Only N usable images` means it is not still long enough).
+3. One cup, `custom_recipe:="{red: 1}"`: the lift, the carry while tipping,
+   the pour and the way back. Watch for beads leaving the cup on the carry
+   (it is tipped while it accelerates now): if they do, lower `FAST_ACCEL`
+   or `CARRY_TILT_DEG`.
+4. The stir, spoon and shaker only: if the arm stops itself (a protective
+   stop on the pendant) or the shaker is dragged about, lower `MIX_ACCEL`
+   (9.0 was the last value that ran).
+5. Then a full recipe.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper
