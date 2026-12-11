@@ -194,7 +194,8 @@ class ArmExecutor(Node):
         self.ik_max_base_off = self.get_parameter('ik_max_base_off').value
         self.declare_parameter('joint_speed_limit', 2.4)
         self.joint_speed_limit = self.get_parameter('joint_speed_limit').value
-        self.declare_parameter('joint_accel_limit', 6.0)
+        # was 6.0: raised for the stirring, the only move that asks for more
+        self.declare_parameter('joint_accel_limit', 9.0)
         self.joint_accel_limit = self.get_parameter('joint_accel_limit').value
 
         self.active_goal = None  # the GoToPose goal being run, so it can be cancelled

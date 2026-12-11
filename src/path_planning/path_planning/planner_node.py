@@ -282,9 +282,10 @@ STIR_BACK = SHAKER_DIAMETER / 2.0
 # MoveIt's scene, so nothing stops the fingers meeting the lip: raise this
 # if they do
 GRAB_ABOVE = -0.01
-# It closes once the fingertips are this far past the handle. Was 0.02
-# (STIR_PAST): 2 cm too deep on the robot
-GRAB_PAST = 0.0
+# It closes once the fingertips are this far past the handle; below 0 they
+# stop short of it. Was 0.02 (STIR_PAST), then 0.0: still a centimeter too
+# deep on the robot
+GRAB_PAST = -0.01
 # The handle is taken to cross that height this far out from the shaker's
 # middle: it rests on the rim and leans out a little above it
 GRAB_HANDLE_RADIUS = SHAKER_DIAMETER / 2.0
@@ -301,10 +302,17 @@ GRAB_TILT_HEADINGS_DEG = (0.0, 30.0, -30.0)
 TAPE_MIN_OFFSET = 0.015
 STIR_ENTRY = 0.10         # the gripper is laid level this far above where the sweep starts
 STIR_LIFT = 0.10          # and goes straight up this far after letting the spoon go
+# Once the fingers have closed on the spoon in the shaker, the gripper goes
+# up this far as it brings the handle to the middle, and stirs there: held
+# where it was caught, the bowl jammed against the bottom of the shaker
+STIR_RAISE = 0.015
 # How hard the stirring goes: the most any joint does, in rad/s and rad/s^2.
-# The executor caps them at its joint_speed_limit and joint_accel_limit.
-MIX_SPEED = 1.3   # was 1.0
-MIX_ACCEL = 4.0   # was 3.0
+# The executor caps them at its joint_speed_limit and joint_accel_limit (2.4
+# and 9.0). The small circles are all bends, so the acceleration sets the
+# pace: the time goes with 1 over its square root. Were 1.0 and 3.0, then
+# 1.3 and 4.0: too slow. Lower MIX_ACCEL if the shaker is dragged about
+MIX_SPEED = 2.4
+MIX_ACCEL = 9.0
 
 # ---------------------------------------------------------------------------
 # The spoon standing on the table, on its flat disc with the bowl up. If the
@@ -1580,7 +1588,8 @@ class Planner(Node):
         near = wrist(-STIR_SHORT)  # fingertips just short of the handle
         hold = wrist(GRAB_PAST)    # the handle between the fingers
         # the handle carried from the rim to the middle of the shaker
-        middle = (hold[0] + shaker.x - handle[0], hold[1] + shaker.y - handle[1], hold[2])
+        middle = (hold[0] + shaker.x - handle[0], hold[1] + shaker.y - handle[1],
+                  hold[2] + STIR_RAISE)
         entry = (near[0], near[1], near[2] + STIR_ENTRY)
         done = (middle[0], middle[1], middle[2] + STIR_LIFT)
 
@@ -1601,7 +1610,8 @@ class Planner(Node):
             *line_moves(top, near, 'level with the spoon\'s handle', quat=quat),
             Move(*hold, 'forward to the spoon\'s handle', quat=quat),
             Grip(open=False),
-            Move(*middle, 'bring the spoon to the middle of the shaker', quat=quat),
+            Move(*middle, 'lift the spoon a little and bring it to the middle of the shaker',
+                 quat=quat),
             # as in stir_at: one move round the circles; if it cannot be done, let go
             Move(*middle, 'stir with the spoon', quat=quat, optional=True, direct=True,
                  speed=MIX_SPEED, accel=MIX_ACCEL, via=tuple(circle)),
@@ -1654,6 +1664,7 @@ class Planner(Node):
         near = wrist(-radius - STIR_SHORT)   # fingertips just short of the shaker
         far = wrist(radius + STIR_PAST)      # swept across, the handle between the fingers
         middle = wrist(radius + STIR_PAST - STIR_BACK)
+        middle = (middle[0], middle[1], middle[2] + STIR_RAISE)
         entry = (near[0], near[1], near[2] + STIR_ENTRY)
         done = (middle[0], middle[1], middle[2] + STIR_LIFT)
 
@@ -1683,7 +1694,8 @@ class Planner(Node):
             *line_moves(top, near, 'level with the top of the shaker', quat=quat),
             Move(*far, 'sweep across the top of the shaker', quat=quat),
             Grip(open=False),
-            Move(*middle, 'bring the spoon to the middle of the shaker', quat=quat),
+            Move(*middle, 'lift the spoon a little and bring it to the middle of the shaker',
+                 quat=quat),
             # One move out to the circle, round it every time and back to the
             # middle, without stopping. If the executor cannot do it, let go.
             Move(*middle, 'stir with the spoon', quat=quat, optional=True, direct=True,
