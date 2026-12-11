@@ -388,6 +388,11 @@ SPOON_TURN_STEP_DEG = 20.0
 # joint_accel_limit); at its usual 1.2 and 3.0 the turn was too slow
 SPOON_RETURN_SPEED = 2.4
 SPOON_RETURN_ACCEL = 6.0
+# The same for the move that turns the held spoon bowl down on the way to
+# the shaker. Also the executor's caps; lower them if the spoon slips in the
+# fingers or swings on the way
+SPOON_FLIP_SPEED = 2.4
+SPOON_FLIP_ACCEL = 6.0
 SPOON_SETTLE_SEC = 1.0    # wait this long for the dropped spoon to come to rest
 
 # ---------------------------------------------------------------------------
@@ -1738,10 +1743,10 @@ class Planner(Node):
         stirring does to the handle. Holding it, it goes straight up until the
         spoon, turned end over end about the fingers, and the camera's guard
         sphere, turned with it, clear the tallest thing on the table by
-        SPOON_CLEARANCE, and turns the tool half a turn about its own axis:
-        the bowl is now down and the camera under the gripper. At that height
-        it goes over the shaker, tipped `pitch` the other way so the stem
-        hangs straight down, comes down until the bowl's tip is
+        SPOON_CLEARANCE. At that height it goes over the shaker, and on the
+        way turns the tool half a turn about its own axis: the bowl is then
+        down and the camera under the gripper, the tool tipped `pitch` the
+        other way so the stem hangs straight down. It comes down until the bowl's tip is
         SPOON_DROP_GAP above the shaker's top and lets go. With the hand
         empty it goes straight up until the fingers are clear of the spoon's
         top, then on up while the gripper is levelled and the camera turned
@@ -1815,6 +1820,28 @@ class Planner(Node):
                          'the way down to the shaker')
         level_again = [Move(*over, 'level the empty gripper', quat=down_at_shaker,
                             direct=True)] if pitch else []
+        # The spoon is turned bowl down on the way to the shaker, in one
+        # move: from `lifted` to `over`, both at the height where the turning
+        # spoon and the camera clear everything, the tool swings round to
+        # face the shaker, rolls the half turn about its own axis and tips
+        # from `pitch` one way to `pitch` the other, each in step with the
+        # way gone. Every joint then turns steadily: a straight line in joint
+        # space, with no corner to slow it. If the executor cannot do that:
+        # the half turn where the spoon was lifted, then the carry
+        swing = (math.atan2(sy, sx) - out + math.pi) % (2.0 * math.pi) - math.pi
+        flipping = tuple(
+            (*(a + (b - a) * i / steps for a, b in zip(lifted, over)),
+             rolled_quat(pitched_quat(level_quat(out + swing * i / steps, camera_y),
+                                      pitch * (1.0 - 2.0 * i / steps)), math.pi * i / steps))
+            for i in range(1, steps))
+        flip = Move(*over, 'turn the spoon bowl down on the way over the shaker',
+                    quat=drop_quat, direct=True, via=flipping,
+                    speed=SPOON_FLIP_SPEED, accel=SPOON_FLIP_ACCEL)
+        flip.fallback = (
+            Move(*lifted, 'turn the spoon bowl down', quat=down, direct=True, via=turning,
+                 speed=SPOON_FLIP_SPEED, accel=SPOON_FLIP_ACCEL),
+            Move(*over, 'carry the spoon over the shaker', quat=drop_quat, direct=True),
+        )
         # Away from the shaker in two moves. First straight up, the open
         # fingers still either side of the stem, until they are
         # SPOON_CLEARANCE above the spoon's top. Then on up while the tool is
@@ -1852,9 +1879,7 @@ class Planner(Node):
             Move(*hold, 'fingers round the spoon\'s stem', quat=up),
             Grip(open=False),
             *line_moves(hold, lifted, 'lift the spoon', quat=up),
-            # one move through the half turn, without stopping
-            Move(*lifted, 'turn the spoon bowl down', quat=down, direct=True, via=turning),
-            Move(*over, 'carry the spoon over the shaker', quat=drop_quat, direct=True),
+            flip,
             *line_moves(over, drop, 'lower the spoon to the shaker', quat=drop_quat),
             Grip(open=True),
             *clear,
