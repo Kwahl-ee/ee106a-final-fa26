@@ -480,11 +480,11 @@ not part of that check.
 - Spoon on the table (`plan_spoon_drop`): if the vision node reported a
   `spoon` (standing on its disc, bowl up), it goes in the shaker before
   any cup is poured. The level
-  gripper, camera on top, comes in to the stem 15 cm above the table
+  gripper, camera on top, comes in to the stem 17 cm above the table (was 15: 2 cm too low on it)
   (`SPOON_GRIP_HEIGHT`; lower, a shoulder of the arm ran at the table's
   edge) the way the stirring comes in to the handle, closes,
   (if MoveIt cannot lay the gripper level that low, the grip is tried 1 cm
-  higher, up to 16 cm, `SPOON_GRIP_STEP` and
+  higher, up to 18 cm, `SPOON_GRIP_STEP` and
   `SPOON_GRIP_MAX_HEIGHT`; the log says `Gripping the spoon N cm above the
   table`). It points along the line from the robot's base to the spoon if
   it can; at each height, if that cannot be solved, or only with the arm
@@ -508,10 +508,12 @@ not part of that check.
   bowl's tip is 3.5 cm inside the shaker, under its top (`SPOON_DROP_GAP`
   -0.035; 1.5 cm above was too high on the robot), from the shaker's height
   and where the spoon is gripped only, and
-  lets go. With the hand empty it goes back up in one move: straight up
-  until the fingers are 5 cm above the spoon's top, then on up while the
-  gripper is levelled and the camera turned back on top (if the executor
-  cannot do that in one move: up, level, turn back, one by one). It waits 1 s (`SPOON_SETTLE_SEC`); the stirring below comes after
+  lets go. With the hand empty it goes straight up until the fingers are
+  5 cm above the spoon's top, then, in a second move, on up while the
+  gripper is levelled and the camera turned back on top, at the executor's
+  top joint speed (`SPOON_RETURN_SPEED` 2.4 rad/s, `SPOON_RETURN_ACCEL`
+  6.0 rad/s²; if the executor cannot do that: up, level, turn back, one by
+  one). It waits 1 s (`SPOON_SETTLE_SEC`); the stirring below comes after
   the pours. So the camera is
   only under the gripper high up, never near the shaker or the table. In a
   model with the lens 8 cm off the tool's axis, the half turn is 40 cm above

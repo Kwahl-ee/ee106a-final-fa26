@@ -913,9 +913,10 @@ looser now, see item 34.
 `tape_height` (0.21, a guess), `tape_min_area` and `tape_search_radius` are
 in `vision_params.yaml`. `GRAB_HANDLE_RADIUS` is a guess.
 
-Picking the spoon off the table, the gripper now stops 2 cm short of where
-`GRIPPER_LENGTH` puts the fingertips at the stem (`SPOON_PAST` -0.02; was 2 cm
-past it, then 0): on the robot it went too far both times and the tips of
+Picking the spoon off the table, the gripper now stops 3 cm short of where
+`GRIPPER_LENGTH` puts the fingertips at the stem (`SPOON_PAST` -0.03; was 2 cm
+past it, then 0, -0.02 and -0.01), and grips the stem 17 cm above the table
+(`SPOON_GRIP_HEIGHT`, was 15; tried at 18 too, `SPOON_GRIP_MAX_HEIGHT`): on the robot it went too far both times and the tips of
 the fingers did not catch the stem.
 
 1. `colcon build && source install/setup.bash` (the `RefineCup` action has a
@@ -1079,6 +1080,16 @@ the camera on top. By the time the camera has swung 6 cm out to the side it
 is 19 cm above the table, over the cups and the shaker. If the executor
 cannot do it in one, it does the old moves one by one. Not tried on the
 robot.
+
+It was far too slow as one move: the executor slows a whole move to the
+pace of its sharpest bend, and the corner where the straight rise turned
+into rising and turning held all of it back (about 14 s in a model of the
+timing). It is now two moves. `up clear of the spoon`: straight up 4 cm.
+Then `up from the shaker, turning the camera back on top`: every joint
+turns steadily all the way, a straight line in joint space with no bend,
+at the executor's top joint speed and acceleration (`SPOON_RETURN_SPEED`
+2.4 rad/s, `SPOON_RETURN_ACCEL` 6.0 rad/s²). In the same model the turn
+takes about 2 s. If it is too violent on the robot, lower those two.
 
 1. `colcon build --packages-select path_planning && source install/setup.bash`
 2. Spoon and shaker, `custom_recipe:="{red: 0}"`, hand on the e-stop. Watch
