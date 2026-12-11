@@ -416,6 +416,18 @@ LEVEL_TURN_CLEARANCE = 0.03
 # does so in steps of at most this: a direct move may not turn a joint over
 # 2 rad (the executor's direct_max_turn)
 LEVEL_YAW_STEP_DEG = 90.0
+# Turning the held spoon bowl down takes the last joint (wrist_3) half a turn
+# further, and it only goes one turn either way (360 degrees). Which of two
+# angles a whole turn apart it stands at for the same pose is left over from
+# how the arm got there. If it would lay the gripper level with wrist_3
+# above this (degrees), the half turn would run it into its limit: the IK
+# then jumped to another way of holding the arm, and the move was refused
+# (or, before the base was limited, went the long way round). So the tool is
+# turned a whole turn the other way on the way to the spoon first. Below
+# WRIST_3_MIN_DEG it is turned a whole turn back likewise
+WRIST_3_MAX_DEG = 150.0
+WRIST_3_MIN_DEG = -340.0
+LAST_JOINT = 'wrist_3_joint'
 # The level gripper comes at the spoon's stem, and at the shaker to stir,
 # pointing straight out from the robot if it can, else turned this many
 # degrees from that, tried in this order. The only rule for the level
@@ -1545,7 +1557,7 @@ class Planner(Node):
         raise NoPath(f'{first or "The executor refused every way of catching the spoon"}, '
                      'and no other way of catching the spoon can be solved')
 
-    def level_approach(self, point, quat, where):
+    def level_approach(self, point, quat, where, unwind=False):
         """Return (top, jobs): the jobs that lay the gripper level as `quat`, above `point`.
 
         In two moves (see LEVEL_TURN_STEP_DEG). The tool goes, pointing
@@ -1556,6 +1568,14 @@ class Planner(Node):
         LEVEL_YAW_STEP_DEG if that is a big turn from how it is now. Then it
         is tipped up on the spot, in one move through poses on the way that
         the executor either does or refuses without moving.
+
+        If the tool is pointing down now (the arm has just had a closer
+        look), all of that is one move instead: the wrist goes straight to
+        `top` while the tool turns about the vertical and tips up, each in
+        step with the way gone, and the two moves above are what is done if
+        the executor refuses it. With `unwind`, the tool is turned a whole
+        turn more about the vertical on the way if wrist_3 would otherwise
+        be left too near its limit to turn a spoon over (WRIST_3_MAX_DEG).
 
         Raises NoPath if MoveIt has no answer for the tool-down pose.
         """
@@ -1589,25 +1609,51 @@ class Planner(Node):
                 raise NoPath(f'Tipping the gripper up to level beside {where} would turn a '
                              f'joint {turn:.2f} rad between two poses')
 
-        jobs = []
-        if isinstance(self.at, Move) and self.at.quat is None:
-            # turn about the vertical in steps, from how the tool is now
-            now = Rotation.from_quat(tool_down_quat(self.at.yaw))
-            turn = (now.inv() * Rotation.from_quat(down)).as_rotvec()
-            count = max(1, math.ceil(math.degrees(float((turn ** 2).sum()) ** 0.5)
-                                     / LEVEL_YAW_STEP_DEG))
-            for i in range(1, count):
-                part = now * Rotation.from_rotvec(turn * i / count)
-                jobs.append(Move(*top, f'above the place beside {where}, turning the tool',
-                                 quat=tuple(float(v) for v in part.as_quat()), direct=True,
-                                 **FAST))
-        jobs += [
-            Move(*top, f'above the place beside {where}, tool down', quat=down, direct=True,
-                 **FAST),
-            Move(*top, f'{LEVEL_LABEL} beside {where}', quat=quat, direct=True, via=tipping,
-                 **FAST),
-        ]
-        return top, jobs
+        tip_level = Move(*top, f'{LEVEL_LABEL} beside {where}', quat=quat, direct=True,
+                         via=tipping, **FAST)
+        at_top = Move(*top, f'above the place beside {where}, tool down', quat=down,
+                      direct=True, **FAST)
+        if not (isinstance(self.at, Move) and self.at.quat is None):
+            return top, [at_top, tip_level]
+
+        # How far the tool has to turn about the vertical from how it is now.
+        # tool_down_quat(yaw) turns the tool by -yaw about its own axis
+        yaw_now = self.at.yaw
+        yaw_then = -float((Rotation.from_quat(tool_down_quat(0.0)).inv()
+                           * Rotation.from_quat(down)).as_rotvec()[2])
+        turn = (yaw_then - yaw_now + math.pi) % (2.0 * math.pi) - math.pi
+        last = dict(zip(getattr(self.joint_state, 'name', ()),
+                        getattr(self.joint_state, 'position', ()))).get(LAST_JOINT)
+        if unwind and last is not None:
+            # with the tool down, wrist_3 goes down as the tool's yaw goes up
+            after = math.degrees(last - turn)
+            whole = 2.0 * math.pi if after > WRIST_3_MAX_DEG else \
+                -2.0 * math.pi if after < WRIST_3_MIN_DEG else 0.0
+            if whole:
+                self.get_logger().info(
+                    f'wrist_3 would be at {after:.0f} degrees beside {where}, too near its '
+                    'limit to turn the spoon over from: turning the tool a whole turn the '
+                    'other way on the way there')
+                turn += whole
+
+        # the two moves, for when the one move is refused
+        count = max(1, math.ceil(math.degrees(abs(turn)) / LEVEL_YAW_STEP_DEG))
+        in_steps = [Move(*top, f'above the place beside {where}, turning the tool',
+                         quat=tool_down_quat(yaw_now + turn * i / count), direct=True, **FAST)
+                    for i in range(1, count)] + [at_top, tip_level]
+
+        # the one move: there, turning and tipping up in step with the way gone
+        here = (self.at.x, self.at.y, self.at.z)
+        count = max(2, steps, math.ceil(math.dist(here, top) / CARRY_VIA_STEP),
+                    math.ceil(math.degrees(abs(turn)) / SPOON_TURN_STEP_DEG))
+        on_the_way = tuple(
+            (*(a + (b - a) * i / count for a, b in zip(here, top)),
+             pitched_quat(tool_down_quat(yaw_now + turn * i / count), -angle * i / count))
+            for i in range(1, count))
+        there = Move(*top, f'to beside {where}, laying the gripper level on the way',
+                     quat=quat, direct=True, via=on_the_way, **FAST)
+        there.fallback = tuple(in_steps)
+        return top, [there]
 
     def grab_at(self, turn=0.0, lean=False):
         """Return the jobs that take the spoon's handle where it leans on the rim, and stir.
@@ -1888,7 +1934,7 @@ class Planner(Node):
         back = tuple((*over, rolled_quat(down_at_shaker, -math.pi * i / steps))
                      for i in range(1, steps))
 
-        top, approach = self.level_approach(entry, up, 'the spoon')
+        top, approach = self.level_approach(entry, up, 'the spoon', unwind=True)
         self._check_path(top, [start, hold, lifted], up,
                          'Cannot lay the gripper level beside the spoon',
                          'the way in to the spoon and up', facing=True)
@@ -2622,9 +2668,14 @@ class Planner(Node):
         next one.
         """
         for job in jobs:
-            job.group = group
-            if isinstance(job, Move) and job.label.startswith(LEVEL_LABEL):
-                job.fallback = (Drop(group), again)
+            # and the moves it falls back to: the tipping may be one of them
+            for move in (job, *getattr(job, 'fallback', ())):
+                if not isinstance(move, (Move, Grip, Wait)):
+                    continue
+                move.group = group
+                if isinstance(move, Move) and move.label.startswith(LEVEL_LABEL) \
+                        and not move.fallback:
+                    move.fallback = (Drop(group), again)
         return jobs
 
     def _spoon_drop(self, job):
