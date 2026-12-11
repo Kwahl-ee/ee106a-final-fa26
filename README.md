@@ -37,9 +37,17 @@ interface definitions. All under [src/](src/).
 | [cup_interfaces](src/cup_interfaces/) | | `FindCups` and `RefineCup` actions, between planner and vision |
 | [bartender_interfaces](src/bartender_interfaces/) | | `GoToPose` action, between planner and execution |
 
-The planner drives everything. It never looks at a pixel and never plans a
+The planner drives everything. It never looks at a pixel and never sends a
 trajectory: it asks the vision node what is where, and sends `arm_executor`
-one wrist pose at a time.
+one wrist pose at a time. Before a grasp it asks MoveIt whether the poses can
+be reached, so it can pick another way without moving the arm.
+
+Around those three, not ours: the RealSense driver (`realsense2_camera`), the
+arm driver and its trajectory controller (`ur_robot_driver`, kept running by
+`ros2 run ur7e_utils enable_comms`), the gripper driver, and MoveIt's
+`move_group`. `bringup.launch.py` starts the camera, MoveIt, the camera's
+static transform and our four nodes; `enable_comms` runs in its own
+terminal. When the planner finishes, the launch runs `ur7e_utils`' `tuck`.
 
 ### Node graph
 
@@ -49,6 +57,7 @@ services and other inputs.
 ```mermaid
 flowchart LR
     cam([realsense2_camera])
+    camtf([camera_tf<br/>static_transform_publisher])
     vis([vision])
     plan([planner])
     exe([arm_executor])
@@ -63,6 +72,7 @@ flowchart LR
     js["/joint_states"]
     tf["/tf, /tf_static"]
     events["/bartender/events"]
+    debug["/vision/debug_image"]
 
     look{{"/find_cups<br/>/refine_cup"}}
     goto{{"/bartender/goto_pose"}}
@@ -70,25 +80,97 @@ flowchart LR
     recipe[("recipes.yaml<br/>or custom_recipe")]
 
     cam --> img --> plan
+    img -->|camera_info| vis
     plan --> sweep --> vis
     cam --> depth --> vis
     recipe -.-> plan
     plan -->|goal| look --> vis
     plan -->|goal| goto --> exe
     plan -.->|open / close gripper| exe
-    plan -.->|path checks, table| moveit
-    exe -.->|IK, plans| moveit
+    plan -.->|IK and line checks,<br/>table, camera sphere| moveit
+    exe -.->|IK, lines, plans,<br/>collision checks| moveit
     exe -->|goal| traj --> ur
     exe -.->|/toggle_gripper| grip
     ur --> js --> exe
     js --> plan
-    ur --> tf --> vis
+    js --> logger
+    js --> moveit
+    ur --> tf
+    camtf --> tf
+    tf --> vis
     tf --> plan
+    tf --> exe
+    tf --> logger
     plan --> events
     vis --> events
     events --> logger
-    tf --> logger
+    vis --> debug --> logger
 ```
+
+### How the nodes interact
+
+Who asks whom for what, in the order of a run. A solid arrow is a request, a
+dashed one its answer.
+
+```mermaid
+sequenceDiagram
+    participant P as planner
+    participant V as vision
+    participant E as arm_executor
+    participant M as MoveIt
+    participant R as arm and gripper drivers
+
+    P->>M: add the table and the camera's guard sphere to the planning scene
+    Note over P,V: Sweep: the planner passes every camera image on (/sweep/image_raw)
+    P->>E: GoToPose: along the table in one direct move
+    E->>M: IK for each pose, collision check of the joint path
+    E->>R: follow_joint_trajectory
+    E-->>P: arrived (within 1 cm, checked in TF), or why not
+    P->>V: FindCups
+    V-->>P: rough places with labels, the table's height (RANSAC on depth)
+    loop each place, left to right
+        P->>E: GoToPose: camera above the place
+        P->>V: RefineCup (rough place)
+        V-->>P: label, exact position, bead height
+    end
+    Note over P,V: images stop
+    loop spoon drop, then each cup
+        P->>M: IK and straight-line checks of the grasp, lift and tip
+        P->>E: GoToPose, open / close gripper, one at a time
+        E->>M: IK, a straight line, or an RRTConnect plan
+        E->>R: follow_joint_trajectory, /toggle_gripper
+        E-->>P: arrived, or why not
+    end
+    Note over P,V: images on again for one look
+    P->>E: GoToPose: camera above the shaker
+    P->>V: RefineCup (want: tape)
+    V-->>P: where the tape on the spoon's base is
+    P->>E: GoToPose moves that take the handle and stir
+    Note over P,V: both publish what happened on /bartender/events, kept by run_logger
+```
+
+- **planner → vision** is two actions. The planner decides where the camera
+  looks and says when it has arrived; the vision node answers with labels
+  and positions in `base_link`. The images themselves go through the
+  planner (`/sweep/image_raw`), so the vision node only sees images while
+  the planner is looking: during the sweep, the closer looks, and the one
+  look into the shaker before stirring.
+- **planner → arm_executor** is one action and two services. Every arm
+  motion, pouring and stirring included, is a `GoToPose` goal: a pose for
+  `wrist_3_link`, with `direct` for one smooth joint-space move and `via`
+  poses to pass through without stopping. The result says whether the arm
+  arrived and, if not, why.
+- **planner → MoveIt**: the planning scene (the table as a box, a sphere
+  round the camera) and feasibility checks only (`/compute_ik`,
+  `/compute_cartesian_path`). The planner never executes anything itself.
+- **arm_executor → MoveIt and the drivers**: IK, straight lines, RRTConnect
+  plans and collision checks from MoveIt; the trajectory to
+  `scaled_joint_trajectory_controller`; `/toggle_gripper` to the gripper.
+- **TF** ties the three together: the vision node places what it sees with
+  the camera's pose at each image's time stamp, the planner reads where
+  the camera sits on the wrist, and the executor checks arrival with it.
+- **run_logger** only listens: the events, the wrist's pose from TF, the
+  joint angles and the debug images.
 
 ### Run sequence
 
@@ -120,17 +202,76 @@ flowchart LR
 
 ## Interfaces
 
-| Name | Kind | Type | Between |
-| --- | --- | --- | --- |
-| `/sweep/image_raw` | topic | `sensor_msgs/Image` | planner → vision: the camera images, unchanged, during steps 1 to 3 |
-| `/find_cups` | action | `cup_interfaces/FindCups` | planner → vision. Result: `Point[] positions`, `string[] labels`, `table_z`, `table_measured` |
-| `/refine_cup` | action | `cup_interfaces/RefineCup` | planner → vision. Goal: `Point rough`. Result: `found`, `label`, `position`, `bead_height` |
-| `/bartender/goto_pose` | action | `bartender_interfaces/GoToPose` | planner → execution. Goal: `PoseStamped` for `wrist_3_link`, and `direct` for one smooth move in joint space, with `via` poses to pass through. Succeeds within 1 cm |
-| `/bartender/open_gripper`, `/bartender/close_gripper` | service | `std_srvs/Trigger` | planner → execution |
+Ours, between our nodes:
+
+| Name | Kind | Type | Who | What it does |
+| --- | --- | --- | --- | --- |
+| `/sweep/image_raw` | topic | `sensor_msgs/Image` | planner → vision | The camera's color images, unchanged, only while the planner is looking: the sweep, the closer looks, the look for the tape before stirring. It is how the planner turns the vision node's eyes on and off |
+| `/find_cups` | action | `cup_interfaces/FindCups` | planner → vision | "The sweep is over." Result: `Point[] positions` and `string[] labels` (every place something was seen, best seen first), `table_z`, `table_measured` |
+| `/refine_cup` | action | `cup_interfaces/RefineCup` | planner → vision | "The camera has stopped above this place." Goal: `Point rough`, `string want` (empty, or `tape`). Result: `found`, `label`, `position`, `bead_height` |
+| `/bartender/goto_pose` | action | `bartender_interfaces/GoToPose` | planner → arm_executor | Put `wrist_3_link` at a `PoseStamped`. `direct`: one smooth move in joint space; `via`: poses to pass through; `max_joint_speed`, `max_joint_accel`. Result: `success` (within 1 cm), `message` (why not), `distance` |
+| `/bartender/open_gripper`, `/bartender/close_gripper` | service | `std_srvs/Trigger` | planner → arm_executor | Open or close the gripper |
+| `/bartender/events` | topic | `std_msgs/String` (JSON) | planner, vision → run_logger | One line per thing that happened: each job, each move done or failed and why, what was seen in each image, each answer. Latched |
+| `/vision/debug_image` | topic | `sensor_msgs/Image` | vision → run_logger, rqt | The image with every detection drawn on it, with `debug_image:=true` |
+| `/vision/clear_detections`, `/vision/save_snapshot` | service | `std_srvs/Trigger` | by hand → vision | Forget the sweep so far; save the next image, depth and camera pose as `.npz` |
+
+From the drivers and MoveIt:
+
+| Name | Kind | From | Used by | What for |
+| --- | --- | --- | --- | --- |
+| `/camera/camera/color/image_raw` | topic | RealSense | planner | The images it passes on as `/sweep/image_raw` |
+| `/camera/camera/color/camera_info` | topic | RealSense | planner, vision | Intrinsics: the planner sizes the sweep from the field of view, the vision node turns pixels into rays |
+| `/camera/camera/aligned_depth_to_color/image_raw` | topic | RealSense | vision | Depth lined up with the color image: the table's height, and telling the standing spoon from the shaker |
+| `/joint_states` | topic | arm driver | arm_executor, planner, run_logger, MoveIt | Where the joints are: the start of every plan and IK seed, and the joint columns of a run record |
+| `/tf`, `/tf_static` | topic | arm driver, `camera_tf` | vision, planner, arm_executor, run_logger | `base_link` → `wrist_3_link` from the arm, and `wrist_3_link` → `camera_color_optical_frame` from a static publisher in the launch file |
+| `/compute_ik` | service | MoveIt | arm_executor, planner | A joint solution for a wrist pose, collisions avoided. The planner only asks whether there is one |
+| `/compute_cartesian_path` | service | MoveIt | arm_executor, planner | A straight line of the wrist. The planner only asks how much of it can be followed |
+| `/plan_kinematic_path` | service | MoveIt | arm_executor | An RRTConnect plan in joint space, for a move that cannot be direct or a straight line |
+| `/check_state_validity` | service | MoveIt | arm_executor | Is this joint state free of collisions: asked along a direct move before it runs |
+| `/apply_planning_scene`, `/get_planning_scene` | service | MoveIt | planner | Adds the table (a box) and the camera's guard sphere (attached to the wrist), which every MoveIt answer then avoids |
+| `/scaled_joint_trajectory_controller/follow_joint_trajectory` | action | arm driver | arm_executor | Runs a joint trajectory on the arm |
+| `/controller_manager/switch_controller` | service | arm driver | arm_executor | Once at startup, back to the trajectory controller |
+| `/toggle_gripper` | service | gripper driver | arm_executor | Flips the gripper; the executor keeps track of open and closed |
 
 Every position is in `base_link`, in meters. Details, field by field:
 [planner and vision](src/cup_interfaces/README.md),
-[execution](src/execution/README.md).
+[execution](src/execution/README.md),
+[planner](src/path_planning/README.md#interfaces),
+[vision](src/vision/README.md#interfaces).
+
+## Tools and course code used
+
+What the project takes from the course labs, homework and standard ROS
+packages, and where. A lab or homework is named only where the code's own
+comments name it; the lab repositories are not part of this one, so check
+those against them.
+
+| Tool | From | Where we use it |
+| --- | --- | --- |
+| MoveIt 2 `move_group` (`ur_moveit_config`) | lab setup | Every IK solution, plan and collision check. Started by `bringup.launch.py` |
+| MoveIt IK, `/compute_ik` | lab 5 (`IKPlanner.compute_ik`) | [ik.py](src/execution/execution/ik.py) is the lab 5 class, extended. Also the planner's reachability checks ([moveit_check.py](src/path_planning/path_planning/moveit_check.py)) |
+| MoveIt motion plan, `/plan_kinematic_path`, RRTConnect | lab 5 (`IKPlanner.plan_to_joints`) | The executor's plan for a long move, or one that cannot be direct or a straight line |
+| MoveIt Cartesian path, `/compute_cartesian_path` | lab 3 | Straight lines of the wrist of 25 cm or less (onto a lip, lifting, setting down), and the planner's check that a grasp path can be followed |
+| MoveIt state validity, `/check_state_validity` | MoveIt | Collision check of our own joint-space moves before they run |
+| MoveIt planning scene | MoveIt | The table as a box and a guard sphere round the camera |
+| Job queue worked through one job at a time | lab 5's pattern | The planner (`job_queue`, `execute_jobs`) |
+| `scaled_joint_trajectory_controller`, `FollowJointTrajectory` | UR driver, as in the labs | How every trajectory reaches the arm |
+| `ur7e_utils`: `enable_comms`, `tuck` | course package | `enable_comms` keeps the arm driver up; `tuck` puts the arm away after a run |
+| `/toggle_gripper` | course gripper driver | Open and close, through `arm_executor` |
+| Wrist camera transform, `static_transform_publisher` | lab 7 (`static_tf_transform.py`) | `wrist_3_link` → `camera_color_optical_frame` in `bringup.launch.py`: 2.5 cm along -x, 13 cm along +y |
+| tf2 (`Buffer`, `TransformListener`) | ROS 2 | The camera's pose for each image, arrival checks, the wrist's path in a run record |
+| RealSense D435i driver (`realsense2_camera`), aligned depth | lab setup | Color images, intrinsics and depth |
+| RANSAC plane fit | homework 5 (`fit_plane_ransac`, which used pyransac3d; rewritten with numpy) | The table's height from each sweep depth image (`table_plane` in [detection.py](src/vision/vision/detection.py)) |
+| RANSAC-style circle fit | ours, same idea | The circle most of a bead disc's outline lies on (`outline_circle`), so glare or a shadow does not move it |
+| HSV color thresholds, OpenCV, `cv_bridge` | OpenCV, ROS 2 | Bead colors, the table's color, the tape on the spoon; `hsv_tuner` finds the ranges |
+| Pinhole camera model | course material | Pixel → ray → point on a plane of known height (`pixel_to_plane`), bead height from the disc's width |
+| ROS 2 actions and services | ROS 2 | Every interface between our nodes |
+
+Ours, not from the labs: direct joint-space moves and their timing
+([joint_path.py](src/execution/execution/joint_path.py)), the base-facing IK
+seed, the pour model (bead level, cup shape, angle of repose), the sweep
+sized from the camera's field of view, the clustering of detections over
+images, and the run records.
 
 ## Recipes
 
@@ -184,7 +325,8 @@ what is complete and incomplete.
 - Cup and shaker positions are fixed after the closer looks. Nothing is
   re-detected during the recipe.
 - A grasp is checked with MoveIt before the arm moves. If the far lip of a cup
-  cannot be reached it tries the near lip, then leaves that color out.
+  cannot be reached it tries the near lip, then a pour from the shaker's +x
+  side, then leaves that color out.
 - How much is poured is open loop: a table from amount to tilt angle and hold
   time.
 - The table is added to MoveIt's planning scene, and a move that takes over

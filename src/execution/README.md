@@ -35,8 +35,11 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
 | --- | --- | --- | --- |
 | `/bartender/goto_pose` | action | serves | `bartender_interfaces/GoToPose`: a `PoseStamped` for `wrist_3_link` in `base_link`, and `direct`, `max_joint_speed`, `max_joint_accel` and `via` (see below). Succeeds once the arm has stopped within 1 cm of it, aborts otherwise, with the reason in the result's `message` |
 | `/bartender/open_gripper`, `/bartender/close_gripper` | service | serves | `std_srvs/Trigger` |
-| `/joint_states`, `/tf` | topic | in | from the arm driver |
-| `/compute_ik`, `/plan_kinematic_path`, `/compute_cartesian_path`, `/check_state_validity` | service | calls | MoveIt |
+| `/joint_states`, `/tf` | topic | in | from the arm driver: the start of every plan and IK seed, and the arrival check (`base_link` ← `wrist_3_link`) |
+| `/compute_ik` | service | calls | MoveIt: the joint solution for a pose (lab 5's `IKPlanner`) |
+| `/plan_kinematic_path` | service | calls | MoveIt: an RRTConnect plan in joint space (lab 5) |
+| `/compute_cartesian_path` | service | calls | MoveIt: a straight line of the wrist (lab 3) |
+| `/check_state_validity` | service | calls | MoveIt: collision check of a direct move, one state at a time |
 | `/scaled_joint_trajectory_controller/follow_joint_trajectory` | action | calls | runs the trajectory |
 | `/toggle_gripper` | service | calls | from the gripper driver |
 | `/controller_manager/switch_controller` | service | calls | once at startup |

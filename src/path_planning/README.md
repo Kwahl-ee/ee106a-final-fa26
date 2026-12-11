@@ -265,14 +265,20 @@ two of a run may be missing.
 | --- | --- | --- | --- |
 | `/camera/camera/color/image_raw` | topic | in | camera images |
 | `/camera/camera/color/camera_info` | topic | in | camera intrinsics, used to size the sweep |
-| `/sweep/image_raw` | topic | out | the camera images, unchanged, from the start of the sweep to the last closer look |
+| `/joint_states` | topic | in | the seed for the IK checks |
+| TF `wrist_3_link` ← `camera_color_optical_frame` | tf | in | where the camera sits on the wrist: aims the sweep and the closer looks, places the guard sphere |
+| `/sweep/image_raw` | topic | out | the camera images, unchanged, from the start of the sweep to the last closer look, and again for the look into the shaker before stirring |
 | `/bartender/events` | topic | out | `std_msgs/String`, one JSON event per message, for `run_logger` ([Run records](#run-records)) |
 | `/find_cups` | action | calls | `cup_interfaces/FindCups`: sent when the sweep is over; the result is the rough position of everything on the table, and the measured height of the table |
-| `/refine_cup` | action | calls | `cup_interfaces/RefineCup`: sent each time the camera has stopped above one rough position; the result is a label (a color, or `shaker`) and the exact position |
-| `/bartender/goto_pose` | action | calls | `bartender_interfaces/GoToPose`: a `PoseStamped` for `wrist_3_link` in `base_link`, done once the arm is within 1 cm |
+| `/refine_cup` | action | calls | `cup_interfaces/RefineCup`: sent each time the camera has stopped above one rough position; the result is a label (a color, `shaker` or `spoon`) and the exact position. With `want: tape`, sent above the shaker before stirring, where the tape on the spoon's base is |
+| `/bartender/goto_pose` | action | calls | `bartender_interfaces/GoToPose`: a `PoseStamped` for `wrist_3_link` in `base_link`, done once the arm is within 1 cm; the result's `message` says why a move failed |
 | `/bartender/open_gripper`, `/bartender/close_gripper` | service | calls | `std_srvs/Trigger` |
-| `/compute_ik`, `/compute_cartesian_path` | service | calls | MoveIt, to check a grasp can be solved before moving |
-| `/apply_planning_scene` | service | calls | MoveIt, once at startup, to add the table as a box |
+| `/compute_ik`, `/compute_cartesian_path` | service | calls | MoveIt, to check a grasp, a tip, the spoon paths and the sweep height can be solved before moving. Nothing is executed through these |
+| `/apply_planning_scene`, `/get_planning_scene` | service | calls | MoveIt, at startup: the table as a box (moved to the measured height after the sweep) and the camera's guard sphere |
+
+`run_logger`, the package's other node, only listens: `/bartender/events`,
+`/vision/debug_image`, `/joint_states` and TF (`base_link` ←
+`wrist_3_link`, `camera_color_optical_frame`).
 
 The actions shared with the vision node are described field by field in the
 [cup_interfaces README](../cup_interfaces/README.md).

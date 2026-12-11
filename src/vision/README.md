@@ -56,12 +56,12 @@ the [cup_interfaces README](../cup_interfaces/README.md).
 
 | Name | Kind | Direction | Contents |
 | --- | --- | --- | --- |
-| `/sweep/image_raw` | topic | in | color images, passed on by the planner |
+| `/sweep/image_raw` | topic | in | color images, passed on by the planner only while it is looking: the sweep, the closer looks, the look for the tape |
 | `/camera/camera/color/camera_info` | topic | in | camera intrinsics |
-| `/camera/camera/aligned_depth_to_color/image_raw` | topic | in | depth, for the table height (and the shaker in `shaker_mode: depth`) |
+| `/camera/camera/aligned_depth_to_color/image_raw` | topic | in | depth, for the table height (RANSAC plane fit), telling the standing spoon from the shaker, and the shaker in `shaker_mode: depth` |
 | TF `base_link` ← `camera_color_optical_frame` | tf | in | where the camera was when each image was taken |
 | `/find_cups` | action | serves | `cup_interfaces/FindCups`: one rough position per bead color and one for the shaker, and the measured table height |
-| `/refine_cup` | action | serves | `cup_interfaces/RefineCup`: label (a color, or `shaker`) and exact position of the thing under the camera |
+| `/refine_cup` | action | serves | `cup_interfaces/RefineCup`: label (a color, `shaker` or `spoon`) and exact position of the thing under the camera; with `want: tape`, where the tape on the spoon's base is |
 | `/vision/clear_detections` | service | serves | `std_srvs/Trigger`: forget the sweep so far, and the table height |
 | `/vision/save_snapshot` | service | serves | `std_srvs/Trigger`: save the next usable image, depth and camera pose to `snapshot_dir` (`/tmp`) as `.npz` |
 | `/vision/debug_image` | topic | out | detections drawn on the image, when `debug_image` is true |
