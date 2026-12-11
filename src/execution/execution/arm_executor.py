@@ -221,8 +221,11 @@ class ArmExecutor(Node):
         # The last joint (wrist_3) turns the tool about its own axis and
         # carries almost nothing: on a direct move it may go this many times
         # as fast, and speed up this many times as hard, as the other joints.
-        # Was 1. The arm lets its wrists turn twice as fast as its big
-        # joints, so 2 with joint_speed_limit 2.4 stays under that
+        # Was 1. It never takes wrist_3 over joint_speed_limit or
+        # joint_accel_limit, though: at 4.8 rad/s the trajectory controller
+        # could not keep the joint on the path and aborted the move ("path
+        # tolerance violated"). So it only speeds up moves that ask for less
+        # than those limits
         self.declare_parameter('wrist_3_pace', 2.0)
         self.wrist_3_pace = float(self.get_parameter('wrist_3_pace').value)
         self.declare_parameter('joint_speed_limit', 2.4)
@@ -430,7 +433,10 @@ class ArmExecutor(Node):
                 'direct move', warn=True)
         top_speed = min(speed, self.joint_speed_limit) if speed > 0.0 else self.max_joint_speed
         top_accel = min(accel, self.joint_accel_limit) if accel > 0.0 else self.max_joint_accel
-        pace = [self.wrist_3_pace if name == 'wrist_3_joint' else 1.0 for name in ARM_JOINTS]
+        # wrist_3's share, held to what the controller has been seen to follow
+        wrist_3 = max(1.0, min(self.wrist_3_pace, self.joint_speed_limit / top_speed,
+                               self.joint_accel_limit / top_accel))
+        pace = [wrist_3 if name == 'wrist_3_joint' else 1.0 for name in ARM_JOINTS]
         return joint_line_trajectory(knots, top_speed, top_accel, pace)
 
     def _facing_ik(self, x, y, z, qx, qy, qz, qw):
