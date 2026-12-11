@@ -273,8 +273,11 @@ STIR_BACK = SHAKER_DIAMETER / 2.0
 # If the tape on the spoon's base was seen (see TAPE_LABEL), the gripper does
 # not sweep across the mouth: it comes straight at the handle from the side
 # of the shaker the spoon leans on, over the lip there. Its middle is then
-# this far above the shaker's top, so the fingers pass over the lip. Was 0.02
-GRAB_ABOVE = 0.035
+# this far above the shaker's top; below 0 is under it, as SHAKER_HEIGHT has
+# it. Was 0.02, then 0.035: 6 cm too high on the robot, the spoon leans in
+# the shaker and its handle ends lower. The shaker is not in MoveIt's scene,
+# so nothing stops the fingers meeting the lip: raise this if they do
+GRAB_ABOVE = -0.025
 # The handle is taken to cross that height this far out from the shaker's
 # middle: it rests on the rim and leans out a little above it
 GRAB_HANDLE_RADIUS = SHAKER_DIAMETER / 2.0
