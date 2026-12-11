@@ -133,7 +133,7 @@ the lab machine: say so when it happens.
 5. **Recipe.** Furthest cup from the robot first, then each time the
    nearest cup left to the last one. Each cup: grip the lip,
    lift, carry to the shaker tipping on the way (one move), tip further to pour,
-   and back. For now every cup is poured out whole (`DUMP_WHOLE_CUP`: tipped
+   and back upright to above where it stood in one move, then lower. For now every cup is poured out whole (`DUMP_WHOLE_CUP`: tipped
    to `DUMP_TILT_DEG`); otherwise the tilt comes from the bead level, the
    cup's inside shape and the beads' angle of repose (`pour_tilt`,
    `BEAD_REPOSE_DEG`), up to the tilt at which the beads roll out along the

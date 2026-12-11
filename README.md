@@ -1169,11 +1169,15 @@ The run works end to end; this is for speed. Not tried on the robot.
 - **A cup is tipped on the way to the shaker,** in one move (`_tip_carry`):
   its lip goes in a straight line from where it was lifted to the pouring
   point while the cup tips from upright to the carry tilt, in step with the
-  way gone. The same back. It was two moves each way (tip, then carry). The
+  way gone. It was two moves (tip, then carry). The way back is one move
+  too, from the pouring tilt: the cup is turned upright while it is carried
+  back to above where it stood, so the tipping back at the shaker is gone
+  and the set-down that follows only lowers it. The
   cup's wall clears the shaker's rim as before: the lip only gets inside
   the rim at the end, tipped all the way by then. The fallback pour (over
-  the shaker and down) is still tipped first. If the executor cannot do the
-  one move: tip, then carry, in stops.
+  the shaker and down) is still tipped first and brought back the way it
+  came. If the executor cannot do one of these moves: tip, carry, tip, in
+  stops.
 - **Stirring twice as fast again:** `MIX_ACCEL` 36 rad/s² (was 9; the
   circles are all bends, so twice the pace takes four times the
   acceleration), and the executor's cap raised to match (`joint_accel_limit`
@@ -1192,6 +1196,25 @@ The run works end to end; this is for speed. Not tried on the robot.
    stop on the pendant) or the shaker is dragged about, lower `MIX_ACCEL`
    (9.0 was the last value that ran).
 5. Then a full recipe.
+
+### 40. Sweep twice as fast (planner)
+
+In the last runs the sweep took 14 s for 58 cm: 4 cm/s at the camera, the
+fastest joint at 0.08 rad/s, nowhere near `SWEEP_JOINT_SPEED` (0.40 rad/s).
+What sets its pace is the acceleration: the executor slows a whole move to
+its sharpest bend. The sweep now asks for 12 rad/s² (`SWEEP_JOINT_ACCEL`;
+the usual is 3), and the pace goes with the square root of that: twice as
+fast, about 7 s. The vision node saw each thing in 15 to 25 sweep images;
+at twice the pace that is 7 to 12, and it needs 3 (`min_observations`).
+8 cm/s is far below what blurs an image or what the vision node refuses
+(`sweep_max_speed` 0.45 m/s). Not tried on the robot.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. `stop_after:=sweep`, twice, with everything on the table: the sweep
+   takes about 7 s, and `/find_cups` reports the same things as before.
+   The run record's `find` event gives how many images each was seen in.
+3. If a thing is missed or mislabeled that was not before, lower
+   `SWEEP_JOINT_ACCEL` (3.0 is the old pace).
 
 ## Open issues
 

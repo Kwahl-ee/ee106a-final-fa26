@@ -384,7 +384,10 @@ not part of that check.
   the table. It is one `direct` move through points 5 cm apart on the line
   (`SWEEP_VIA_STEP`), so it does not stop, with no joint over 0.40 rad/s
   (`SWEEP_JOINT_SPEED`). With the placeholder table that is 0.57 m in about
-  3 s at 0.27 m/s at most, the camera 0.61 m above the table; in a model of
+  3 s at 0.27 m/s at most in a model; on the robot it took 14 s, its pace
+  set by the acceleration, which the sweep now asks more of
+  (`SWEEP_JOINT_ACCEL` 12 rad/s², for about 7 s). The camera is 0.61 m
+  above the table; in a model of
   the arm the wrist stays within 1 mm of the line and the tool level. The
   vision node reads the images as they come. If `arm_executor` cannot run
   it in one move, the planner logs `going in steps` and sends the line as
@@ -418,8 +421,10 @@ not part of that check.
   much less (or more) (`tool_tilt`), and the pouring lip is taken where it
   hangs, `CUP_LIP_DIAMETER` sin 12° (1.9 cm) lower when held across from it
   (`hanging_lip`).
-- Pouring is four moves: carry while tipping, tip, and the same back
-  (`_tip_carry`, `_tip`). From where it was lifted the cup is carried in a
+- Pouring is three moves: carry while tipping, tip to pour, and one move
+  back that turns the cup upright on the way from the pouring tilt to above
+  where it stood (`_tip_carry`, `_tip`); the set-down after it only lowers
+  the cup. From where it was lifted the cup is carried in a
   straight line to the shaker and tipped on the way, in step with the way
   gone, to 60° when it gets there (`CARRY_TILT_DEG`, which leaves it 30°
   above lying flat), about the point of its lip nearest the shaker. (It
