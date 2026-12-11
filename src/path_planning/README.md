@@ -16,7 +16,7 @@ moving and the vision node does the looking. A run goes:
 5. **Recipe.** Each cup in the recipe is picked up by its lip, tipped, carried
    to the shaker, tipped further to pour and put back.
 6. **Mix.** The camera looks into the shaker for the tape on the spoon's
-   base, the gripper takes the spoon's handle from the side it leans on (or
+   base, the gripper goes straight forward to the handle where the tape puts it (or
    sweeps across the mouth for it) and stirs.
 
 Camera images are passed to the vision node all through steps 1 to 3.
@@ -533,16 +533,16 @@ not part of that check.
   blue tape on the spoon's base (`Refine` with `want='tape'`). The direction
   from the shaker's middle to the tape is the side the spoon leans on
   (`spoon_side`; the log says `The spoon leans on the shaker's rim N degrees
-  round from +x`). The level gripper, camera on top, then comes straight at
-  the handle where it rests on the rim (`GRAB_HANDLE_RADIUS` out from the
-  middle), from that side, its middle 2.5 cm under the shaker's top as
+  round from +x`). That puts the handle roughly: on the rim on that side
+  (`GRAB_HANDLE_RADIUS` out from the middle). The level gripper, camera on
+  top and pointing straight out from the robot, then goes forward to it, its middle 2.5 cm under the shaker's top as
   the planner has it (`GRAB_ABOVE` -0.025; 3.5 cm above was 6 cm too high
   on the robot). The shaker is not in MoveIt's scene: watch the fingers at
   the lip. It stops with the
   fingertips 2 cm past the handle (`STIR_PAST`), closes, carries the handle
   to the middle and stirs as below (`grab_at`). If MoveIt cannot solve
-  coming from that side it is turned 30° at a time about the handle, up to
-  coming from the opposite side (`GRAB_HEADINGS_DEG`). If the tape is not
+  that it is turned 30, 60 or 90° either way about the handle
+  (`SPOON_HEADINGS_DEG`). If the tape is not
   seen, is within 1.5 cm of the middle (`TAPE_MIN_OFFSET`), the camera
   cannot get above the shaker, or no heading can be solved, the mouth is
   swept as follows.
