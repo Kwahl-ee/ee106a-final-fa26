@@ -42,7 +42,7 @@ mixes. Team: Elise, Nathan, Kevin, Jonathan.
 | Branch | What it is |
 | --- | --- |
 | `swirl-pour-model` | Current work. Mixing = pick the shaker up and swirl it. Has the metal shaker mode and the lid placement |
-| `stir-pour-model` | Same up to the lid work, but mixing = stir with a spoon: picked off the table, flipped bowl down high up, dropped in the shaker, then caught and stirred. Or caught in the shaker if it is not on the table |
+| `stir-pour-model` | Same up to the lid work, but mixing = stir with a spoon: picked off the table, flipped bowl down high up and dropped in the shaker before the pours, then caught and stirred after them. Or caught in the shaker if it is not on the table |
 | `vision-pour-mix` | Rewound to the state of 2026-12-09 14:40. Older code |
 | `main`, `Kevin-Planning-Node`, `Elise` | Teammates' and merged work. Read with `git show`, do not check out over local work |
 
@@ -127,7 +127,10 @@ the lab machine: say so when it happens.
 3. **Refine.** A closer look from above each place, left to right.
    `/refine_cup` returns the label, the exact position and, for a cup, how
    deep the beads stand (`bead_height`).
-4. **Recipe.** Furthest cup from the robot first, then each time the
+4. **Spoon.** If the spoon stands on the table it is put in the shaker first
+   (`SpoonDrop`). If no way of doing that works, it stays there, the cups
+   are poured and the stir is left out.
+5. **Recipe.** Furthest cup from the robot first, then each time the
    nearest cup left to the last one. Each cup: grip the lip,
    lift, tip, carry tipped to the shaker in one move, tip further to pour,
    and back. For now every cup is poured out whole (`DUMP_WHOLE_CUP`: tipped
@@ -138,10 +141,10 @@ the lab machine: say so when it happens.
    or one of its moves fails, the cup is set back down and poured from the
    shaker's +x side instead (`FALLBACK_POUR_SIDE`), where the arm reaches
    most easily, rather than ending the run.
-5. **Mix.** Swirl the shaker (or stir with the spoon on `stir-pour-model`).
+6. **Mix.** Swirl the shaker (or stir with the spoon on `stir-pour-model`).
    The camera is a sphere 20 cm across (`CAMERA_GUARD_RADIUS` 0.10) for
    collision checks: keep it clear of the table and the shaker.
-6. **Lid.** If vision reported a `lid` (`shaker_mode: metal`), put it on the
+7. **Lid.** If vision reported a `lid` (`shaker_mode: metal`), put it on the
    shaker.
 
 ### Moves
@@ -153,7 +156,15 @@ the lab machine: say so when it happens.
   them without stopping, and fails without moving if it cannot; the planner
   then runs the `Move`'s `fallback` jobs.
 - A non-direct move is a Cartesian straight line if 25 cm or less, else an
-  RRTConnect plan, which may wander and tilt the tool.
+  RRTConnect plan, which may wander and tilt the tool. With `exact=True` a
+  direct move that cannot be direct, or a line that cannot be followed
+  whole, fails without moving instead.
+- On `stir-pour-model` the planner does no IK. A step with several ways
+  (cup lips, spoon headings and tilts, stir headings, sweep heights) is a
+  `chain()` of ways: the moves before the gripper closes are exact, and a
+  refusal backs out and runs a `Next` job that starts the next way. The
+  executor's reason for a failure is in `GoToPose.Result.message` and the
+  `move_failed` event.
 - A UR tool pointing straight down stays straight down along any joint-space
   line between two tool-down poses on the same IK branch. That is why direct
   moves are safe for a level camera.
