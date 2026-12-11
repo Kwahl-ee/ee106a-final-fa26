@@ -505,8 +505,8 @@ the cup's shape.
 - **So every cup is poured out whole for now** (`DUMP_WHOLE_CUP`): with
   these angles a tilt cannot measure out part of a cup, as nothing comes
   out until the wall slides and then all of it does. Each cup is tipped to
-  95 degrees (`DUMP_TILT_DEG`), as little as empties it (the wall below
-  the lip then slopes 14 degrees down to it), and held 4 s
+  105 degrees (`DUMP_TILT_DEG`; 95 was not deep enough on the robot; the
+  wall below the lip then slopes 24 degrees down to it), and held 4 s
   (`DUMP_HOLD_SEC`). A recipe
   amount above 0 now only says which cups to pour.
 - **Grasp height.** With the 12 cm `CUP_HEIGHT` the fingers stopped 2 to 3
@@ -517,7 +517,7 @@ Not tried on the robot.
 
 1. `colcon build --packages-select path_planning && source install/setup.bash`
 2. A run: the fingers close about 1 cm under each lip, and the log says
-   `Pouring all of red: ... 95 degrees for 4.0 s`.
+   `Pouring all of red: ... 105 degrees for 4.0 s`.
 3. The cup should empty into the shaker. If beads are left, raise
    `DUMP_HOLD_SEC`; if the arm cannot tip that far, lower `DUMP_TILT_DEG`.
 
@@ -765,9 +765,10 @@ The tape's color is H 75-117, S 255, V 138 and up (`DEFAULT_TAPE_RANGE` in
 `tape_height` (0.21, a guess), `tape_min_area` and `tape_search_radius` are
 in `vision_params.yaml`. `GRAB_HANDLE_RADIUS` is a guess.
 
-Picking the spoon off the table, the gripper now stops with its fingertips
-at the stem (`SPOON_PAST` 0, was 2 cm past it): on the robot it went too far
-and the tips of the fingers did not catch the stem.
+Picking the spoon off the table, the gripper now stops 2 cm short of where
+`GRIPPER_LENGTH` puts the fingertips at the stem (`SPOON_PAST` -0.02; was 2 cm
+past it, then 0): on the robot it went too far both times and the tips of
+the fingers did not catch the stem.
 
 1. `colcon build && source install/setup.bash` (the `RefineCup` action has a
    new field: `cup_interfaces` must be rebuilt).
@@ -783,7 +784,7 @@ and the tips of the fingers did not catch the stem.
 5. The fingers miss the handle: too far out or in, change
    `GRAB_HANDLE_RADIUS`; they catch the lip, raise `GRAB_ABOVE`.
 6. Picking the spoon off the table: the stem should sit in the tips of the
-   fingers when they close. Still too deep: make `SPOON_PAST` negative a
+   fingers when they close. Still too deep: lower `SPOON_PAST` a
    centimeter at a time; the tips stop short of it: raise it.
 
 ## Open issues

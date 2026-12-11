@@ -435,8 +435,8 @@ not part of that check.
   cannot go on as planned`, and the run record has a `pour_recover` event.
   Only if no pour at all can be planned is the color left out.
 - **For now every cup is poured out whole** (`DUMP_WHOLE_CUP`): tipped to
-  95° (`DUMP_TILT_DEG`, as little as empties it: the wall below the lip
-  then slopes 14° down to it) and held 4 s (`DUMP_HOLD_SEC`), whatever the
+  105° (`DUMP_TILT_DEG`; 95° was not deep enough on the robot: the wall
+  below the lip then slopes 24° down to it) and held 4 s (`DUMP_HOLD_SEC`), whatever the
   recipe's amount; the log says `Pouring all of red`. With the measured
   angles of repose the model below cannot measure out part of a cup: past
   a cup tilt of about 82° the wall below the pouring lip slopes down to it
