@@ -269,6 +269,22 @@ STIR_PAST = 0.02
 # After closing, the handle is taken to be in the fingertips, at the far rim,
 # and is pulled back this far to the middle of the shaker
 STIR_BACK = SHAKER_DIAMETER / 2.0
+# If the tape on the spoon's base was seen (see TAPE_LABEL), the gripper does
+# not sweep across the mouth: it comes straight at the handle from the side
+# of the shaker the spoon leans on, over the lip there. Its middle is then
+# this far above the shaker's top, so the fingers pass over the lip. Was 0.02
+GRAB_ABOVE = 0.035
+# The handle is taken to cross that height this far out from the shaker's
+# middle: it rests on the rim and leans out a little above it
+GRAB_HANDLE_RADIUS = SHAKER_DIAMETER / 2.0
+# The gripper comes at the handle from the spoon's side if the arm can, else
+# turned this many degrees from that, tried in this order (180 is from the
+# opposite side, across the mouth, stopping at the handle)
+GRAB_HEADINGS_DEG = (0.0, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0, 120.0, -120.0, 150.0,
+                     -150.0, 180.0)
+# Tape seen closer than this to the shaker's middle does not say which side
+# the spoon leans on: the mouth is swept as without it
+TAPE_MIN_OFFSET = 0.015
 STIR_ENTRY = 0.10         # the gripper is laid level this far above where the sweep starts
 STIR_LIFT = 0.10          # and goes straight up this far after letting the spoon go
 # How hard the stirring goes: the most any joint does, in rad/s and rad/s^2.
@@ -300,7 +316,11 @@ SPOON_GRIP_HEIGHT = 0.15
 SPOON_GRIP_STEP = 0.01
 SPOON_GRIP_MAX_HEIGHT = 0.16
 SPOON_SHORT = 0.03        # the level gripper comes in with its fingertips this far short of it
-SPOON_PAST = 0.02         # and closes once they are this far past it
+# It closes once the fingertips (GRIPPER_LENGTH from the wrist) are this far
+# past the stem. 0 puts the stem in the tips of the fingers. Was 0.02: on the
+# robot the gripper went too far and the tips did not catch the stem. Below 0
+# stops shorter still
+SPOON_PAST = 0.0
 SPOON_ENTRY = 0.10        # it is laid level this far above where it comes in
 # The level gripper comes at the spoon's stem, and at the shaker to stir,
 # pointing straight out from the robot if it can, else turned this many
@@ -360,6 +380,9 @@ CLOSE_GRIPPER_SERVICE = '/bartender/close_gripper'
 
 # What the vision node calls the shaker. Any other label is a cup color.
 SHAKER_LABEL = 'shaker'
+# The blue tape on the base of the spoon, on top once it stands in the
+# shaker: asked for from the vision node (RefineCup's `want`) before stirring
+TAPE_LABEL = 'tape'
 
 
 # ---------------------------------------------------------------------------
@@ -416,6 +439,7 @@ class Refine:
     x: float
     y: float
     label: str = ''  # what the sweep took it for: a bead color or the shaker
+    want: str = ''   # TAPE_LABEL: look only for the tape on the spoon in the shaker
 
 
 @dataclass
@@ -489,7 +513,14 @@ class SpoonDrop:
 
 @dataclass
 class Mix:
-    """Stir the shaker. Expands into the jobs that catch the spoon in it and stir with it."""
+    """Stir the shaker. Expands into the jobs that catch the spoon in it and stir with it.
+
+    First into a look at the shaker from above for the tape on the spoon's
+    base, which says which side the spoon leans on, and a second Mix with
+    looked True.
+    """
+
+    looked: bool = False
 
 
 class NoPath(Exception):
@@ -898,6 +929,9 @@ class Planner(Node):
         self.shaker = None  # Point
         self.spoon = None   # Point: the top of the spoon standing on the table, if it is there
         self.spoon_on_table = False  # True once putting it in the shaker could not be planned
+        # Which side of the shaker the spoon in it leans on, from the tape on
+        # its base: radians in base_link from the shaker's middle. None if not seen
+        self.spoon_side = None
         self.backups = {}   # label -> [(x, y)]: other places the sweep took for it, best first
 
         # Worked out from the camera's intrinsics and its mount, once both are known
@@ -1330,11 +1364,33 @@ class Planner(Node):
     def plan_mix(self):
         """Return the jobs that catch the spoon in the shaker and stir with it.
 
-        Pointing straight out from the robot if MoveIt can solve that, else
+        If the tape said which side the spoon leans on (spoon_side), straight
+        at the handle from that side, else turned by each of
+        GRAB_HEADINGS_DEG (see grab_at). Without it, or if none of those can
+        be solved, sweeping across the mouth: pointing straight out from the
+        robot if MoveIt can solve that, else
         turned by each of SPOON_HEADINGS_DEG in turn (see stir_at): the only
         rule is that the camera is on top. Raises NoPath, with the reason for
         pointing straight out, if no heading works. Nothing moves in here.
         """
+        if self.spoon_side is not None:
+            # the tape said which side the spoon leans on: go straight at the handle
+            for turn in GRAB_HEADINGS_DEG:
+                try:
+                    jobs = self.grab_at(math.radians(turn))
+                except NoPath as error:
+                    self._event('no_path', what='the grab of the spoon\'s handle turned '
+                                f'{turn:+.0f} degrees', why=str(error))
+                    continue
+                self.get_logger().info(
+                    'Taking the spoon\'s handle over the lip, the gripper coming from '
+                    + ('the side it leans on' if not turn else
+                       f'{turn:+.0f} degrees round from the side it leans on, where MoveIt '
+                       'could not'))
+                return jobs
+            self.get_logger().warn(
+                'No way of coming straight at the spoon\'s handle can be solved: sweeping '
+                'across the whole mouth for it')
         first, errors = None, []
         for turn in SPOON_HEADINGS_DEG:
             try:
@@ -1352,6 +1408,73 @@ class Planner(Node):
             return jobs
         self.get_logger().warn(f'No heading works for the stirring ({"; ".join(errors)})')
         raise NoPath(f'{first}, at every heading')
+
+    def grab_at(self, turn=0.0):
+        """Return the jobs that take the spoon's handle where it leans on the rim, and stir.
+
+        For when the tape on the spoon's base said which side of the shaker
+        it leans on (spoon_side). The handle is taken to be
+        GRAB_HANDLE_RADIUS out from the shaker's middle on that side. The
+        gripper lies level, camera on top, its middle GRAB_ABOVE over the
+        shaker's top, and comes along its own axis from outside the shaker on
+        the spoon's side toward its middle, turned by `turn` (rad,
+        counterclockwise seen from above) about the handle. Open, it stops
+        with the fingertips STIR_PAST past the handle, closes, carries the
+        handle to the middle of the shaker and stirs as stir_at does.
+
+        Raises NoPath if MoveIt cannot solve the moves. Nothing moves in here.
+        """
+        shaker = self.shaker
+        side = self.spoon_side
+        handle = (shaker.x + GRAB_HANDLE_RADIUS * math.cos(side),
+                  shaker.y + GRAB_HANDLE_RADIUS * math.sin(side))
+        out = side + math.pi + turn  # the way the gripper points: in from the spoon's side
+        dx, dy = math.cos(out), math.sin(out)
+        quat = level_quat(out, self.camera_mount[1])
+        shaker_top = self.table_z + SHAKER_HEIGHT
+        # as in stir_at: the camera's guard sphere must clear the shaker's top
+        z = max(shaker_top + GRAB_ABOVE,
+                shaker_top + CAMERA_GUARD_RADIUS - self.camera_offset(quat)[2])
+        if z > self.table_z + SPOON_LENGTH - STIR_PAST:
+            raise NoPath(f'The spoon ({SPOON_LENGTH:.2f} m, SPOON_LENGTH) does not stand high '
+                         'enough out of the shaker to be caught with the camera clear of it')
+
+        def wrist(tips):
+            """Return where wrist_3_link is with the fingertips `tips` past the handle."""
+            along = tips - GRIPPER_LENGTH
+            return (handle[0] + along * dx, handle[1] + along * dy, z)
+
+        near = wrist(-STIR_SHORT)  # fingertips just short of the handle
+        hold = wrist(STIR_PAST)    # the handle between the fingers
+        # the handle carried from the rim to the middle of the shaker
+        middle = (hold[0] + shaker.x - handle[0], hold[1] + shaker.y - handle[1], z)
+        entry = (near[0], near[1], z + STIR_ENTRY)
+        done = (middle[0], middle[1], z + STIR_LIFT)
+
+        circle = []
+        for i in range(MIX_TURNS * MIX_POINTS_PER_TURN + 1):
+            angle = out + 2.0 * math.pi * i / MIX_POINTS_PER_TURN
+            circle.append((middle[0] + MIX_RADIUS * math.cos(angle),
+                           middle[1] + MIX_RADIUS * math.sin(angle), z))
+
+        self._check_path(entry, [near, hold, middle, *circle, middle, done], quat,
+                         'Cannot lay the gripper level beside the spoon\'s handle',
+                         'the path to the handle and round', facing=True)
+
+        return [
+            Grip(open=True),
+            Move(*entry, 'beside the spoon\'s handle with the gripper level', quat=quat,
+                 direct=True),
+            Move(*near, 'level with the spoon\'s handle', quat=quat),
+            Move(*hold, 'fingers round the spoon\'s handle over the lip', quat=quat),
+            Grip(open=False),
+            Move(*middle, 'bring the spoon to the middle of the shaker', quat=quat),
+            # as in stir_at: one move round the circles; if it cannot be done, let go
+            Move(*middle, 'stir with the spoon', quat=quat, optional=True, direct=True,
+                 speed=MIX_SPEED, accel=MIX_ACCEL, via=tuple(circle)),
+            Grip(open=True),
+            Move(*done, 'let go of the spoon', quat=quat),
+        ]
 
     def stir_at(self, turn=0.0):
         """Return the jobs that catch the spoon in the shaker and stir, the gripper turned `turn`.
@@ -1382,7 +1505,7 @@ class Planner(Node):
                 f'Catching the spoon {(clear_z - shaker_top) * 100:.0f} cm above the shaker, '
                 f'not {STIR_ABOVE * 100:.0f} cm, so the camera clears it')
             z = clear_z
-        if z > self.table_z + SPOON_LENGTH - SPOON_PAST:
+        if z > self.table_z + SPOON_LENGTH - STIR_PAST:
             raise NoPath(f'The spoon ({SPOON_LENGTH:.2f} m, SPOON_LENGTH) does not stand high '
                          'enough out of the shaker to be caught with the camera clear of it')
         radius = SHAKER_DIAMETER / 2.0
@@ -1678,7 +1801,7 @@ class Planner(Node):
         elif isinstance(job, SpoonDrop):
             self._spoon_drop()
         elif isinstance(job, Mix):
-            self._mix()
+            self._mix(job)
         else:
             self._give_up(f'Do not know how to do {job}')
 
@@ -1847,6 +1970,7 @@ class Planner(Node):
         # the arm has just stopped with the camera straight above this place
         goal = RefineCup.Goal()
         goal.rough.x, goal.rough.y = float(job.x), float(job.y)
+        goal.want = job.want
 
         self.current = job
         self._send_goal(
@@ -1858,6 +1982,9 @@ class Planner(Node):
         self._event('refined', rough=(job.x, job.y), expected=job.label, found=result.found,
                     label=result.label, position=(p.x, p.y, p.z),
                     bead_height=getattr(result, 'bead_height', math.nan))
+        if job.want == TAPE_LABEL:
+            self._on_tape(job, result)
+            return
         if not result.found:
             self.get_logger().warn(f'Nothing at ({job.x:.2f}, {job.y:.2f}) on the closer look')
         elif job.label == SPOON_LABEL and result.label == SHAKER_LABEL and self.spoon is None:
@@ -1906,6 +2033,26 @@ class Planner(Node):
                 f'{result.label} cup at ({p.x:.3f}, {p.y:.3f}), {beads}')
         # if what the sweep saw here was not here after all, look where else it might be
         self._try_backup(job.label)
+        self._finish_current()
+
+    def _on_tape(self, job, result):
+        """Keep which side of the shaker the spoon leans on, from where its tape was seen."""
+        p = result.position
+        offset = math.hypot(p.x - job.x, p.y - job.y) if result.found else 0.0
+        if not result.found:
+            self.get_logger().warn(
+                'The tape on the spoon was not seen in the shaker: sweeping across the whole '
+                'mouth for the handle')
+        elif offset < TAPE_MIN_OFFSET:
+            self.get_logger().warn(
+                f'The tape on the spoon is {offset * 100:.1f} cm from the middle of the shaker, '
+                'too close to tell which side it leans on (TAPE_MIN_OFFSET): sweeping across '
+                'the whole mouth')
+        else:
+            self.spoon_side = math.atan2(p.y - job.y, p.x - job.x)
+            self.get_logger().info(
+                f'The spoon leans on the shaker\'s rim {math.degrees(self.spoon_side):.0f} '
+                f'degrees round from +x (tape {offset * 100:.1f} cm from the middle)')
         self._finish_current()
 
     # ---- StartRecipe -------------------------------------------------------
@@ -2146,7 +2293,7 @@ class Planner(Node):
         self.job_queue = jobs + self.job_queue
         self.execute_jobs()
 
-    def _mix(self):
+    def _mix(self, job):
         if self.spoon_on_table:
             self._event('no_path', what='the mixing', why='the spoon is still on the table',
                         then='leaving it out')
@@ -2154,6 +2301,19 @@ class Planner(Node):
                                     'in the shaker')
             self.execute_jobs()
             return
+        if not job.looked:
+            # Look straight down at the shaker with the camera on again: the
+            # tape on the spoon's base says which side the spoon leans on. If
+            # the camera cannot get there the look is skipped
+            shaker = self.shaker
+            self.get_logger().info('Looking into the shaker for the tape on the spoon')
+            self.streaming = True
+            look = self._closer_look(shaker.x, shaker.y, 'spoon in the shaker')
+            look[-1].label, look[-1].want = TAPE_LABEL, TAPE_LABEL
+            self.job_queue = look + [Mix(looked=True)] + self.job_queue
+            self.execute_jobs()
+            return
+        self.streaming = False
         try:
             jobs = self.plan_mix()
         except NoPath as error:

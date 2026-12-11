@@ -49,6 +49,13 @@ SPOON_LABEL = 'spoon'  # the spoon standing on the table on its disc, bowl up ('
 THINGS_LABEL = 'things'
 DEFAULT_THINGS_RANGE = {'h': [[0, 31]], 'invert': True}
 
+# The blue painter's tape on the base of the spoon (a small circle, on top
+# once the spoon stands bowl down in the shaker). From an hsv_tuner run on
+# the RealSense. Only looked for when the planner asks for it (/refine_cup
+# with want "tape"); override it with a 'tape' entry in the hsv_ranges_file.
+TAPE_LABEL = 'tape'
+DEFAULT_TAPE_RANGE = {'h': [[75, 117]], 's_min': 255, 'v_min': 138}
+
 # The light blue of a cup, inside and out. A thing with no beads that is
 # mostly this color is an empty cup, not the shaker. From phone photos (H
 # 103-106 inside, 92-117 outside): check it with hsv_tuner on the RealSense,
@@ -93,6 +100,21 @@ def largest_whole_blob(mask, min_area):
         if best is None or area > best[2]:
             best = (float(centroids[i][0]), float(centroids[i][1]), int(area))
     return best
+
+
+def tape_blobs(bgr, rng, min_area):
+    """Return [(u, v, area)] of the patches of tape color in the image, biggest first.
+
+    Gaps up to a few pixels are closed first: the tape's color is only just
+    inside the range, so its patch is speckled. Patches under `min_area`
+    pixels are left out.
+    """
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    mask = cv2.morphologyEx(raw_mask(hsv, rng), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    count, _, stats, centroids = cv2.connectedComponentsWithStats(mask)
+    blobs = [(float(centroids[i][0]), float(centroids[i][1]), int(stats[i][4]))
+             for i in range(1, count) if stats[i][4] >= min_area]  # label 0 is the background
+    return sorted(blobs, key=lambda blob: -blob[2])
 
 
 def busy_mask(value, window, threshold):
@@ -802,7 +824,7 @@ class Detector:
 
         found = []
         for label, rng in self.ranges.items():
-            if label in (SHAKER_LABEL, THINGS_LABEL, CUP_RANGE_LABEL):
+            if label in (SHAKER_LABEL, THINGS_LABEL, CUP_RANGE_LABEL, TAPE_LABEL):
                 continue
             disc = bead_disc(
                 raw_mask(hsv, rng), self.bead_close_px, self.bead_open_px, self.min_blob_area,

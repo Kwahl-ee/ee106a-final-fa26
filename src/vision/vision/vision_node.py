@@ -62,8 +62,9 @@ from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from vision.detection import (DEFAULT_RANGES, SHAKER_LABEL, SPOON_LABEL, Detector, cluster,
-                              table_plane)
+from vision.detection import (DEFAULT_RANGES, DEFAULT_TAPE_RANGE, SHAKER_LABEL, SPOON_LABEL,
+                              TAPE_LABEL, Detector, cluster, pixel_to_plane, table_plane,
+                              tape_blobs)
 
 BASE_FRAME = 'base_link'
 SWEEP_IMAGE_TOPIC = '/sweep/image_raw'
@@ -393,6 +394,16 @@ class VisionNode(Node):
         self.refine_timeout = float(self.declare_parameter('refine_timeout_sec', 5.0).value)
         self.search_radius = float(self.declare_parameter('search_radius', 0.08).value)
 
+        # /refine_cup with want "tape": the blue tape on the base of the spoon
+        # standing bowl down in the shaker. tape_height is from the table up
+        # to it (the spoon leans, so a little under its length), only used to
+        # place it: which side of the shaker it is on does not depend on it
+        # when the camera is straight above the shaker. MEASURE
+        self.tape_height = float(self.declare_parameter('tape_height', 0.21).value)
+        self.tape_min_area = int(self.declare_parameter('tape_min_area', 40).value)  # pixels
+        # tape further than this from the shaker's middle is something else
+        self.tape_search_radius = float(self.declare_parameter('tape_search_radius', 0.12).value)
+
         ranges = dict(DEFAULT_RANGES)
         if ranges_file:
             with open(ranges_file, encoding='utf-8') as f:
@@ -403,6 +414,7 @@ class VisionNode(Node):
             self.get_logger().error(
                 f'shaker_mode must be leftover, depth or hsv, not {shaker_mode}')
 
+        self.tape_range = ranges.get(TAPE_LABEL, DEFAULT_TAPE_RANGE)
         self.detector = Detector(ranges, table_box=table_box, **settings)
 
         self.bridge = CvBridge()
@@ -410,6 +422,8 @@ class VisionNode(Node):
         # (x, y, label, camera_x, camera_y) from every usable image since the last find
         self.sweep = []
         self.refining = None       # while a RefineCup goal runs: the same, since it started
+        self.refine_want = ''      # what that goal asked for: '' or TAPE_LABEL
+        self.refine_rough = (0.0, 0.0)  # and the place it is about
         self.refine_images = 0     # usable images since the RefineCup goal started
         self.refine_since = None   # rclpy Time the RefineCup goal started
         self.intrinsics = None     # (fx, fy, cx, cy, width, height)
@@ -523,9 +537,13 @@ class VisionNode(Node):
             self.measure_table(depth, pose)  # before detect, which casts onto the table
         # with where the camera was, to count the positions a thing was seen from
         camera_x, camera_y = float(pose[0][0]), float(pose[0][1])
-        found = [(x, y, label, camera_x, camera_y, bead_height)
-                 for label, x, y, _, bead_height, *_ in
-                 self.detector.detect(bgr, self.intrinsics, pose, debug, depth=depth)]
+        if closer_look and self.refine_want == TAPE_LABEL:
+            found = self.find_tape(bgr, pose, debug)
+            found = [(x, y, TAPE_LABEL, camera_x, camera_y, math.nan) for x, y in found]
+        else:
+            found = [(x, y, label, camera_x, camera_y, bead_height)
+                     for label, x, y, _, bead_height, *_ in
+                     self.detector.detect(bgr, self.intrinsics, pose, debug, depth=depth)]
         if self.want_snapshot:
             self.want_snapshot = False
             self.save_snapshot(bgr, depth, pose, found)
@@ -552,6 +570,28 @@ class VisionNode(Node):
         if debug is not None:
             self.debug_pub.publish(
                 bgr_to_msg(cv2.resize(debug, None, fx=0.5, fy=0.5), msg.header))
+
+    def find_tape(self, bgr, pose, debug=None):
+        """Return [(x, y)] of the spoon's tape in this image: one place, or none.
+
+        The biggest patch of tape color within tape_search_radius of the
+        place the planner asked about, cast onto the height the tape is at.
+        """
+        height, width = bgr.shape[:2]
+        plane_z = self.detector.table_z + self.tape_height
+        for u, v, area in tape_blobs(bgr, self.tape_range, self.tape_min_area):
+            point = pixel_to_plane(u, v, self.intrinsics, width, height, plane_z, pose)
+            if point is None or math.hypot(point[0] - self.refine_rough[0],
+                                           point[1] - self.refine_rough[1]) \
+                    > self.tape_search_radius:
+                continue
+            if debug is not None:
+                cv2.circle(debug, (int(u), int(v)), int(math.sqrt(area / math.pi)) + 6,
+                           (255, 0, 255), 3)
+                cv2.putText(debug, TAPE_LABEL, (int(u) + 10, int(v) - 10),
+                            cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 0, 255), 2)
+            return [(float(point[0]), float(point[1]))]
+        return []
 
     def measure_table(self, depth, pose):
         """Take the table's height from one depth image and use the middle one so far."""
@@ -691,8 +731,10 @@ class VisionNode(Node):
 
     def refine_callback(self, goal_handle):
         rough = (goal_handle.request.rough.x, goal_handle.request.rough.y)
+        want = goal_handle.request.want
         start = time.monotonic()
         with self.lock:
+            self.refine_want, self.refine_rough = want, rough
             self.refining = []
             self.refine_images = 0
             self.refine_since = self.get_clock().now()
@@ -712,7 +754,10 @@ class VisionNode(Node):
         finally:
             with self.lock:
                 detections, self.refining = self.refining, None
+                images = self.refine_images
 
+        if want == TAPE_LABEL:
+            return self.tape_answer(goal_handle, rough, detections, images)
         found, label, (x, y, z), bead_height = refine_answer(
             detections, rough, self.search_radius, self.cluster_radius, self.detector,
             self.spoon_min_seen, self.shaker_min_share)
@@ -732,6 +777,36 @@ class VisionNode(Node):
         self.event('refine', rough=rough, found=found, label=label, position=(x, y, z),
                    bead_height=bead_height, detections=len(detections))
         goal_handle.succeed()  # always end with a result, the planner has no timeout
+        return result
+
+    def tape_answer(self, goal_handle, rough, detections, images):
+        """End a RefineCup goal that asked for the spoon's tape. Returns its result.
+
+        Found if the tape was seen in at least half of the images looked at;
+        its place is the median over them.
+        """
+        result = RefineCup.Result()
+        result.label = TAPE_LABEL
+        result.bead_height = math.nan
+        result.found = bool(detections) and 2 * len(detections) >= images
+        if result.found:
+            x = float(np.median([d[0] for d in detections]))
+            y = float(np.median([d[1] for d in detections]))
+            result.position = Point(x=x, y=y, z=self.detector.table_z + self.tape_height)
+            self.get_logger().info(
+                f'Tape on the spoon at ({x:.3f}, {y:.3f}), '
+                f'{math.hypot(x - rough[0], y - rough[1]) * 100:.1f} cm from the middle of the '
+                f'shaker, in {len(detections)} of {images} images')
+        else:
+            self.get_logger().warn(
+                f'No tape on the spoon seen near ({rough[0]:.3f}, {rough[1]:.3f}) (in '
+                f'{len(detections)} of {images} images). If it is there, check the tape range '
+                'with hsv_tuner and tape_min_area')
+        p = result.position
+        self.event('refine', rough=rough, found=result.found, label=TAPE_LABEL,
+                   position=(p.x, p.y, p.z), bead_height=math.nan, detections=len(detections),
+                   images=images)
+        goal_handle.succeed()
         return result
 
     def event(self, kind, **fields):

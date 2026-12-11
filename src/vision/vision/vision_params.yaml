@@ -154,4 +154,12 @@ vision:
     refine_timeout_sec: 5.0      # but answer by then whatever happens
     search_radius: 0.08          # only things this close to the rough position count
 
+    # /refine_cup with want "tape", before the stirring: the blue painter's
+    # tape on the base of the spoon standing bowl down in the shaker, seen
+    # from straight above the shaker. Its color is the 'tape' range (H 75-117,
+    # S 255, V 138 and up, from hsv_tuner; override it in the hsv_ranges_file).
+    tape_height: 0.21            # table to the tape, the spoon leaning in the shaker. MEASURE
+    tape_min_area: 40            # pixels: a smaller patch of that color is not the tape
+    tape_search_radius: 0.12     # tape further than this from the shaker's middle is not it
+
     debug_image: false           # true: publish /vision/debug_image
