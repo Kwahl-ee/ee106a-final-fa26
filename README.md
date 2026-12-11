@@ -1048,17 +1048,19 @@ run ended. Not tried on the robot.
 The spoon leans outward in the shaker, about 17° from upright. With the
 tape seen, the ways of taking its handle are now, in order:
 
-1. Level, going forward to the handle, pointing straight out from the robot.
-2. From the inside of the shaker outward: pointing the way the spoon leans
+1. From the inside of the shaker outward: pointing the way the spoon leans
    (from the shaker's middle to the handle) and 17° down from level
    (`GRAB_TILT_DEG`), so the gripper is square to the leaning handle. Then
    the same turned 30° either way (`GRAB_TILT_HEADINGS_DEG`). The wrist is
    over the shaker's mouth, 4 cm higher than the fingertips.
-3. Level again, turned 30, 60 or 90° either way from pointing straight out.
+2. Level, going forward to the handle, pointing straight out from the
+   robot, then turned 30, 60 or 90° either way from that.
+
+(At first the level grasp pointing straight out came before these.)
 
 Without the tape the mouth is swept with the gripper level, as before. (A
 first version tried 17° down at every heading; that is gone.) If the spoon
-leans toward the robot, way 2 points the gripper back at the robot and
+leans toward the robot, way 1 points the gripper back at the robot and
 MoveIt will most likely refuse it. Not tried on the robot, and not checked
 against MoveIt here.
 

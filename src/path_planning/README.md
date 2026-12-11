@@ -554,13 +554,13 @@ not part of that check.
   seen, is within 1.5 cm of the middle (`TAPE_MIN_OFFSET`), the camera
   cannot get above the shaker, or no heading can be solved, the mouth is
   swept as follows.
-- With the tape seen, the handle is taken level going forward (pointing
-  straight out from the robot) if MoveIt can solve that; else from the
-  inside of the shaker outward, pointing the way the spoon leans and 17°
-  down from level (`GRAB_TILT_DEG`: the spoon leans about that much, so
-  the gripper is square to its handle), straight along the lean and turned
-  30° either way (`GRAB_TILT_HEADINGS_DEG`), the wrist over the shaker's
-  mouth; else level at the other headings. Without the tape the sweep is
+- With the tape seen, the handle is taken first from the inside of the
+  shaker outward, pointing the way the spoon leans and 17° down from level
+  (`GRAB_TILT_DEG`: the spoon leans about that much, so the gripper is
+  square to its handle), straight along the lean and turned 30° either way
+  (`GRAB_TILT_HEADINGS_DEG`), the wrist over the shaker's mouth. If MoveIt
+  cannot solve any of those: level, going forward, pointing straight out
+  from the robot and then turned 30, 60 or 90° either way. Without the tape the sweep is
   level.
 - Mixing without the tape: a spoon stands in the shaker, leaning on the rim
   somewhere. The
