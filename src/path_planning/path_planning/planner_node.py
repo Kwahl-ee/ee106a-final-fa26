@@ -304,7 +304,7 @@ GRAB_ABOVE = -0.01
 # It closes once the fingertips are this far past the handle; below 0 they
 # stop short of it. Was 0.02 (STIR_PAST), then 0.0: still a centimeter too
 # deep on the robot
-GRAB_PAST = -0.01
+GRAB_PAST = -0.005
 # The handle is taken to cross that height this far out from the shaker's
 # middle: it rests on the rim and leans out a little above it
 GRAB_HANDLE_RADIUS = SHAKER_DIAMETER / 2.0
