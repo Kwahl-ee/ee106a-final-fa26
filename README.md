@@ -907,8 +907,9 @@ round the shaker.) If the tape is not seen, is within 1.5 cm of the
 middle (`TAPE_MIN_OFFSET`), or no heading can be solved, the mouth is swept
 as before. Not tried on the robot.
 
-The tape's color is H 75-117, S 255, V 138 and up (`DEFAULT_TAPE_RANGE` in
-`detection.py`; a `tape` entry in the `hsv_ranges_file` overrides it).
+The tape's color was H 75-117, S 255, V 138 and up (`DEFAULT_TAPE_RANGE` in
+`detection.py`; a `tape` entry in the `hsv_ranges_file` overrides it); it is
+looser now, see item 34.
 `tape_height` (0.21, a guess), `tape_min_area` and `tape_search_radius` are
 in `vision_params.yaml`. `GRAB_HANDLE_RADIUS` is a guess.
 
@@ -966,12 +967,12 @@ the shaker and the sweep across the mouth:
    tool-down poses. If the tool has to turn more than 90° about the vertical
    on the way, it does so in steps (`LEVEL_YAW_STEP_DEG`).
 2. On the spot, the tool is tipped up to level through poses 15° apart
-   (`LEVEL_TURN_STEP_DEG`), in one move. The executor does it or refuses it
+   (`LEVEL_TURN_STEP_DEG`; 5° since item 34), in one move. The executor does it or refuses it
    without moving.
 
 Then it comes straight down to the height it works at and in, as before.
-If the executor refuses the tipping, the run ends there with the arm still
-tool-down above the table; it does not yet go on to the next heading. Not
+If the executor refuses the tipping, the run ended there with the arm still
+tool-down above the table; since item 34 it goes on to the next heading. Not
 tried on the robot.
 
 1. `colcon build --packages-select path_planning && source install/setup.bash`
@@ -984,6 +985,59 @@ tried on the robot.
    `LEVEL_TURN_STEP_DEG`.
 4. The tool-down move itself wanders: the executor's line before it says
    why it could not be direct; send the run folder.
+
+### 34. Tipping level not refused, looser tape (planner, execution, vision)
+
+From the run after item 33. The tape was not seen (0 of 3 images, where the
+run before had it in all 4), so the mouth was swept; the first heading
+MoveIt could solve was 60° to one side, and there the executor refused the
+tipping up to level: `A joint would turn 0.76 rad between two poses`. The
+run ended. Not tried on the robot.
+
+- **Tipping in 5° steps** (`LEVEL_TURN_STEP_DEG`, was 15). With the gripper
+  pointing off to one side of the arm, the wrist joints turn several times
+  faster than the tool near level.
+- **The executor's limit between two via poses is 1.0 rad** (`VIA_MAX_STEP`,
+  was 0.5). It is not a limit of the arm: it is there to catch the IK
+  jumping to another way of reaching a pose (an elbow or wrist flip, 2 rad
+  or more). The path between the poses is still checked for collisions and
+  timed within the joint speed limits. It applies to every move with via
+  poses: the pours, the sweep, the spoon flip, the stirring.
+- **The planner checks the tipping first**, as the executor will: each pose
+  solved from the one before, no joint over `VIA_MAX_STEP` (keep the
+  planner's and the executor's the same). A heading that fails is passed
+  over before anything moves.
+- **A refused tipping goes on to the next way** instead of ending the run:
+  the rest of that way is dropped (`Drop`) and the spoon drop or the
+  stirring is planned again without the ways tried so far (`skip`). The arm
+  has not moved when the tipping is refused. With none left, the spoon
+  stays on the table, or the stirring is left out.
+- **Looser tape color:** H 70-122, S 190 and up, V 100 and up
+  (`DEFAULT_TAPE_RANGE`). It is found if seen in a third of the images (was
+  half), from 25 pixels (`tape_min_area`, was 40), within 9 cm of the
+  shaker's middle (`tape_search_radius`, was 12, tighter as the color is
+  looser).
+- **Blue beads in the shaker have the tape's color.** With a depth reading,
+  a patch lower than 1 cm above the shaker's top (`tape_min_above`) is
+  passed over. The camera is about 19 cm above the tape: if the depth
+  image has no reading that close, the color alone decides, and beads in
+  the shaker can be taken for the tape (they read near the middle, so most
+  often the mouth is then swept).
+
+1. `colcon build --packages-select vision execution path_planning && source
+   install/setup.bash`
+2. Spoon and shaker, `custom_recipe:="{red: 0}"`, `debug_image:=true`, hand
+   on the e-stop. The tape is circled in the debug image during the look
+   into the shaker; the vision node logs `Tape on the spoon at ...`.
+3. Each time the gripper is laid level the executor says `Moving in one go
+   through 17 poses`. A refusal logs `the arm has not moved, trying the
+   next way`.
+4. A full recipe with the blue cup: after the pours, check the tape is
+   still the thing circled, not the beads in the shaker. If the beads are,
+   narrow the range with a `tape` entry in the `hsv_ranges_file`.
+5. Watch the pours and the spoon flip once: with the looser `VIA_MAX_STEP`
+   a move that used to be refused may now run. If one swings, send the run
+   folder.
 
 ## Open issues
 

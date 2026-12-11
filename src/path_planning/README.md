@@ -525,9 +525,13 @@ not part of that check.
   in from, the fingertips 3 cm clear of the tallest thing on the table
   (`LEVEL_TURN_CLEARANCE`), turning about the vertical in steps of at most
   90° (`LEVEL_YAW_STEP_DEG`) from how the tool was. Then the tool is tipped
-  up to level on the spot, in one direct move through poses 15° apart
+  up to level on the spot, in one direct move through poses 5° apart
   (`LEVEL_TURN_STEP_DEG`), which the executor does or refuses without
-  moving. From there it comes straight down and in.
+  moving. The planner checks it first as the executor will (each pose
+  solved from the one before, no joint over `VIA_MAX_STEP`, 1.0 rad). If
+  the executor refuses it all the same, the rest of that way is dropped
+  (`Drop`) and the step is planned again without the ways tried so far
+  (`SpoonDrop.skip`, `Mix.skip`). From there it comes straight down and in.
 - Where the spoon leans: before stirring, the camera goes straight above
   the shaker with the images on again and the vision node is asked for the
   blue tape on the spoon's base (`Refine` with `want='tape'`). The direction

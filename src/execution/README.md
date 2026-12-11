@@ -80,7 +80,9 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
   Each is solved with IK starting from the one before, and the arm follows a
   smooth curve through all of them in joint space, slowed where it bends so
   no joint goes over the acceleration limit. If any pose has no IK, a joint
-  would turn more than 0.5 rad between two of them, or something is in the
+  would turn more than 1.0 rad between two of them (`VIA_MAX_STEP`, was 0.5:
+  it catches the IK jumping to another arm configuration, it is not a limit
+  of the arm), or something is in the
   way, the goal fails and the arm does not move. The planner uses this to
   stir the shaker, and to tip and carry a cup for pouring.
 - Why a move failed: the result's `message` says it, e.g. `No IK answer at
