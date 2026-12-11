@@ -278,9 +278,10 @@ STIR_BACK = SHAKER_DIAMETER / 2.0
 # this far above the shaker's top; below 0 is under it, as SHAKER_HEIGHT has
 # it. Was 0.02, then 0.035: 6 cm too high on the robot, the spoon leans in
 # the shaker and its handle ends lower. Then -0.025: 2 cm too low on the
-# handle. The shaker is not in MoveIt's scene, so nothing stops the fingers
-# meeting the lip: raise this if they do
-GRAB_ABOVE = -0.005
+# handle, and -0.005: half a centimeter too high. The shaker is not in
+# MoveIt's scene, so nothing stops the fingers meeting the lip: raise this
+# if they do
+GRAB_ABOVE = -0.01
 # It closes once the fingertips are this far past the handle. Was 0.02
 # (STIR_PAST): 2 cm too deep on the robot
 GRAB_PAST = 0.0
