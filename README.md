@@ -947,6 +947,41 @@ the shaker. `tuck:=false` turns it off. Not tried on the robot.
    space from there. Watch that it clears the shaker and the cups.
 4. If the tuck does not start, check `ros2 run ur7e_utils tuck` by hand.
 
+### 33. Gripper laid level in two moves (planner)
+
+In the run of 12-11 the arm swung round behind the robot on the way to the
+spoon in the shaker: the base went 140 degrees from the table and back. The
+move from tool-down to the level gripper could not be one direct move, so
+the executor planned it with RRTConnect, which may take any route. Now the
+gripper is laid level in two moves, neither of which needs a planned path
+(`level_approach`), for the spoon on the table, the grab of the handle in
+the shaker and the sweep across the mouth:
+
+1. With the tool still pointing down, to above the place it comes in from,
+   high enough that the fingertips clear the tallest thing on the table by
+   3 cm (`LEVEL_TURN_CLEARANCE`): a direct move, as between any two
+   tool-down poses. If the tool has to turn more than 90° about the vertical
+   on the way, it does so in steps (`LEVEL_YAW_STEP_DEG`).
+2. On the spot, the tool is tipped up to level through poses 15° apart
+   (`LEVEL_TURN_STEP_DEG`), in one move. The executor does it or refuses it
+   without moving.
+
+Then it comes straight down to the height it works at and in, as before.
+If the executor refuses the tipping, the run ends there with the arm still
+tool-down above the table; it does not yet go on to the next heading. Not
+tried on the robot.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. Spoon and shaker, `custom_recipe:="{red: 0}"`, hand on the e-stop. Each
+   time the gripper is laid level the log has `above the place beside ...,
+   tool down`, then `lay the gripper level beside ...`, and the executor
+   says `Moving in a straight line in joint space` and `Moving in one go
+   through 5 poses`. Neither should be followed by a planned path.
+3. `A joint would turn N rad between two poses` on the tipping: lower
+   `LEVEL_TURN_STEP_DEG`.
+4. The tool-down move itself wanders: the executor's line before it says
+   why it could not be direct; send the run folder.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper

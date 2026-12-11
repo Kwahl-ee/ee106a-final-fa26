@@ -518,6 +518,16 @@ not part of that check.
   be solved the spoon stays on the table, the cups are poured and the
   mixing is left out. With no spoon on the table it is taken
   to be in the shaker already.
+- Laying the gripper level (`level_approach`), for the spoon on the table
+  and in the shaker: in two moves, so the executor never plans a path of
+  its own for it (that once swung the arm round behind the robot). First,
+  tool still pointing down, to straight above the place the gripper comes
+  in from, the fingertips 3 cm clear of the tallest thing on the table
+  (`LEVEL_TURN_CLEARANCE`), turning about the vertical in steps of at most
+  90° (`LEVEL_YAW_STEP_DEG`) from how the tool was. Then the tool is tipped
+  up to level on the spot, in one direct move through poses 15° apart
+  (`LEVEL_TURN_STEP_DEG`), which the executor does or refuses without
+  moving. From there it comes straight down and in.
 - Where the spoon leans: before stirring, the camera goes straight above
   the shaker with the images on again and the vision node is asked for the
   blue tape on the spoon's base (`Refine` with `want='tape'`). The direction
