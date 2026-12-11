@@ -18,10 +18,6 @@ moving and the vision node does the looking. A run goes:
 6. **Mix.** The gripper catches the spoon's handle sticking out of the
    shaker and stirs.
 
-The planner does no IK. A step that can be done several ways tries them in
-turn, each a chain of moves the executor either does or refuses without
-moving (`exact`); see [Ways and Next](#ways-and-next).
-
 Camera images are passed to the vision node all through steps 1 to 3.
 
 **Status: builds on the lab computers. Steps 1 to 3 have been checked against
@@ -239,12 +235,11 @@ Every event line has `t` (Unix time), `source` (`planner` or `vision`) and
 | --- | --- | --- | --- |
 | planner | `start` | ready to go | `recipe_name`, `recipe`, `stop_after`, `table_center`, `table_size`, `sweep_margin`, `table_z`, `camera_mount`, `sizes` |
 | planner | `job` | each job as it starts | `job` (`Move`, `Grip`, `Pour`, ...), `left` (jobs after it), the job's fields (a `Move`'s `via` as positions, its `fallback` as a count) |
-| planner | `moved`, `move_failed` | a move ends | `label`; failed: `why` (the executor's reason), `way`, `then` (`next way`, `none left: ...`, `fallback`, `skip` or `give up`) |
-| planner | `next_way` | a way of a step was refused | `failed` (the way), `next` (its name, empty if none is left), `then` |
+| planner | `moved`, `move_failed` | a move ends | `label`; failed: `why` (the executor's reason), `then` (`fallback`, `skip` or `give up`) |
 | planner | `found`, `to_look_at` | `/find_cups` answered | `places`, `labels`, `table_z`; then `first` (one place per label) and `backups` |
 | planner | `refined` | `/refine_cup` answered | `rough`, `expected`, `found`, `label`, `position`, `bead_height` |
 | planner | `pour` | a pour is planned | `color`, `amount`, `bead_height`, `carry_tilt_deg`, `tilt_deg`, `hold_sec`, `first_out_deg` |
-| planner | `no_path` | a step is given up: no way of it could be done, or it cannot work at all | `what`, `why`, `then` |
+| planner | `no_path` | a pick, mix or lid cannot be planned | `what`, `why`, `then` |
 | planner | `gave_up`, `done` | the run ends | `gave_up`: `reason` |
 | vision | `seen` | each image used | `phase` (`sweep` or `refine`), `camera` (position), `things` (`label, x, y, bead_height`) |
 | vision | `table` | the table height is measured | `z`, `images` |
@@ -269,7 +264,8 @@ two of a run may be missing.
 | `/refine_cup` | action | calls | `cup_interfaces/RefineCup`: sent each time the camera has stopped above one rough position; the result is a label (a color, or `shaker`) and the exact position |
 | `/bartender/goto_pose` | action | calls | `bartender_interfaces/GoToPose`: a `PoseStamped` for `wrist_3_link` in `base_link`, done once the arm is within 1 cm |
 | `/bartender/open_gripper`, `/bartender/close_gripper` | service | calls | `std_srvs/Trigger` |
-| `/apply_planning_scene`, `/get_planning_scene` | service | calls | MoveIt, at startup, to add the table as a box and the camera's guard sphere. Nothing else: the planner does no IK |
+| `/compute_ik`, `/compute_cartesian_path` | service | calls | MoveIt, to check a grasp can be solved before moving |
+| `/apply_planning_scene` | service | calls | MoveIt, once at startup, to add the table as a box |
 
 The actions shared with the vision node are described field by field in the
 [cup_interfaces README](../cup_interfaces/README.md).
@@ -283,7 +279,7 @@ list and hands it to that job's handler. When the handler is done it calls
 
 | Job | What it does | Handler |
 | --- | --- | --- |
-| `Move(x, y, z, label, yaw=0.0, optional=False, quat=None, direct=False, speed=0.0, accel=0.0, via=(), fallback=(), exact=False)` | put `wrist_3_link` there, tool pointing down (`quat` tilts it, for pouring only). `via` are points a direct move passes through without stopping (each may carry its own `quat`), `fallback` the jobs to do instead if the move fails, and `accel` its hardest joint acceleration. `direct` makes it one smooth move in joint space, with `speed` its top joint speed. `exact`: the executor refuses it rather than plan it another way | `_move` |
+| `Move(x, y, z, label, yaw=0.0, optional=False, quat=None, direct=False, speed=0.0, accel=0.0, via=(), fallback=())` | put `wrist_3_link` there, tool pointing down (`quat` tilts it, for pouring only). `via` are points a direct move passes through without stopping (each may carry its own `quat`), `fallback` the jobs to do instead if the move fails, and `accel` its hardest joint acceleration. `direct` makes it one smooth move in joint space, with `speed` its top joint speed | `_move` |
 | `Look()` | hold still for a moment at each end of the sweep | `_look` |
 | `Wait(seconds, label)` | hold still for a time | `_wait` |
 | `Find()` | ask the vision node for the rough positions | `_find` |
@@ -292,9 +288,8 @@ list and hands it to that job's handler. When the handler is done it calls
 | `Ingredient(color, amount)` | expands into the jobs for one cup | `_start_ingredient` |
 | `Grip(open=True)` | open or close the gripper | `_grip` |
 | `Pour(color, amount, toward, wrist, yaw, pivot)` | expands into tilted `Move`s about the lip, a `Wait` and the way back | `_pour` |
-| `SpoonDrop()` | expands into the ways of putting the spoon from the table in the shaker (`spoon_ways`) | `_spoon_drop` |
-| `Mix()` | expands into the ways of catching the spoon in the shaker and stirring (`stir_ways`); left out if the spoon is still on the table | `_mix` |
-| `Next(way, then, name, jobs)` | drops what is left of a refused way and queues the next one, or gives up `then` | `_next` |
+| `SpoonDrop()` | expands into the jobs that put the spoon from the table in the shaker (`plan_spoon_drop`) | `_spoon_drop` |
+| `Mix()` | expands into the jobs that catch the spoon in the shaker and stir with it (`plan_mix`); left out if the spoon is still on the table | `_mix` |
 
 ### Queue a job that already exists
 
@@ -307,8 +302,7 @@ Put it in the list where it should happen. There are four places:
 - `queue_recipe()`: runs once the cups are known. `SpoonDrop()` if the spoon
   stands on the table, one `Ingredient` per color, then `Mix()`.
 - `plan_ingredient()`: returns the list of jobs for one cup, in order.
-- `spoon_drop_at()`, `stir_at()`: the jobs for one way of the spoon drop and
-  of the stirring.
+- `plan_mix()`: returns the list of jobs for the shaker, in order.
 
 For example, to back the arm away after the last cup, at the end of
 `queue_recipe()` (the numbers are made up):
@@ -401,10 +395,8 @@ not part of that check.
   goes first, then each time the cup left that is nearest to the one before
   it (`cup_order`; the log says `Pouring in this order: ...`).
 - Lip grasp: pick up at the lip furthest from the shaker with the fingertips
-  9 cm above the table (`GRASP_DEPTH`), carry to the shaker, set the cup
-  back. If the executor refuses a move on the way to the lip, the arm backs
-  up and tries the nearest lip, then the fallback side (below), then skips
-  the color.
+  9 cm above the table (`GRASP_DEPTH`), carry to the shaker, set the cup back. Falls back to the nearest lip, then skips the
+  color, if MoveIt cannot solve the path.
 - The cup's tilt, not the gripper's: the fingers press the cup's slanted
   wall flat, so the lifted cup hangs `CUP_GRIP_TILT_DEG` (12, measured) off the
   gripper, toward the pouring lip when held by the far lip, away from it
@@ -440,7 +432,7 @@ not part of that check.
   already out, it only goes straight back upright and is set down. The log
   says `Pouring red by the far lip from the fallback side` or `The red pour
   cannot go on as planned`, and the run record has a `pour_recover` event.
-  Only if no way of picking it up can be done is the color left out.
+  Only if no pour at all can be planned is the color left out.
 - **For now every cup is poured out whole** (`DUMP_WHOLE_CUP`): tipped to
   95° (`DUMP_TILT_DEG`, as little as empties it: the wall below the lip
   then slopes 14° down to it) and held 4 s (`DUMP_HOLD_SEC`), whatever the
@@ -472,20 +464,24 @@ not part of that check.
   (`Move.fallback`): 15° apart for a tipping, 20 cm for a carry.
 - The moves to above a cup's lip and above the shaker's lip are `direct`
   too.
-- Spoon on the table (`spoon_ways`): if the vision node reported a
+- Spoon on the table (`plan_spoon_drop`): if the vision node reported a
   `spoon` (standing on its disc, bowl up), it goes in the shaker before
   any cup is poured. The level
   gripper, camera on top, comes in to the stem 15 cm above the table
   (`SPOON_GRIP_HEIGHT`; lower, a shoulder of the arm ran at the table's
   edge) the way the stirring comes in to the handle, closes,
-  (if the executor refuses that, the grip is tried 1 cm higher, up to
-  16 cm, `SPOON_GRIP_STEP` and `SPOON_GRIP_MAX_HEIGHT`). It points along
-  the line from the robot's base to the spoon if it can; at each height,
-  if that is refused, it comes in turned 30, 60 or 90° either way instead
-  (`SPOON_HEADINGS_DEG`). At each heading the gripper is level if it can
-  be, else tipped 10° then 20°, fingers down then up (`SPOON_PITCHES_DEG`;
-  the log says `Trying the spoon gripped N cm up, turned N degrees from
-  pointing out, tipped N instead`): it then comes in along its own tipped axis, is tipped
+  (if MoveIt cannot lay the gripper level that low, the grip is tried 1 cm
+  higher, up to 16 cm, `SPOON_GRIP_STEP` and
+  `SPOON_GRIP_MAX_HEIGHT`; the log says `Gripping the spoon N cm above the
+  table`). It points along the line from the robot's base to the spoon if
+  it can; at each height, if that cannot be solved, or only with the arm
+  reaching back over its shoulder (base more than `IK_MAX_BASE_OFF` from
+  facing the spoon, which the executor refuses), it comes in turned 30, 60
+  or 90° either way instead (`SPOON_HEADINGS_DEG`; the log says `Coming at
+  the spoon turned N degrees`). At each heading the gripper is level if
+  MoveIt can solve that, else tipped 10° then 20°, fingers down then up
+  (`SPOON_PITCHES_DEG`; the log says `Gripping the spoon with the gripper
+  tipped N degrees`): it then comes in along its own tipped axis, is tipped
   the other way over the shaker so the stem hangs straight down, and is
   levelled again once the spoon is let go. The camera stays on top whatever
   the heading,
@@ -500,19 +496,22 @@ not part of that check.
   -0.035; 1.5 cm above was too high on the robot), from the shaker's height
   and where the spoon is gripped only, and
   lets go. It goes back up, turns the camera back on top with the hand
-  empty, waits 1 s (`SPOON_SETTLE_SEC`) and stirs as below. So the camera is
+  empty and waits 1 s (`SPOON_SETTLE_SEC`); the stirring below comes after
+  the pours. So the camera is
   only under the gripper high up, never near the shaker or the table. In a
   model with the lens 8 cm off the tool's axis, the half turn is 40 cm above
   the table (wrist) and the spoon is let go 37 cm up, its bowl 2 cm over the
-  rim. If no way can be done the spoon stays on the table, the cups are
-  poured and the stirring is left out. With no spoon on the table it is
-  taken to be in the shaker already.
+  rim. If the moves cannot
+  be solved the spoon stays on the table, the cups are poured and the
+  mixing is left out. With no spoon on the table it is taken
+  to be in the shaker already.
 - Mixing: a spoon stands in the shaker, leaning on the rim somewhere. The
   open gripper is laid level, pointing away from the robot, fingers closing
   sideways and the camera on top (the side is taken from the camera's TF;
-  if the executor refuses that heading, it is turned 30, 60 or 90° either
-  way, `SPOON_HEADINGS_DEG`, and the log says `Trying the stirring turned N
-  degrees from pointing out instead`),
+  if MoveIt cannot solve that heading, or only with the arm reaching back
+  over its shoulder, it is turned 30, 60 or 90° either way,
+  `SPOON_HEADINGS_DEG`, and the log says `Stirring with the gripper turned
+  N degrees`),
   with its middle 1 cm below the shaker's top (`STIR_ABOVE` -0.01; was 3 cm
   above, then level with it), or higher if
   the camera's guard sphere would not clear the shaker, which then needs the
@@ -527,21 +526,6 @@ not part of that check.
   executor cannot run the circles, the spoon is let go. The planner warns
   if a cup stands between the robot and the shaker, where the arm comes in
   low.
-- **Ways and Next.** A step that can be done several ways is a list of
-  ways, each a list of jobs, best first, linked by `chain()`. Every job of
-  a way is tagged with its `way`. In every way but the last, each `Move`
-  before the gripper closes is `exact`, and falls back to backing out
-  through the moves before it, then a `Next`. `Next` drops what is left of
-  the refused way and queues the next. The last way's moves may be planned
-  around obstacles; if one fails all the same, its `Next` gives the step up
-  (`_none_left`): the color is left out, the spoon left on the table (and
-  the stirring with it), the stirring left out, or the run ended if no
-  sweep height works. Ways: a cup's far lip, near lip, fallback side far
-  and near; the spoon's 2 grip heights x 7 headings x 5 tilts; the
-  stirring's 7 headings; the sweep from `SWEEP_EXTRA_HEIGHT` down to 0 in
-  2 cm steps, the last keeping the sweep in stops. After the gripper
-  closes, a failure is handled as before (`Recover` for a pour, else the
-  run ends).
 - The table is added to the MoveIt planning scene at startup, and moved to
   the measured height after the sweep.
 - The camera is guarded: at startup a sphere 20 cm across

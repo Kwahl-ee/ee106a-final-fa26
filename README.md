@@ -76,7 +76,7 @@ flowchart LR
     plan -->|goal| look --> vis
     plan -->|goal| goto --> exe
     plan -.->|open / close gripper| exe
-    plan -.->|table, camera sphere| moveit
+    plan -.->|path checks, table| moveit
     exe -.->|IK, plans| moveit
     exe -->|goal| traj --> ur
     exe -.->|/toggle_gripper| grip
@@ -106,21 +106,14 @@ flowchart LR
 4. **Spoon.** If the spoon stands on the table: grip it level, lift it high,
    turn it bowl down (the camera goes under the gripper only up there) and
    drop it into the shaker, then turn the camera back on top. If that cannot
-   be done the spoon stays on the table, the cups are still poured and the
-   stirring is left out.
+   be planned the spoon stays on the table, the cups are still poured and
+   the stirring is left out.
 5. **Recipe.** For each color in the recipe: grasp the cup by its lip, lift,
    tip it until it is 30° above lying flat, carry it like that to the
    shaker's mouth in one move, tip it the rest of the way to pour, and the
    same back. Each step is a `/bartender/goto_pose` goal.
 6. **Mix.** Lay the open gripper level, sweep it across the top of the
    shaker to catch the spoon standing in it, close, and stir in circles.
-
-The planner does no IK and asks MoveIt nothing about the arm. A step that
-can be done several ways (which lip of a cup, which heading and tilt for the
-spoon, which sweep height) tries them in turn: the executor does each move
-or refuses it at once without moving (`exact`), and on a refusal the planner
-backs out and tries the next way. Only the last way may be planned around
-obstacles.
 
 ## Interfaces
 
@@ -719,54 +712,34 @@ or two before the log says so.
 3. Check the fingers close round the stem and the bowl goes into the shaker
    straight down.
 
-### 30. Spoon first, no IK in the planner, failure reasons (planner, execution)
+### 30. Spoon first, failure reasons (planner, execution)
 
 From the runs of 12-09 and 12-10. Not tried on the robot.
 
 - **Order:** the spoon is put in the shaker before any cup is poured
-  (`SpoonDrop`), then the cups, then the stirring. If no way of putting it
-  in works, the spoon stays on the table, the cups are still poured, and
+  (`SpoonDrop`), then the cups, then the stirring. If the spoon drop cannot
+  be planned, the spoon stays on the table, the cups are still poured, and
   the stirring is left out. The spoon stands in the shaker during the
   pours, its handle about 6 cm over the rim: watch that the cups miss it.
-- **No IK in the planner.** At 01:18, 01:24 and 01:25 the planner's own IK
-  check passed a spoon grip that the executor then refused, and the run
-  gave up: the two solved the IK separately, from different seeds. Now the
-  planner only sends poses. Each way of a step (cup: far lip, near lip,
-  fallback side far, near; spoon: 2 heights x 7 headings x 5 tilts; stir: 7
-  headings; sweep: 10 cm extra down to 0 in 2 cm steps) is a chain of
-  moves. The moves before the gripper closes are `exact`: the executor
-  refuses them at once rather than plan them another way. On a refusal the
-  arm backs out the way it came and a `Next` job starts the next way. The
-  last way's moves may be planned as before; if one fails, the step is
-  given up (the color left out, the spoon left on the table, the stirring
-  left out, or the run if the sweep cannot be done). A cup that cannot be
-  tipped once lifted is still handled by `Recover`. `IK_MAX_BASE_OFF`,
-  `MoveItCheck.compute_ik` and `straight_line_fraction` are gone; items 21,
-  26 and 29's "MoveIt cannot solve" now means "the executor refused".
-- **`GoToPose.exact`** (new field, false by default): fail instead of
-  planning another way when a direct move cannot be direct or a short
-  move's straight line cannot be followed whole.
 - **Why a move failed:** `GoToPose`'s result `message` now says why (no IK
   answer at a point, the IK answers turned from facing it, something in the
-  way N% along, a joint turning N rad between two poses, N% of the
-  straight line solved, MoveIt could not plan, the controller's error),
-  where it used to say `Could not solve or run the move`. It is in the run
-  record as `move_failed.why`. The executor's IK timeout is 1 s (was 5), so
-  a refused try costs about a second, a few with the wrist retries. All 70
-  spoon ways refused at the entry takes a few minutes.
+  way N% along, a joint turning N rad between two poses, MoveIt could not
+  plan, the controller's error), where it used to say `Could not solve or
+  run the move`. It is in the run record as `move_failed.why`.
 - **wrist.csv** has the six arm joint angles as extra columns.
+- Tried on the robot and taken out again: the planner doing no IK and
+  trying each way of a step with moves the executor refused at once
+  (`GoToPose.exact`), with a 1 s IK timeout. Execution was much worse. The
+  planner checks each grasp, the cup's tip and the spoon and stirring paths
+  with MoveIt before moving, as before, and the IK timeout is 5 s.
 
-1. Rebuild the interface too: `colcon build --packages-select
-   bartender_interfaces execution path_planning && source
-   install/setup.bash`.
+1. `colcon build && source install/setup.bash` (the `GoToPose` action lost
+   its `exact` field again: `bartender_interfaces` must be rebuilt).
 2. Spoon and shaker, `custom_recipe:="{red: 0}"`, hand on the e-stop: the
-   spoon goes in first, then the stirring. A refused try logs `Could not
-   reach ... backing out of the spoon drop #N, to try the next way` and
-   `Trying ... instead`.
+   spoon goes in first, then the stirring.
 3. A full recipe: spoon, cups, stir. Watch the cups' lips pass the spoon's
    handle.
-4. In `events.jsonl`, `move_failed` events now carry the reason, and
-   `next_way` events which way was given up.
+4. In `events.jsonl`, `move_failed` events now carry the reason.
 
 ## Open issues
 

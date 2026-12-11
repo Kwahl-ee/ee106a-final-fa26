@@ -33,7 +33,7 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
 
 | Name | Kind | Direction | Contents |
 | --- | --- | --- | --- |
-| `/bartender/goto_pose` | action | serves | `bartender_interfaces/GoToPose`: a `PoseStamped` for `wrist_3_link` in `base_link`, and `direct`, `max_joint_speed`, `max_joint_accel`, `via` and `exact` (see below). Succeeds once the arm has stopped within 1 cm of it, aborts otherwise, with the reason in the result's `message` |
+| `/bartender/goto_pose` | action | serves | `bartender_interfaces/GoToPose`: a `PoseStamped` for `wrist_3_link` in `base_link`, and `direct`, `max_joint_speed`, `max_joint_accel` and `via` (see below). Succeeds once the arm has stopped within 1 cm of it, aborts otherwise, with the reason in the result's `message` |
 | `/bartender/open_gripper`, `/bartender/close_gripper` | service | serves | `std_srvs/Trigger` |
 | `/joint_states`, `/tf` | topic | in | from the arm driver |
 | `/compute_ik`, `/plan_kinematic_path`, `/compute_cartesian_path`, `/check_state_validity` | service | calls | MoveIt |
@@ -80,18 +80,10 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
   would turn more than 0.5 rad between two of them, or something is in the
   way, the goal fails and the arm does not move. The planner uses this to
   stir the shaker, and to tip and carry a cup for pouring.
-- Exact goals: with `exact: true`, a direct move that cannot be direct, or
-  a move of 25 cm or less whose straight line cannot be followed all the
-  way, fails without moving instead of being planned another way. The
-  planner sends this for every way of a step that has another way after
-  it, so a refusal costs about a second and never wanders.
 - Why a move failed: the result's `message` says it, e.g. `No IK answer at
-  (x, y, z) for a direct move`, `Something is in the way 40% along the
-  direct move`, `Only 30% of the straight line could be solved`, `MoveIt
-  could not plan a path there`, `Execution failed, code N: ...`. Kept in
-  `fail_reason` by `_fail`, which also logs it.
-- IK gives up after 1 s (`ik.py`, was 5 s): a pose out of reach is refused
-  quickly. Raise it if reachable poses are refused with `No IK answer`.
+  (x, y, z) for a direct move`, `MoveIt could not plan a path there`,
+  `Execution failed, code N: ...`. Kept in `fail_reason` by `_fail`, which
+  also logs it.
 - A `goto_pose` goal can be cancelled, which stops the arm.
 - Any orientation can be asked for, so the planner pours and mixes with plain
   `goto_pose` goals.

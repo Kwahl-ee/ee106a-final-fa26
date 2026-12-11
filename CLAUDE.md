@@ -128,8 +128,8 @@ the lab machine: say so when it happens.
    `/refine_cup` returns the label, the exact position and, for a cup, how
    deep the beads stand (`bead_height`).
 4. **Spoon.** If the spoon stands on the table it is put in the shaker first
-   (`SpoonDrop`). If no way of doing that works, it stays there, the cups
-   are poured and the stir is left out.
+   (`SpoonDrop`). If that cannot be planned, it stays there, the cups are
+   poured and the stir is left out.
 5. **Recipe.** Furthest cup from the robot first, then each time the
    nearest cup left to the last one. Each cup: grip the lip,
    lift, tip, carry tipped to the shaker in one move, tip further to pour,
@@ -156,15 +156,7 @@ the lab machine: say so when it happens.
   them without stopping, and fails without moving if it cannot; the planner
   then runs the `Move`'s `fallback` jobs.
 - A non-direct move is a Cartesian straight line if 25 cm or less, else an
-  RRTConnect plan, which may wander and tilt the tool. With `exact=True` a
-  direct move that cannot be direct, or a line that cannot be followed
-  whole, fails without moving instead.
-- On `stir-pour-model` the planner does no IK. A step with several ways
-  (cup lips, spoon headings and tilts, stir headings, sweep heights) is a
-  `chain()` of ways: the moves before the gripper closes are exact, and a
-  refusal backs out and runs a `Next` job that starts the next way. The
-  executor's reason for a failure is in `GoToPose.Result.message` and the
-  `move_failed` event.
+  RRTConnect plan, which may wander and tilt the tool.
 - A UR tool pointing straight down stays straight down along any joint-space
   line between two tool-down poses on the same IK branch. That is why direct
   moves are safe for a level camera.
