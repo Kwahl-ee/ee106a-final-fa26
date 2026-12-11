@@ -896,10 +896,10 @@ new goal field `want: "tape"`). The side of the shaker's middle the tape is
 on is the side the spoon leans on (`spoon_side`), which puts the handle
 roughly: on the rim on that side. The level gripper, pointing straight out
 from the robot, then goes forward to the handle there,
-2.5 cm under the shaker's top as the planner has it (`GRAB_ABOVE` -0.025;
-3.5 cm above it was 6 cm too high on the robot, the leaning spoon's handle
-ends lower), closes with the fingertips 2 cm past
-it, carries it to the middle and stirs (`grab_at`). If MoveIt cannot solve
+0.5 cm under the shaker's top as the planner has it (`GRAB_ABOVE` -0.005;
+3.5 cm above it was 6 cm too high on the robot, 2.5 cm under 2 cm too low),
+closes with the fingertips at
+it (`GRAB_PAST`), carries it to the middle and stirs (`grab_at`). If MoveIt cannot solve
 it pointing straight out, the gripper is turned 30, 60 or 90° either way
 about the handle (`SPOON_HEADINGS_DEG`). (At first it came at the handle
 from the side the spoon leans on; on the robot that had the arm reaching
@@ -913,10 +913,13 @@ looser now, see item 34.
 `tape_height` (0.21, a guess), `tape_min_area` and `tape_search_radius` are
 in `vision_params.yaml`. `GRAB_HANDLE_RADIUS` is a guess.
 
-Picking the spoon off the table, the gripper now stops 3 cm short of where
-`GRIPPER_LENGTH` puts the fingertips at the stem (`SPOON_PAST` -0.03; was 2 cm
-past it, then 0, -0.02 and -0.01), and grips the stem 17 cm above the table
-(`SPOON_GRIP_HEIGHT`, was 15; tried at 18 too, `SPOON_GRIP_MAX_HEIGHT`): on the robot it went too far both times and the tips of
+Picking the spoon off the table, the gripper now stops 1 cm short of where
+`GRIPPER_LENGTH` puts the fingertips at the stem (`SPOON_PAST` -0.01, right
+on the robot; was 2 cm past it, then 0 and -0.02), gripping the stem 15 cm
+above the table. Taking the handle of the spoon in the shaker where the
+tape put it, the fingertips stop at the handle (`GRAB_PAST` 0, was 2 cm
+past it) and 0.5 cm under the shaker's top (`GRAB_ABOVE` -0.005, was
+-0.025): it was 2 cm too deep and 2 cm too low on the handle: on the robot it went too far both times and the tips of
 the fingers did not catch the stem.
 
 1. `colcon build && source install/setup.bash` (the `RefineCup` action has a

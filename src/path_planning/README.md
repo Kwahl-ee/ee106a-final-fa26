@@ -480,11 +480,11 @@ not part of that check.
 - Spoon on the table (`plan_spoon_drop`): if the vision node reported a
   `spoon` (standing on its disc, bowl up), it goes in the shaker before
   any cup is poured. The level
-  gripper, camera on top, comes in to the stem 17 cm above the table (was 15: 2 cm too low on it)
+  gripper, camera on top, comes in to the stem 15 cm above the table
   (`SPOON_GRIP_HEIGHT`; lower, a shoulder of the arm ran at the table's
   edge) the way the stirring comes in to the handle, closes,
   (if MoveIt cannot lay the gripper level that low, the grip is tried 1 cm
-  higher, up to 18 cm, `SPOON_GRIP_STEP` and
+  higher, up to 16 cm, `SPOON_GRIP_STEP` and
   `SPOON_GRIP_MAX_HEIGHT`; the log says `Gripping the spoon N cm above the
   table`). It points along the line from the robot's base to the spoon if
   it can; at each height, if that cannot be solved, or only with the arm
@@ -543,11 +543,11 @@ not part of that check.
   (`spoon_side`; the log says `The spoon leans on the shaker's rim N degrees
   round from +x`). That puts the handle roughly: on the rim on that side
   (`GRAB_HANDLE_RADIUS` out from the middle). The level gripper, camera on
-  top and pointing straight out from the robot, then goes forward to it, its middle 2.5 cm under the shaker's top as
-  the planner has it (`GRAB_ABOVE` -0.025; 3.5 cm above was 6 cm too high
-  on the robot). The shaker is not in MoveIt's scene: watch the fingers at
+  top and pointing straight out from the robot, then goes forward to it, its middle 0.5 cm under the shaker's top as
+  the planner has it (`GRAB_ABOVE` -0.005; 3.5 cm above was 6 cm too high
+  on the robot, 2.5 cm under 2 cm too low). The shaker is not in MoveIt's scene: watch the fingers at
   the lip. It stops with the
-  fingertips 2 cm past the handle (`STIR_PAST`), closes, carries the handle
+  fingertips at the handle (`GRAB_PAST` 0; 2 cm past was too deep), closes, carries the handle
   to the middle and stirs as below (`grab_at`). If MoveIt cannot solve
   that it is turned 30, 60 or 90° either way about the handle
   (`SPOON_HEADINGS_DEG`). If the tape is not
