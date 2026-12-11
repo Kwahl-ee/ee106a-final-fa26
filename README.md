@@ -1338,23 +1338,28 @@ Not tried on the robot.
 3. If the far-side look is refused too, send the run folder: the reason is
    in `move_failed.why` again.
 
-### 45. Tool turns twice as fast (execution)
+### 45. Tool turns faster where the controller can follow (execution)
 
 On a direct move the last joint (wrist_3, which turns the tool about its
-own axis) may now go twice as fast and speed up twice as hard as the other
-joints (`wrist_3_pace` 2.0, a parameter of the executor; 1 is the old
-behaviour). A move that is mostly a turn of the tool runs up to twice as
-fast: turning the spoon over, turning the gripper back after the drop,
-turning the tool on the way to a closer look. A move with little tool turn
-in it is as it was. With the 2.4 rad/s cap the tool turns at 4.8 rad/s at
-most (275°/s; the arm allows its wrists 360°/s). Straight lines of the
-wrist (lifting, lowering) are not changed. Not tried on the robot.
+own axis) may go up to twice as fast and speed up twice as hard as the
+other joints (`wrist_3_pace` 2.0, a parameter of the executor; 1 is the old
+behaviour), but never over the executor's own caps (`joint_speed_limit`
+2.4 rad/s, `joint_accel_limit`).
+
+The first version let it reach 4.8 rad/s. On the robot the trajectory
+controller then aborted moves with a path tolerance violation: the joint
+could not keep up with the trajectory. Nearly every direct move already
+asks for 2.4 rad/s, so for those the tool turns as fast as it did before
+this item; only a move that asks for less (the usual 1.2 rad/s) gains. The
+tool cannot be turned faster than about 2.4 rad/s without loosening the
+controller's tolerance, which is in the arm driver's configuration, not in
+this repository. Not tried on the robot.
 
 1. `colcon build --packages-select execution && source install/setup.bash`
-2. Spoon and shaker, `custom_recipe:="{red: 0}"`, hand on the e-stop: the
-   spoon is turned over and the gripper turned back about twice as fast as
-   before. If the spoon slips in the fingers, lower `SPOON_FLIP_SPEED` or
-   `wrist_3_pace`. Watch the camera's cable on the fast turns.
+2. A full run: no move should end with `Execution failed, code -4` (path
+   tolerance violated). If one does, the executor's line names the move and
+   the joint: send it, and lower the speed or acceleration that move asks
+   for (`REFINE_ACCEL`, `CUP_CARRY_ACCEL`, `MIX_ACCEL`, `SPOON_FLIP_SPEED`).
 
 ### 46. Cups poured furthest from the shaker first (planner)
 

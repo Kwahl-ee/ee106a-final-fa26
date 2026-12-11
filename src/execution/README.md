@@ -102,9 +102,11 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
   through. 0 for `pan_limit_deg`, or 0 or more for `lift_back_limit_deg`,
   turns that limit off. Not tried on the robot.
 - The last joint may go faster: on a direct move wrist_3, which turns the
-  tool about its own axis, gets `wrist_3_pace` (2.0) times the speed and
-  acceleration limits of the other joints, so a move that is mostly a turn
-  of the tool runs up to twice as fast. Not tried on the robot.
+  tool about its own axis, gets up to `wrist_3_pace` (2.0) times the speed
+  and acceleration limits of the other joints, but never over
+  `joint_speed_limit` or `joint_accel_limit`: at 4.8 rad/s the trajectory
+  controller aborted with a path tolerance violation. So only moves that
+  ask for less than those limits gain. Not tried on the robot.
 - A `goto_pose` goal can be cancelled, which stops the arm.
 - Any orientation can be asked for, so the planner pours and mixes with plain
   `goto_pose` goals.
