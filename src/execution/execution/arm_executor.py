@@ -133,9 +133,13 @@ def arm_positions(joint_state):
     return [float(by_name[name]) for name in ARM_JOINTS]
 
 
-def joint_line_trajectory(knots, max_speed, max_accel):
-    """Return the JointTrajectory that runs the arm through the knots as one smooth move."""
-    times, positions, velocities = timed_path(knots, max_speed, max_accel)
+def joint_line_trajectory(knots, max_speed, max_accel, pace=None):
+    """Return the JointTrajectory that runs the arm through the knots as one smooth move.
+
+    `pace` is each joint's share of the two limits, in the order of ARM_JOINTS
+    (see timed_path).
+    """
+    times, positions, velocities = timed_path(knots, max_speed, max_accel, pace=pace)
     traj = JointTrajectory()
     traj.joint_names = list(ARM_JOINTS)
     for t, position, velocity in zip(times, positions, velocities):
@@ -214,6 +218,13 @@ class ArmExecutor(Node):
         # turns the limit off
         self.declare_parameter('lift_back_limit_deg', -75.0)
         self.lift_back = math.radians(self.get_parameter('lift_back_limit_deg').value)
+        # The last joint (wrist_3) turns the tool about its own axis and
+        # carries almost nothing: on a direct move it may go this many times
+        # as fast, and speed up this many times as hard, as the other joints.
+        # Was 1. The arm lets its wrists turn twice as fast as its big
+        # joints, so 2 with joint_speed_limit 2.4 stays under that
+        self.declare_parameter('wrist_3_pace', 2.0)
+        self.wrist_3_pace = float(self.get_parameter('wrist_3_pace').value)
         self.declare_parameter('joint_speed_limit', 2.4)
         self.joint_speed_limit = self.get_parameter('joint_speed_limit').value
         # was 6.0, 9.0 and 36.0: raised for the stirring and then for carrying a cup,
@@ -419,7 +430,8 @@ class ArmExecutor(Node):
                 'direct move', warn=True)
         top_speed = min(speed, self.joint_speed_limit) if speed > 0.0 else self.max_joint_speed
         top_accel = min(accel, self.joint_accel_limit) if accel > 0.0 else self.max_joint_accel
-        return joint_line_trajectory(knots, top_speed, top_accel)
+        pace = [self.wrist_3_pace if name == 'wrist_3_joint' else 1.0 for name in ARM_JOINTS]
+        return joint_line_trajectory(knots, top_speed, top_accel, pace)
 
     def _facing_ik(self, x, y, z, qx, qy, qz, qw):
         """Return the IK answer for the pose with the base facing it, or None.

@@ -91,7 +91,7 @@ def states_to_check(knots, step):
     return states
 
 
-def timed_path(knots, max_speed, max_accel, dt=0.05):
+def timed_path(knots, max_speed, max_accel, dt=0.05, pace=None):
     """Return (times, positions, velocities) that run the path as one smooth move.
 
     The arm starts and ends at rest. No joint goes faster than max_speed
@@ -99,7 +99,20 @@ def timed_path(knots, max_speed, max_accel, dt=0.05):
     bends, the whole move is slowed until the bend is gentle enough. Points
     are dt seconds apart, close enough that the controller's spline through
     them stays on the path.
+
+    `pace` gives each joint its own share of those limits: a joint with
+    pace 2 may go twice as fast and speed up twice as hard as max_speed and
+    max_accel say. The path itself is the same.
     """
+    if pace is not None:
+        # time the path with each joint's angle divided by its pace: the
+        # limits then hold for those, and the real joint does `pace` times that
+        slowed = [[angle / p for angle, p in zip(knot, pace)] for knot in knots]
+        times, positions, velocities = timed_path(slowed, max_speed, max_accel, dt)
+        positions = [[angle * p for angle, p in zip(point, pace)] for point in positions]
+        velocities = [[v * p for v, p in zip(point, pace)] for point in velocities]
+        positions[0], positions[-1] = list(knots[0]), list(knots[-1])
+        return times, positions, velocities
     lengths = segment_lengths(knots)
     total = sum(lengths)
     if total < 1e-6:  # already there, but the controller needs two points and a time

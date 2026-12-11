@@ -897,20 +897,13 @@ def pour_group(color):
     return f'pour {color}'
 
 
-def cup_order(places):
+def cup_order(places, shaker):
     """Return the colors of {color: (x, y)} in the order to pour them.
 
-    The cup furthest from the robot (base_link's origin) first, then each
-    time the cup left that is nearest to the one before it.
+    The cup furthest from the shaker, at (x, y) `shaker`, first, and so on
+    down to the nearest.
     """
-    left = dict(places)
-    order = [max(left, key=lambda c: math.hypot(*left[c]))]
-    del left[order[0]]
-    while left:
-        last = places[order[-1]]
-        order.append(min(left, key=lambda c: math.dist(left[c], last)))
-        del left[order[-1]]
-    return order
+    return sorted(places, key=lambda color: -math.dist(places[color], shaker))
 
 
 def wall_drop(tilt):
@@ -1382,10 +1375,11 @@ class Planner(Node):
                 self.get_logger().warn(f'Recipe wants {color} but that cup was not found')
                 continue
             wanted.append(color)
-        # Not in the order of the recipe: the cup furthest from the robot
-        # first, then each time the cup left that is nearest to the last one.
+        # Not in the order of the recipe: the cup furthest from the shaker
+        # first, down to the nearest
         if wanted:
-            wanted = cup_order({c: (self.cups[c].x, self.cups[c].y) for c in wanted})
+            wanted = cup_order({c: (self.cups[c].x, self.cups[c].y) for c in wanted},
+                               (self.shaker.x, self.shaker.y))
             self.get_logger().info(f'Pouring in this order: {", ".join(wanted)}')
         # The spoon goes in the shaker first, while the gripper is empty and
         # the table round the shaker clear. Not seen on the table: it is taken
