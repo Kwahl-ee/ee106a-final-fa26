@@ -540,7 +540,14 @@ not part of that check.
   mixing is left out. With no spoon on the table it is taken
   to be in the shaker already.
 - Laying the gripper level (`level_approach`), for the spoon on the table
-  and in the shaker: in two moves, so the executor never plans a path of
+  and in the shaker: when the arm has just had a closer look (the tool
+  pointing down), in one move, the wrist going straight to the place beside
+  the spoon while the tool turns about the vertical and tips up in step
+  with the way gone. For the spoon on the table the tool is turned a whole
+  turn more on the way if wrist_3 would otherwise be left above 150°
+  (`WRIST_3_MAX_DEG`): turning the spoon over takes it half a turn
+  further, and it only goes one turn either way. If the executor refuses
+  the one move, or the tool is not pointing down to start with: in two moves, so the executor never plans a path of
   its own for it (that once swung the arm round behind the robot). First,
   tool still pointing down, to straight above the place the gripper comes
   in from, the fingertips 3 cm clear of the tallest thing on the table

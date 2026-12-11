@@ -1373,6 +1373,45 @@ is now simply furthest from the shaker first, down to the nearest
 1. `colcon build --packages-select path_planning && source install/setup.bash`
 2. Any recipe: check the order in the log against the table.
 
+### 47. Spoon not turned over: the last joint at its limit (planner)
+
+A run ended while holding the spoon: `turn the spoon bowl down on the way
+over the shaker` was refused (`the shoulder would lean back to 257
+degrees`), and so was the half turn on the spot (`the base would be turned
+118 degrees`). Before the base and shoulder were limited (item 42) this is
+what went the long way round.
+
+It is not about which side the spoon is on. The last joint (wrist_3) only
+goes one turn either way, and for the same pose it can stand at either of
+two angles a whole turn apart; which one is left over from how the arm got
+to the sweep. In the runs that worked it was at -176° beside the spoon and
+the half turn took it to +4°. In this run it was at +184°: the half turn
+would have taken it to 356°, into its limit, so the IK had no answer near
+by and jumped to other ways of holding the arm (the shoulder a whole turn
+round, the base turned right round), which the executor refused.
+
+- **Fix:** on the way to the spoon the planner reads wrist_3 from
+  `/joint_states`. If laying the gripper level would leave it above 150°
+  (`WRIST_3_MAX_DEG`), the tool is turned a whole turn the other way about
+  the vertical on the way there, which brings wrist_3 down by 360°. The log
+  says `wrist_3 would be at N degrees beside the spoon ...: turning the
+  tool a whole turn the other way on the way there`.
+- **Also: the gripper is laid level on the way,** in one move, for the
+  spoon on the table and in the shaker (`to beside the spoon, laying the
+  gripper level on the way`): from the closer look the wrist goes straight
+  to the place beside the spoon while the tool turns about the vertical and
+  tips up, in step with the way gone. The fingertips stay above the spoon's
+  top all the way. It was two moves (item 33), and those are what is done
+  if the executor refuses the one.
+
+Not tried on the robot.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. Spoon and shaker, `custom_recipe:="{red: 0}"`, hand on the e-stop,
+   several times: wrist_3's angle differs from run to run. When the log
+   has the `whole turn` line, watch the camera's cable as the tool turns.
+3. If the spoon still is not turned over, send the run folder.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper
