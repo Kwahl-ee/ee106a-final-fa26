@@ -411,9 +411,9 @@ not part of that check.
   the wrist nearly over the base) is tried again from the thing's far
   side: the tool turned half a turn, the camera over the same spot. Only if
   that is refused too is the place skipped.
-- Pour order: not the order of the recipe. The cup furthest from the robot
-  goes first, then each time the cup left that is nearest to the one before
-  it (`cup_order`; the log says `Pouring in this order: ...`).
+- Pour order: not the order of the recipe. The cup furthest from the shaker
+  goes first, down to the nearest
+  (`cup_order`; the log says `Pouring in this order: ...`).
 - Lip grasp: pick up at the lip furthest from the shaker with the fingertips
   9 cm above the table (`GRASP_DEPTH`), carry to the shaker, set the cup back. Falls back to the nearest lip, then skips the
   color, if MoveIt cannot solve the path.

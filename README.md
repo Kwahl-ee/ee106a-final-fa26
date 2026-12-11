@@ -1338,6 +1338,36 @@ Not tried on the robot.
 3. If the far-side look is refused too, send the run folder: the reason is
    in `move_failed.why` again.
 
+### 45. Tool turns twice as fast (execution)
+
+On a direct move the last joint (wrist_3, which turns the tool about its
+own axis) may now go twice as fast and speed up twice as hard as the other
+joints (`wrist_3_pace` 2.0, a parameter of the executor; 1 is the old
+behaviour). A move that is mostly a turn of the tool runs up to twice as
+fast: turning the spoon over, turning the gripper back after the drop,
+turning the tool on the way to a closer look. A move with little tool turn
+in it is as it was. With the 2.4 rad/s cap the tool turns at 4.8 rad/s at
+most (275°/s; the arm allows its wrists 360°/s). Straight lines of the
+wrist (lifting, lowering) are not changed. Not tried on the robot.
+
+1. `colcon build --packages-select execution && source install/setup.bash`
+2. Spoon and shaker, `custom_recipe:="{red: 0}"`, hand on the e-stop: the
+   spoon is turned over and the gripper turned back about twice as fast as
+   before. If the spoon slips in the fingers, lower `SPOON_FLIP_SPEED` or
+   `wrist_3_pace`. Watch the camera's cable on the fast turns.
+
+### 46. Cups poured furthest from the shaker first (planner)
+
+The order used to be: the cup furthest from the robot, then each time the
+cup nearest to the one before. In the last run that gave blue, green, red,
+which is nearest to furthest from the shaker (0.25, 0.27 and 0.46 m). It
+is now simply furthest from the shaker first, down to the nearest
+(`cup_order`): red, green, blue for that table. The log still says
+`Pouring in this order: ...`. Not tried on the robot.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. Any recipe: check the order in the log against the table.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper
