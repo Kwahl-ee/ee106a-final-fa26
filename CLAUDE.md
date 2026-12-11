@@ -160,6 +160,10 @@ the lab machine: say so when it happens.
   then runs the `Move`'s `fallback` jobs.
 - A non-direct move is a Cartesian straight line if 25 cm or less, else an
   RRTConnect plan, which may wander and tilt the tool.
+- The executor keeps the base joint within 50 degrees of straight ahead and
+  the shoulder from leaning back past -75 degrees (`pan_limit_deg`,
+  `pan_front_deg`, `lift_back_limit_deg`; mirrored in the planner's
+  `PAN_*` and `LIFT_BACK_LIMIT_DEG`), on every kind of move.
 - A UR tool pointing straight down stays straight down along any joint-space
   line between two tool-down poses on the same IK branch. That is why direct
   moves are safe for a level camera.

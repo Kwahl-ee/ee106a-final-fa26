@@ -1243,6 +1243,45 @@ Not tried on the robot.
    value that ran) or `CUP_SPEED` if they do.
 3. Beads left in the cup after the pour: raise `DUMP_HOLD_SEC`.
 
+### 42. Arm kept over the front of the robot (execution, planner)
+
+With the spoon in an odd place the arm sometimes went all the way round to
+the back to turn it over. The executor now keeps two joints in range on
+every move, however it is made (IK answers, direct moves, straight lines,
+MoveIt's plans):
+
+- **Base joint** (`shoulder_pan`): within 50° (`pan_limit_deg`) of
+  straight ahead, 285° (`pan_front_deg`: the hand straight out over the
+  middle of the table, +y; whole turns do not count, so -75° is the same).
+  In the two runs that worked it stayed between 243° and 316°, 42° from
+  that at most: 50° leaves 8° to spare at the right-hand end of the table.
+- **Second joint** (`shoulder_lift`, -90° with the upper arm upright): no
+  further back than -75° (`lift_back_limit_deg`). Not -90°, "never past
+  upright": in a run that worked, the closer look at a cup near the robot
+  had it at -79°, and the sweep at -92°. Set it to -90 to forbid leaning
+  back at all, and see whether cups close to the robot still get their
+  closer look.
+
+An IK answer outside these is passed over (other seeds are tried); a direct
+move or a straight line that would leave them is refused or planned another
+way; MoveIt plans with both as path constraints and a plan that leaves them
+is planned again, three times at most. A move that starts outside (the arm
+tucked away) is let through, so it can come in. The planner's own checks
+use the same limits (`PAN_FRONT_DEG`, `PAN_LIMIT_DEG`,
+`LIFT_BACK_LIMIT_DEG`: keep them the same as the executor's), so it picks
+another heading before anything moves. Not tried on the robot.
+
+1. `colcon build --packages-select execution path_planning && source
+   install/setup.bash`
+2. A full run with things at both ends of the table, hand on the e-stop.
+   Everything should go as before. A refusal says `the base would be turned
+   N degrees from straight ahead` or `the shoulder would lean back to N
+   degrees`.
+3. If a place at the edge of the table is refused that the arm could reach
+   before: raise `pan_limit_deg` (and `PAN_LIMIT_DEG`). Send the run folder.
+4. The spoon in the place that made it go round the back: it should now
+   take another heading, or leave the spoon on the table and say so.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper

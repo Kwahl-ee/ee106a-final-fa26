@@ -91,6 +91,16 @@ ros2 service call /bartender/open_gripper std_srvs/srv/Trigger
   (x, y, z) for a direct move`, `MoveIt could not plan a path there`,
   `Execution failed, code N: ...`. Kept in `fail_reason` by `_fail`, which
   also logs it.
+- Kept over the front of the robot: on every move the base joint stays
+  within `pan_limit_deg` (50°) of `pan_front_deg` (285°, the hand straight
+  out over the table; whole turns do not count), and the second joint
+  (`shoulder_lift`, -90° upright) goes no further back than
+  `lift_back_limit_deg` (-75°). IK answers outside are passed over, direct
+  moves refused, a straight line that leaves them is planned instead, and
+  MoveIt plans with both as path constraints (a plan that leaves them is
+  planned again, up to three times). A move that starts outside is let
+  through. 0 for `pan_limit_deg`, or 0 or more for `lift_back_limit_deg`,
+  turns that limit off. Not tried on the robot.
 - A `goto_pose` goal can be cancelled, which stops the arm.
 - Any orientation can be asked for, so the planner pours and mixes with plain
   `goto_pose` goals.
