@@ -1103,6 +1103,27 @@ takes about 2 s. If it is too violent on the robot, lower those two.
 3. `going in steps` after it means the executor refused the single move:
    send the run folder.
 
+### 37. Spoon turned bowl down on the way to the shaker (planner)
+
+The half turn that puts the bowl down used to be a move of its own, on the
+spot where the spoon was lifted (about 16 s on the robot), followed by the
+carry to above the shaker (5 s). They are now one move, `turn the spoon
+bowl down on the way over the shaker`: at the same height all the way, the
+tool swings round to face the shaker and rolls the half turn in step with
+the way gone, so every joint turns steadily, a straight line in joint space
+with nothing to slow it. It ends in the pose the carry ended in. If the
+executor cannot do it in one, it does the two old moves. It runs at the
+executor's top joint speed and acceleration (`SPOON_FLIP_SPEED` 2.4 rad/s,
+`SPOON_FLIP_ACCEL` 6.0 rad/s², twice the usual): lower them if the spoon
+slips in the fingers or swings. Not tried on the robot.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. Spoon and shaker, `custom_recipe:="{red: 0}"`, hand on the e-stop. The
+   spoon now sweeps round sideways while the arm carries it: watch that it
+   and the camera clear the cups and the arm itself on the way.
+3. `going in steps` after it means the executor refused the single move:
+   send the run folder.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper

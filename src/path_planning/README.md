@@ -500,11 +500,13 @@ not part of that check.
   the heading,
   and goes straight up until the spoon turned end over end about the
   fingers, and the camera's guard sphere turned with it, would clear the
-  tallest thing on the table by 5 cm (`SPOON_CLEARANCE`). There it turns the
-  tool half a turn about its own axis in one `direct` move through a pose
-  every 20° (`SPOON_TURN_STEP_DEG`; at 30° the executor refused it, a joint
-  turning more than 0.5 rad between two poses): the bowl is down and the camera under
-  the gripper. At that height it goes over the shaker, comes down until the
+  tallest thing on the table by 5 cm (`SPOON_CLEARANCE`). At that height it goes over the shaker, and on
+  the way turns the tool half a turn about its own axis, in one `direct`
+  move through a pose every 20° of the turn (`SPOON_TURN_STEP_DEG`), at
+  the executor's top joint speed (`SPOON_FLIP_SPEED`, `SPOON_FLIP_ACCEL`): the
+  bowl is down and the camera under the gripper when it gets there. (If
+  the executor cannot do that in one: the half turn where the spoon was
+  lifted, then the carry.) It comes down until the
   bowl's tip is 3.5 cm inside the shaker, under its top (`SPOON_DROP_GAP`
   -0.035; 1.5 cm above was too high on the robot), from the shaker's height
   and where the spoon is gripped only, and
