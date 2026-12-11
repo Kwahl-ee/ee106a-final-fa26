@@ -216,8 +216,9 @@ class ArmExecutor(Node):
         self.lift_back = math.radians(self.get_parameter('lift_back_limit_deg').value)
         self.declare_parameter('joint_speed_limit', 2.4)
         self.joint_speed_limit = self.get_parameter('joint_speed_limit').value
-        # was 6.0, then 9.0: raised for the stirring, the only move that asks for more
-        self.declare_parameter('joint_accel_limit', 36.0)
+        # was 6.0, 9.0 and 36.0: raised for the stirring and then for carrying a cup,
+        # the moves that ask for the most
+        self.declare_parameter('joint_accel_limit', 54.0)
         self.joint_accel_limit = self.get_parameter('joint_accel_limit').value
 
         self.active_goal = None  # the GoToPose goal being run, so it can be cancelled

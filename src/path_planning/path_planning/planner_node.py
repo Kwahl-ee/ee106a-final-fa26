@@ -148,6 +148,22 @@ FAST = {'speed': FAST_SPEED, 'accel': FAST_ACCEL}
 CUP_SPEED = 4.8
 CUP_ACCEL = 24.0
 CUP_FAST = {'speed': CUP_SPEED, 'accel': CUP_ACCEL}
+# Lifting a cup, carrying it to the shaker (tipping on the way) and bringing
+# it back run 1.5 times as fast again; tipping it to pour, at the shaker,
+# stays at CUP_SPEED and CUP_ACCEL. 1.5 times the pace of a move through
+# poses takes 2.25 times the acceleration, and the executor's cap is raised
+# to this (joint_accel_limit). Hard on the arm and on a cup of beads: lower
+# CUP_CARRY_ACCEL if beads leave the cup or the arm stops itself
+CUP_CARRY_SPEED = 7.2
+CUP_CARRY_ACCEL = 54.0
+CUP_CARRY = {'speed': CUP_CARRY_SPEED, 'accel': CUP_CARRY_ACCEL}
+# The moves to above each place for its closer look run twice as fast as
+# FAST: they are short, so their pace is set by the acceleration, four times
+# FAST_ACCEL. The speed asked for is over the executor's cap, which holds.
+# If the vision node then gets too few still images (`Only N usable images`),
+# the arm is still shaking when it looks: lower REFINE_ACCEL
+REFINE_SPEED = 4.8
+REFINE_ACCEL = 24.0
 # A sphere of this radius round the camera lens is fixed to the wrist in
 # MoveIt's planning scene, so nothing is planned that folds the arm onto the
 # camera or its mount, or puts them through the table. The camera fits in a
@@ -335,11 +351,12 @@ STIR_ENTRY = 0.10         # the gripper is laid level this far above where the s
 STIR_LIFT = 0.10          # and goes straight up this far after letting the spoon go
 # Once the fingers have closed on the spoon in the shaker, the gripper goes
 # up this far as it brings the handle to the middle, and stirs there: held
-# where it was caught, the bowl jammed against the bottom of the shaker
-STIR_RAISE = 0.015
+# where it was caught, the bowl jammed against the bottom of the shaker.
+# Was 0.015: a centimeter more
+STIR_RAISE = 0.025
 # How hard the stirring goes: the most any joint does, in rad/s and rad/s^2.
 # The executor caps them at its joint_speed_limit and joint_accel_limit (2.4
-# and 36.0). The small circles are all bends, so the acceleration sets the
+# and 54.0). The small circles are all bends, so the acceleration sets the
 # pace: the time goes with 1 over its square root. Were 1.0 and 3.0, then
 # 1.3 and 4.0, then 2.4 and 9.0: twice as fast needs four times the
 # acceleration. 36 is hard on the arm and the shaker: if the arm stops itself
@@ -1322,7 +1339,8 @@ class Planner(Node):
         height = max(REFINE_HEIGHT, SPOON_LENGTH + CAMERA_GUARD_RADIUS + SPOON_CLEARANCE)
         return [self._camera_move(x, y, self.table_z + height, yaw,
                                   f'above the {label or "thing"} at ({x:.2f}, {y:.2f})',
-                                  optional=True, direct=True, **FAST),
+                                  optional=True, direct=True, speed=REFINE_SPEED,
+                                  accel=REFINE_ACCEL),
                 Refine(x, y, label)]
 
     def _try_backup(self, label):
@@ -1468,7 +1486,7 @@ class Planner(Node):
                  speed=CUP_TO_CUP_SPEED, accel=CUP_TO_CUP_ACCEL),
             *line_moves(above, hold, f'the {side} lip of {name}', yaw=yaw),
             Grip(open=False),
-            *line_moves(hold, lifted, f'lift {name}', yaw=yaw, **CUP_FAST),
+            *line_moves(hold, lifted, f'lift {name}', yaw=yaw, **CUP_CARRY),
             # tip it, carry it to the shaker, pour, and bring it back upright
             Pour(color, amount, toward=toward, wrist=lifted, yaw=yaw, pivot=pivot,
                  pour_pivot=pour_pivot, bead_height=bead_height, carry_via=carry_via,
@@ -2518,7 +2536,7 @@ class Planner(Node):
         move.via = tuple((m.x, m.y, m.z, m.quat)
                          for m in (pose(i / count) for i in range(1, count)))
         move.direct = True
-        move.speed, move.accel = CUP_SPEED, CUP_ACCEL
+        move.speed, move.accel = CUP_CARRY_SPEED, CUP_CARRY_ACCEL
         carry = max(start, end) if carry is None else carry
         stops = max(1, math.ceil(math.dist(a, b) / LINE_STEP))
         poses = [pose(i / stops, carry) for i in range(1, stops + 1)]
@@ -2543,7 +2561,7 @@ class Planner(Node):
         assert math.dist(path[0], (pa.x, pa.y, pa.z)) < 1e-9
         move.via = tuple(path_points(path, CARRY_VIA_STEP)[:-1])
         move.direct = True
-        move.speed, move.accel = CUP_SPEED, CUP_ACCEL
+        move.speed, move.accel = CUP_CARRY_SPEED, CUP_CARRY_ACCEL
         # if the executor cannot do that, go along the same path in stops
         move.fallback = self._stops(
             pour, [Move(*point, label, yaw=pour.yaw, quat=move.quat)
