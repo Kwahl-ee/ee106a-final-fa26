@@ -143,8 +143,8 @@ the lab machine: say so when it happens.
    most easily, rather than ending the run.
 6. **Mix.** Swirl the shaker (or stir with the spoon on `stir-pour-model`:
    the camera first looks into the shaker for the blue tape on the spoon's
-   base, `/refine_cup` with `want: "tape"`, and the gripper takes the handle
-   from the side it leans on, else sweeps across the mouth).
+   base, `/refine_cup` with `want: "tape"`, and the gripper goes straight
+   forward to the handle where the tape puts it, else sweeps across the mouth).
    The camera is a sphere 20 cm across (`CAMERA_GUARD_RADIUS` 0.10) for
    collision checks: keep it clear of the table and the shaker.
 7. **Lid.** If vision reported a `lid` (`shaker_mode: metal`), put it on the

@@ -195,8 +195,8 @@ sequenceDiagram
    shaker's mouth in one move, tip it the rest of the way to pour, and the
    same back. Each step is a `/bartender/goto_pose` goal.
 6. **Mix.** Look straight down into the shaker for the blue tape on the
-   spoon's base, which says which side the spoon leans on. Lay the open
-   gripper level and take the handle over the lip from that side (or, if the
+   spoon's base, which says roughly where the handle is. Lay the open
+   gripper level and go straight forward to the handle there (or, if the
    tape is not seen, sweep across the top of the shaker to catch it), close,
    and stir in circles.
 
@@ -893,14 +893,17 @@ the spoon stands bowl down in the shaker. Before stirring, the camera goes
 straight above the shaker (as for a closer look) with the images on again,
 and the planner asks the vision node for the tape (`/refine_cup` with the
 new goal field `want: "tape"`). The side of the shaker's middle the tape is
-on is the side the spoon leans on (`spoon_side`). The level gripper then
-comes straight at the handle where it rests on the rim, from that side,
+on is the side the spoon leans on (`spoon_side`), which puts the handle
+roughly: on the rim on that side. The level gripper, pointing straight out
+from the robot, then goes forward to the handle there,
 2.5 cm under the shaker's top as the planner has it (`GRAB_ABOVE` -0.025;
 3.5 cm above it was 6 cm too high on the robot, the leaning spoon's handle
 ends lower), closes with the fingertips 2 cm past
 it, carries it to the middle and stirs (`grab_at`). If MoveIt cannot solve
-coming from that side, the gripper is turned 30° at a time about the handle
-(`GRAB_HEADINGS_DEG`). If the tape is not seen, is within 1.5 cm of the
+it pointing straight out, the gripper is turned 30, 60 or 90° either way
+about the handle (`SPOON_HEADINGS_DEG`). (At first it came at the handle
+from the side the spoon leans on; on the robot that had the arm reaching
+round the shaker.) If the tape is not seen, is within 1.5 cm of the
 middle (`TAPE_MIN_OFFSET`), or no heading can be solved, the mouth is swept
 as before. Not tried on the robot.
 
@@ -920,8 +923,8 @@ the fingers did not catch the stem.
    on the e-stop. After the spoon is dropped in, the camera goes above the
    shaker; `/vision/debug_image` shows the tape circled and labeled `tape`.
 3. The vision node logs `Tape on the spoon at ...`, the planner `The spoon
-   leans on the shaker's rim N degrees round from +x` and `Taking the
-   spoon's handle over the lip`. Check N against where the spoon really
+   leans on the shaker's rim N degrees round from +x` and `Going forward to
+   the spoon's handle where the tape put it`. Check N against where the spoon really
    leans (0 is +x, 90 is +y, away from the robot).
 4. `No tape on the spoon seen`: check the range with `ros2 run vision
    hsv_tuner --ros-args -p name:=tape` and lower `tape_min_area`.
