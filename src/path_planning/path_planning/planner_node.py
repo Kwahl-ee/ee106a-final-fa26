@@ -277,9 +277,13 @@ STIR_BACK = SHAKER_DIAMETER / 2.0
 # robot (else turned by SPOON_HEADINGS_DEG). Its middle is then
 # this far above the shaker's top; below 0 is under it, as SHAKER_HEIGHT has
 # it. Was 0.02, then 0.035: 6 cm too high on the robot, the spoon leans in
-# the shaker and its handle ends lower. The shaker is not in MoveIt's scene,
-# so nothing stops the fingers meeting the lip: raise this if they do
-GRAB_ABOVE = -0.025
+# the shaker and its handle ends lower. Then -0.025: 2 cm too low on the
+# handle. The shaker is not in MoveIt's scene, so nothing stops the fingers
+# meeting the lip: raise this if they do
+GRAB_ABOVE = -0.005
+# It closes once the fingertips are this far past the handle. Was 0.02
+# (STIR_PAST): 2 cm too deep on the robot
+GRAB_PAST = 0.0
 # The handle is taken to cross that height this far out from the shaker's
 # middle: it rests on the rim and leans out a little above it
 GRAB_HANDLE_RADIUS = SHAKER_DIAMETER / 2.0
@@ -318,22 +322,21 @@ SPOON_LABEL = 'spoon'
 SPOON_LENGTH = 0.225
 # The fingers close on the stem this high above the table. Was 0.08: lower
 # than about 15 cm, a shoulder of the arm ran at the table's edge on the
-# robot. Then 0.15: 2 cm too low on the stem
-SPOON_GRIP_HEIGHT = 0.17
+# robot. 0.15 is right on the robot
+SPOON_GRIP_HEIGHT = 0.15
 # If MoveIt cannot lay the gripper level that low (the wrist meets the table),
 # the grip is tried this much higher each time, up to SPOON_GRIP_MAX_HEIGHT:
 # keep that under where the bowl starts
 SPOON_GRIP_STEP = 0.01
-SPOON_GRIP_MAX_HEIGHT = 0.18
+SPOON_GRIP_MAX_HEIGHT = 0.16
 # The level gripper comes down in line with the stem with its fingertips this
-# far short of it. Was 0.03, then 0.05: moved back with SPOON_PAST each time,
-# so it still comes in 3 cm along its own axis before closing
-SPOON_SHORT = 0.06
+# far short of it. Was 0.03: moved back 2 cm with SPOON_PAST
+SPOON_SHORT = 0.05
 # It closes once the fingertips (GRIPPER_LENGTH from the wrist) are this far
-# past the stem; below 0 they stop short of it. Was 0.02, then 0.0, -0.02
-# and -0.01: on the robot the grasp was still 2 cm too deep each time (the
-# real fingers reach further than GRIPPER_LENGTH says)
-SPOON_PAST = -0.03
+# past the stem; below 0 they stop short of it. Was 0.02, then 0.0 and
+# -0.02: -0.01 is right on the robot for the spoon standing on the table
+# (the real fingers reach further than GRIPPER_LENGTH says)
+SPOON_PAST = -0.01
 SPOON_ENTRY = 0.10        # it is laid level this far above where it comes in
 # How the gripper gets level (for the spoon, on the table or in the shaker):
 # in two moves, so the executor never has to plan a path of its own, which
@@ -1537,7 +1540,7 @@ class Planner(Node):
         way the spoon leans (from the shaker's middle to the handle), turned
         by `turn`, and down from level by GRAB_TILT_DEG, square to the
         leaning handle, the wrist over the shaker's mouth. Open, it stops
-        with the fingertips STIR_PAST past the handle, closes, carries the
+        with the fingertips GRAB_PAST past the handle, closes, carries the
         handle to the middle of the shaker and stirs as stir_at does.
 
         Raises NoPath if MoveIt cannot solve the moves. Nothing moves in here.
@@ -1569,7 +1572,7 @@ class Planner(Node):
                     z + along * axis[2])
 
         near = wrist(-STIR_SHORT)  # fingertips just short of the handle
-        hold = wrist(STIR_PAST)    # the handle between the fingers
+        hold = wrist(GRAB_PAST)    # the handle between the fingers
         # the handle carried from the rim to the middle of the shaker
         middle = (hold[0] + shaker.x - handle[0], hold[1] + shaker.y - handle[1], hold[2])
         entry = (near[0], near[1], near[2] + STIR_ENTRY)
