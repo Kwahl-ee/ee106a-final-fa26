@@ -789,6 +789,22 @@ the fingers did not catch the stem.
    fingers when they close. Still too deep: lower `SPOON_PAST` a
    centimeter at a time; the tips stop short of it: raise it.
 
+### 32. Tuck after a run (launch, planner)
+
+When the planner finishes a run, `bringup.launch.py` now runs
+`ros2 run ur7e_utils tuck` and stops everything once the tuck exits. A run
+that gave up is not tucked: the planner then exits with code 1, and the arm
+stays where it stopped, as it may be holding a cup or have the gripper at
+the shaker. `tuck:=false` turns it off. Not tried on the robot.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. `stop_after:=sweep` first, hand on the e-stop: after the sweep the arm
+   tucks, then the launch stops.
+3. A full run: after `let go of the spoon` the gripper is level 10 cm above
+   the stirring height, and the tuck goes straight to its pose in joint
+   space from there. Watch that it clears the shaker and the cups.
+4. If the tuck does not start, check `ros2 run ur7e_utils tuck` by hand.
+
 ## Open issues
 
 - Measurements: the table's place and size, and the cup, shaker and gripper

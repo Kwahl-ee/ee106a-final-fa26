@@ -118,6 +118,11 @@ ros2 launch path_planning bringup.launch.py stop_after:=refine debug_image:=true
 - `debug_image:=true` makes the vision node publish what it sees. Watch it
   in another terminal: `ros2 run rqt_image_view rqt_image_view /vision/debug_image`.
 - Add `use_latest_tf:=true` if the vision node warns about TF `extrapolation`.
+- When the planner finishes a run, the launch tucks the arm away with
+  `ros2 run ur7e_utils tuck` and stops everything once that is done. Not
+  after a run that gave up (the planner then exits with code 1): the arm
+  stays where it stopped, as it may be holding a cup. `tuck:=false` leaves
+  the arm where it is after any run.
 - The launch shuts everything down when the planner is done, so read the
   results in the launch terminal: the planner's lines start with `[planner`,
   the vision node's with `[vision_node`.
@@ -250,7 +255,8 @@ Both nodes publish on `/bartender/events` (`std_msgs/String`, latched: the
 last 1000 reach a logger that starts late). The file formats and the
 encoding are in [run_events.py](path_planning/run_events.py), which needs no
 ROS: `read_run(folder)` gives the events and the wrist rows to any script.
-The launch stops every node when the planner is done, so the last event or
+The launch stops every node when the planner is done (after tucking the
+arm, unless `tuck:=false`), so the last event or
 two of a run may be missing.
 
 ## Interfaces
