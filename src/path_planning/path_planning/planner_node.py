@@ -283,6 +283,13 @@ GRAB_ABOVE = -0.025
 # The handle is taken to cross that height this far out from the shaker's
 # middle: it rests on the rim and leans out a little above it
 GRAB_HANDLE_RADIUS = SHAKER_DIAMETER / 2.0
+# The gripper takes the spoon in the shaker level if MoveIt can solve that,
+# else pointing down by each of these (degrees from level), tried in this
+# order at each heading. The spoon leans about 17 degrees in the shaker, so
+# up to that the fingers still close across its handle. Pointing down, the
+# wrist is higher and further back for the same place of the fingertips,
+# which is easier for the arm to reach low down close to the robot
+GRAB_PITCHES_DEG = (0.0, 17.0)
 # Tape seen closer than this to the shaker's middle does not say which side
 # the spoon leans on: the mouth is swept as without it
 TAPE_MIN_OFFSET = 0.015
@@ -1410,30 +1417,35 @@ class Planner(Node):
         (spoon_side), straight forward to the handle there, pointing out
         from the robot, then turned by each of SPOON_HEADINGS_DEG (see
         grab_at); then sweeping across the mouth, pointing straight out from
-        the robot and turned by each of SPOON_HEADINGS_DEG (see stir_at). The
+        the robot and turned by each of SPOON_HEADINGS_DEG (see stir_at). At
+        each heading the gripper is level, then pointing down by each of
+        GRAB_PITCHES_DEG. The
         first `skip` are left out (the executor refused them), and the first
         of the rest that MoveIt can solve is returned with its number.
         Raises NoPath if none can be. Nothing moves in here.
         """
-        ways = [(self.grab_at, turn, 'going forward to the spoon\'s handle where the tape '
-                 'put it') for turn in SPOON_HEADINGS_DEG] if self.spoon_side is not None else []
-        ways += [(self.stir_at, turn, 'sweeping across the mouth of the shaker')
-                 for turn in SPOON_HEADINGS_DEG]
+        headings = [(turn, pitch) for turn in SPOON_HEADINGS_DEG for pitch in GRAB_PITCHES_DEG]
+        ways = [(self.grab_at, turn, pitch, 'going forward to the spoon\'s handle where the '
+                 'tape put it') for turn, pitch in headings] if self.spoon_side is not None \
+            else []
+        ways += [(self.stir_at, turn, pitch, 'sweeping across the mouth of the shaker')
+                 for turn, pitch in headings]
         first = None
-        for number, (plan, turn, what) in enumerate(ways):
+        for number, (plan, turn, pitch, what) in enumerate(ways):
             if number < skip:
                 continue
             try:
-                jobs = plan(math.radians(turn))
+                jobs = plan(math.radians(turn), math.radians(pitch))
             except NoPath as error:
                 first = first or error
-                self._event('no_path', what=f'{what}, turned {turn:+.0f} degrees',
-                            why=str(error))
+                self._event('no_path', what=f'{what}, turned {turn:+.0f} degrees, pointing '
+                            f'{pitch:.0f} degrees down', why=str(error))
                 continue
             self.get_logger().info(
                 f'Stirring by {what}, the gripper '
                 + ('pointing straight out from the robot' if not turn else
-                   f'turned {turn:+.0f} degrees from pointing straight out from the robot'))
+                   f'turned {turn:+.0f} degrees from pointing straight out from the robot')
+                + (f', pointing {pitch:.0f} degrees down from level' if pitch else ', level'))
             return number, jobs
         raise NoPath(f'{first or "The executor refused every way of catching the spoon"}, '
                      'and no other way of catching the spoon can be solved')
@@ -1499,7 +1511,7 @@ class Planner(Node):
         ]
         return top, jobs
 
-    def grab_at(self, turn=0.0):
+    def grab_at(self, turn=0.0, pitch=0.0):
         """Return the jobs that take the spoon's handle where it leans on the rim, and stir.
 
         For when the tape on the spoon's base said which side of the shaker
@@ -1509,9 +1521,11 @@ class Planner(Node):
         its middle GRAB_ABOVE over the shaker's top, and goes forward along
         its own axis to the handle, pointing away from the robot along the
         line from its base to the handle, turned by `turn` (rad,
-        counterclockwise seen from above) about the handle. Open, it stops
-        with the fingertips STIR_PAST past the handle, closes, carries the
-        handle to the middle of the shaker and stirs as stir_at does.
+        counterclockwise seen from above) about the handle, and pointing
+        down from level by `pitch` (rad): the handle is where it was, the
+        wrist higher and further back. Open, it stops with the fingertips
+        STIR_PAST past the handle, closes, carries the handle to the middle
+        of the shaker and stirs as stir_at does.
 
         Raises NoPath if MoveIt cannot solve the moves. Nothing moves in here.
         """
@@ -1522,7 +1536,9 @@ class Planner(Node):
         # the way the gripper points: out from the robot, toward the handle
         out = math.atan2(handle[1], handle[0]) + turn
         dx, dy = math.cos(out), math.sin(out)
-        quat = level_quat(out, self.camera_mount[1])
+        quat = pitched_quat(level_quat(out, self.camera_mount[1]), pitch)
+        # the tool's axis, from wrist_3_link out through the fingers
+        axis = (math.cos(pitch) * dx, math.cos(pitch) * dy, -math.sin(pitch))
         shaker_top = self.table_z + SHAKER_HEIGHT
         # as in stir_at: the camera's guard sphere must clear the shaker's top
         z = max(shaker_top + GRAB_ABOVE,
@@ -1532,22 +1548,23 @@ class Planner(Node):
                          'enough out of the shaker to be caught with the camera clear of it')
 
         def wrist(tips):
-            """Return where wrist_3_link is with the fingertips `tips` past the handle."""
+            """wrist_3_link with the fingertips `tips` past the handle, along the tool's axis."""
             along = tips - GRIPPER_LENGTH
-            return (handle[0] + along * dx, handle[1] + along * dy, z)
+            return (handle[0] + along * axis[0], handle[1] + along * axis[1],
+                    z + along * axis[2])
 
         near = wrist(-STIR_SHORT)  # fingertips just short of the handle
         hold = wrist(STIR_PAST)    # the handle between the fingers
         # the handle carried from the rim to the middle of the shaker
-        middle = (hold[0] + shaker.x - handle[0], hold[1] + shaker.y - handle[1], z)
-        entry = (near[0], near[1], z + STIR_ENTRY)
-        done = (middle[0], middle[1], z + STIR_LIFT)
+        middle = (hold[0] + shaker.x - handle[0], hold[1] + shaker.y - handle[1], hold[2])
+        entry = (near[0], near[1], near[2] + STIR_ENTRY)
+        done = (middle[0], middle[1], middle[2] + STIR_LIFT)
 
         circle = []
         for i in range(MIX_TURNS * MIX_POINTS_PER_TURN + 1):
             angle = out + 2.0 * math.pi * i / MIX_POINTS_PER_TURN
             circle.append((middle[0] + MIX_RADIUS * math.cos(angle),
-                           middle[1] + MIX_RADIUS * math.sin(angle), z))
+                           middle[1] + MIX_RADIUS * math.sin(angle), middle[2]))
 
         top, approach = self.level_approach(entry, quat, 'the spoon\'s handle')
         self._check_path(top, [near, hold, middle, *circle, middle, done], quat,
@@ -1568,12 +1585,14 @@ class Planner(Node):
             Move(*done, 'let go of the spoon', quat=quat),
         ]
 
-    def stir_at(self, turn=0.0):
+    def stir_at(self, turn=0.0, pitch=0.0):
         """Return the jobs that catch the spoon in the shaker and stir, the gripper turned `turn`.
 
         The gripper lies level, pointing away from the robot turned by `turn`
-        (rad, counterclockwise seen from above), its middle
-        STIR_ABOVE over the shaker's top and the camera on top. Open, it
+        (rad, counterclockwise seen from above), its fingertips
+        STIR_ABOVE over the shaker's top and the camera on top. With `pitch`
+        (rad) it points down from level by that much: the fingertips go
+        where they did, the wrist is higher and further back. Open, it
         sweeps across the top from the near side to the far side, closes on
         the spoon's handle, pulls it back to the middle and moves it round
         MIX_TURNS circles of MIX_RADIUS in one move. Then it lets go and
@@ -1585,7 +1604,7 @@ class Planner(Node):
         reach = math.hypot(shaker.x, shaker.y)
         out = math.atan2(*reversed(heading(shaker, 'shaker'))) + turn
         dx, dy = math.cos(out), math.sin(out)  # the way the gripper points
-        quat = level_quat(out, self.camera_mount[1])
+        quat = pitched_quat(level_quat(out, self.camera_mount[1]), pitch)
         z = self.table_z + SHAKER_HEIGHT + STIR_ABOVE
         # The camera, on top of the level gripper, passes over the shaker: its
         # guard sphere must clear the shaker's top, so the gripper goes higher
@@ -1603,24 +1622,25 @@ class Planner(Node):
         radius = SHAKER_DIAMETER / 2.0
 
         def wrist(tips):
-            """Return where wrist_3_link is with the fingertips `tips` out from the middle."""
-            along = tips - GRIPPER_LENGTH
-            return (shaker.x + along * dx, shaker.y + along * dy, z)
+            """wrist_3_link with the fingertips at height z, `tips` out from the middle."""
+            back = GRIPPER_LENGTH * math.cos(pitch)  # from the fingertips, seen from above
+            return (shaker.x + (tips - back) * dx, shaker.y + (tips - back) * dy,
+                    z + GRIPPER_LENGTH * math.sin(pitch))
 
         near = wrist(-radius - STIR_SHORT)   # fingertips just short of the shaker
         far = wrist(radius + STIR_PAST)      # swept across, the handle between the fingers
         middle = wrist(radius + STIR_PAST - STIR_BACK)
-        entry = (near[0], near[1], z + STIR_ENTRY)
-        done = (middle[0], middle[1], z + STIR_LIFT)
+        entry = (near[0], near[1], near[2] + STIR_ENTRY)
+        done = (middle[0], middle[1], middle[2] + STIR_LIFT)
 
         circle = []
         for i in range(MIX_TURNS * MIX_POINTS_PER_TURN + 1):
             angle = out + 2.0 * math.pi * i / MIX_POINTS_PER_TURN
             circle.append((middle[0] + MIX_RADIUS * math.cos(angle),
-                           middle[1] + MIX_RADIUS * math.sin(angle), z))
+                           middle[1] + MIX_RADIUS * math.sin(angle), middle[2]))
 
         # The wrist and forearm come in low between the robot and the shaker
-        for color, cup in self.cups.items():
+        for color, cup in self.cups.items() if not pitch else ():
             along = cup.x * dx + cup.y * dy
             across = abs(cup.x * dy - cup.y * dx)
             if 0.0 < along < reach and across < 0.15:
