@@ -109,6 +109,15 @@ SWEEP_EXTRA_HEIGHT = 0.10
 # uses sweep images taken slower than its sweep_max_speed and
 # sweep_max_turn_rate_deg, so raise those too if you raise this.
 SWEEP_JOINT_SPEED = 0.40
+# On the robot the sweep never gets near that speed: it ran at 4 cm/s, the
+# fastest joint at 0.08 rad/s, 14 s for 58 cm. Its pace is set by the
+# acceleration: the executor slows a whole move to its sharpest bend, and the
+# line through the points on the way is not quite straight in joint space.
+# This is the hardest any joint speeds up on the sweep, rad/s^2. The pace
+# goes with its square root: 12 is twice as fast as the executor's usual 3.
+# At that the vision node still gets each thing in 7 to 12 images (it had 15
+# to 25, and needs 3). Lower it if the sweep misses things
+SWEEP_JOINT_ACCEL = 12.0
 SWEEP_VIA_STEP = 0.05  # the line is held by passing through points this far apart, m
 LOOK_SEC = 1.0        # hold still this long at each end of the sweep
 # The empty gripper's move from one cup (or the end of the closer looks) to
@@ -1244,7 +1253,8 @@ class Planner(Node):
         # One direct move through points close together on the line, so the
         # camera stays on it and level, and does not stop. If the executor
         # cannot do that, the same line in stops.
-        last = camera_at(x_end, 'the end of the sweep', direct=True, speed=SWEEP_JOINT_SPEED)
+        last = camera_at(x_end, 'the end of the sweep', direct=True, speed=SWEEP_JOINT_SPEED,
+                         accel=SWEEP_JOINT_ACCEL)
         count = max(1, math.ceil((x_end - x_start) / SWEEP_VIA_STEP))
         on_the_way = [camera_at(x_start + (x_end - x_start) * i / count, '')
                       for i in range(1, count)]
@@ -2384,18 +2394,23 @@ class Planner(Node):
             jobs.append(self._tip(job, job.pour_pivot, first, tilt,
                                   f'tip {cup} {deg(tilt):.0f} degrees', group, False))
         jobs.append(Wait(hold, f'let the {job.color} beads pour', group=group))
-        # back the way it came, ending upright where it was lifted
-        if tilt > first:
-            jobs.append(self._tip(job, job.pour_pivot, tilt, first,
-                                  f'tip {cup} back to {deg(first):.0f} degrees', group, True))
+        # back, ending upright where it was lifted, above where it stood
         if job.carry_via:
+            # the fallback pour: the way it came
+            if tilt > first:
+                jobs.append(self._tip(job, job.pour_pivot, tilt, first,
+                                      f'tip {cup} back to {deg(first):.0f} degrees',
+                                      group, True))
             jobs += [
                 self._carry(job, [job.pour_pivot, *reversed(job.carry_via), job.pivot], first,
                             f'carry {cup} back', group, True),
                 self._tip(job, job.pivot, first, 0.0, f'{cup} upright', group, True)]
         else:
-            jobs.append(self._tip_carry(job, [job.pour_pivot, job.pivot], first, 0.0,
-                                        f'carry {cup} back, turning it upright', group, True))
+            # in one move, turned upright on the way from the pouring tilt:
+            # the set-down that follows only lowers it
+            jobs.append(self._tip_carry(job, [job.pour_pivot, job.pivot], tilt, 0.0,
+                                        f'carry {cup} back, turning it upright', group, True,
+                                        carry=first))
         del self.pour_trail
 
         self.job_queue = jobs + self.job_queue
@@ -2447,16 +2462,17 @@ class Planner(Node):
                    for a in tilt_steps(start, end, POUR_STEP_DEG)], group, poured)
         return move
 
-    def _tip_carry(self, pour, lips, start, end, label, group, poured):
+    def _tip_carry(self, pour, lips, start, end, label, group, poured, carry=None):
         """Return the one Move that carries the cup's lip from lips[0] to lips[1] while tipping it.
 
         The tilt goes from `start` to `end` in step with the way gone, so the
         cup turns and travels at once and every joint turns steadily: one
         move with no corner in it. It passes through poses CARRY_VIA_STEP
-        and POUR_VIA_DEG apart at most. If the executor cannot do that, the
-        tipping and the carry are done one after the other in stops, the
-        tipping where the cup is further from the shaker, and if one of
-        those fails too, Recover.
+        and POUR_VIA_DEG apart at most. If the executor cannot do that, it
+        goes in stops: tipped from `start` to `carry` at lips[0], carried
+        like that, and tipped from `carry` to `end` at lips[1]; if one of
+        those fails too, Recover. `carry` is the tilt for that carry: the
+        greater of `start` and `end` unless given.
         """
         a, b = lips
         count = max(1, math.ceil(math.dist(a, b) / CARRY_VIA_STEP),
@@ -2472,14 +2488,14 @@ class Planner(Node):
                          for m in (pose(i / count) for i in range(1, count)))
         move.direct = True
         move.speed, move.accel = FAST_SPEED, FAST_ACCEL
-        tips = tilt_steps(start, end, POUR_STEP_DEG)
+        carry = max(start, end) if carry is None else carry
         stops = max(1, math.ceil(math.dist(a, b) / LINE_STEP))
-        if abs(end) > abs(start):  # on the way to the shaker: tip first, where it was lifted
-            poses = [pose(0.0, angle) for angle in tips] \
-                + [pose(i / stops, end) for i in range(1, stops + 1)]
-        else:                      # on the way back: carry first, turn upright there
-            poses = [pose(i / stops, start) for i in range(1, stops + 1)] \
-                + [pose(1.0, angle) for angle in tips]
+        poses = [pose(i / stops, carry) for i in range(1, stops + 1)]
+        if abs(carry - start) > 1e-9:
+            poses = [pose(0.0, angle)
+                     for angle in tilt_steps(start, carry, POUR_STEP_DEG)] + poses
+        if abs(end - carry) > 1e-9:
+            poses += [pose(1.0, angle) for angle in tilt_steps(carry, end, POUR_STEP_DEG)]
         move.fallback = self._stops(pour, poses, group, poured)
         return move
 
