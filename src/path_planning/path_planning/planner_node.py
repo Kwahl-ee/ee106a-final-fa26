@@ -194,10 +194,11 @@ POUR_HOLD_SEC = 2.0       # how long the cup is held tipped for the beads to run
 # WALL_SLIDE_DEG). The cup is tipped to DUMP_TILT_DEG and held DUMP_HOLD_SEC.
 # False: tip as far as the model says for the amount.
 DUMP_WHOLE_CUP = True
-# As little as empties the cup: at 95 the wall below the pouring lip slopes
-# 14 degrees down to it and the floor is past vertical, 13 degrees past where
-# the beads were seen to roll out (wall_out). Raise it if beads stay in.
-DUMP_TILT_DEG = 95.0
+# At 105 the wall below the pouring lip slopes 24 degrees down to it and the
+# floor is past vertical, 23 degrees past where the beads were seen to roll
+# out (wall_out). Was 95: not deep enough on the robot, beads stayed in.
+# Raise it if beads still stay in.
+DUMP_TILT_DEG = 105.0
 DUMP_HOLD_SEC = 4.0  # longer than at a steeper tilt: the beads run out more slowly
 # The cup is carried tipped at least this many degrees short of the tilt at
 # which the first beads would come out
@@ -315,12 +316,15 @@ SPOON_GRIP_HEIGHT = 0.15
 # keep that under where the bowl starts
 SPOON_GRIP_STEP = 0.01
 SPOON_GRIP_MAX_HEIGHT = 0.16
-SPOON_SHORT = 0.03        # the level gripper comes in with its fingertips this far short of it
+# The level gripper comes down in line with the stem with its fingertips this
+# far short of it. Was 0.03: moved back 2 cm with SPOON_PAST, so it still
+# comes in 3 cm along its own axis before closing
+SPOON_SHORT = 0.05
 # It closes once the fingertips (GRIPPER_LENGTH from the wrist) are this far
-# past the stem. 0 puts the stem in the tips of the fingers. Was 0.02: on the
-# robot the gripper went too far and the tips did not catch the stem. Below 0
-# stops shorter still
-SPOON_PAST = 0.0
+# past the stem; below 0 they stop short of it. Was 0.02, then 0.0: on the
+# robot the gripper still went too far and the tips did not catch the stem
+# (the real fingers reach further than GRIPPER_LENGTH says)
+SPOON_PAST = -0.02
 SPOON_ENTRY = 0.10        # it is laid level this far above where it comes in
 # The level gripper comes at the spoon's stem, and at the shaker to stir,
 # pointing straight out from the robot if it can, else turned this many
