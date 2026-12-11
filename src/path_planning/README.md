@@ -508,8 +508,10 @@ not part of that check.
   bowl's tip is 3.5 cm inside the shaker, under its top (`SPOON_DROP_GAP`
   -0.035; 1.5 cm above was too high on the robot), from the shaker's height
   and where the spoon is gripped only, and
-  lets go. It goes back up, turns the camera back on top with the hand
-  empty and waits 1 s (`SPOON_SETTLE_SEC`); the stirring below comes after
+  lets go. With the hand empty it goes back up in one move: straight up
+  until the fingers are 5 cm above the spoon's top, then on up while the
+  gripper is levelled and the camera turned back on top (if the executor
+  cannot do that in one move: up, level, turn back, one by one). It waits 1 s (`SPOON_SETTLE_SEC`); the stirring below comes after
   the pours. So the camera is
   only under the gripper high up, never near the shaker or the table. In a
   model with the lens 8 cm off the tool's axis, the half turn is 40 cm above
@@ -550,12 +552,14 @@ not part of that check.
   seen, is within 1.5 cm of the middle (`TAPE_MIN_OFFSET`), the camera
   cannot get above the shaker, or no heading can be solved, the mouth is
   swept as follows.
-- Either way of taking the spoon in the shaker is tried level first, then
-  pointing 17° down from level at the same heading (`GRAB_PITCHES_DEG`; the
-  spoon leans about that much, so the fingers still close across its
-  handle). The fingertips go where they would level; the wrist is 4 cm
-  higher and a little further back, easier to reach low down close to the
-  robot.
+- With the tape seen, the handle is taken level going forward (pointing
+  straight out from the robot) if MoveIt can solve that; else from the
+  inside of the shaker outward, pointing the way the spoon leans and 17°
+  down from level (`GRAB_TILT_DEG`: the spoon leans about that much, so
+  the gripper is square to its handle), straight along the lean and turned
+  30° either way (`GRAB_TILT_HEADINGS_DEG`), the wrist over the shaker's
+  mouth; else level at the other headings. Without the tape the sweep is
+  level.
 - Mixing without the tape: a spoon stands in the shaker, leaning on the rim
   somewhere. The
   open gripper is laid level, pointing away from the robot, fingers closing

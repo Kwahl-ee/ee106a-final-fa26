@@ -1039,24 +1039,53 @@ run ended. Not tried on the robot.
    a move that used to be refused may now run. If one swings, send the run
    folder.
 
-### 35. Spoon in the shaker taken pointing up to 17° down (planner)
+### 35. Spoon in the shaker taken from the inside outward, 17° down (planner)
 
-The spoon leans about 17° in the shaker, so the gripper may point down by
-up to that and still close across its handle. At each heading the planner
-now tries the gripper level first and then pointing 17° down
-(`GRAB_PITCHES_DEG`), for both the grab where the tape put the handle and
-the sweep across the mouth. The fingertips go where they did; the wrist is
-4 cm higher and a little further back, which should be easier for the arm
-to reach low down close to the robot, where the level gripper has often had
-no solution. Not tried on the robot, and not checked against MoveIt here.
+The spoon leans outward in the shaker, about 17° from upright. With the
+tape seen, the ways of taking its handle are now, in order:
+
+1. Level, going forward to the handle, pointing straight out from the robot.
+2. From the inside of the shaker outward: pointing the way the spoon leans
+   (from the shaker's middle to the handle) and 17° down from level
+   (`GRAB_TILT_DEG`), so the gripper is square to the leaning handle. Then
+   the same turned 30° either way (`GRAB_TILT_HEADINGS_DEG`). The wrist is
+   over the shaker's mouth, 4 cm higher than the fingertips.
+3. Level again, turned 30, 60 or 90° either way from pointing straight out.
+
+Without the tape the mouth is swept with the gripper level, as before. (A
+first version tried 17° down at every heading; that is gone.) If the spoon
+leans toward the robot, way 2 points the gripper back at the robot and
+MoveIt will most likely refuse it. Not tried on the robot, and not checked
+against MoveIt here.
 
 1. `colcon build --packages-select path_planning && source install/setup.bash`
 2. Spoon and shaker, `custom_recipe:="{red: 0}"`, hand on the e-stop. The
-   log says `Stirring by ..., pointing 17 degrees down from level` when
-   level could not be solved; the `no_path` events in the run record say
-   which headings and tilts were refused and why.
-3. Pointing down, check the fingers still close on the handle and the
-   gripper's body clears the shaker's lip.
+   log says `Stirring by taking the spoon's handle from the inside of the
+   shaker outward, ...` when that way is used; the `no_path` events in the
+   run record say which ways were refused and why.
+3. Coming from the inside, the open fingers come down into the shaker's
+   mouth 3 cm short of the handle and the gripper's body passes over the
+   far lip: watch both. If the body touches the lip, raise `GRAB_ABOVE`.
+
+### 36. Up from the shaker and turning back in one move (planner)
+
+After the spoon is let go in the shaker, the gripper used to go straight
+up, level itself, and then turn the camera back on top on the spot: three
+or four moves. Now it is one (`up from the shaker, turning the camera back
+on top`): straight up, the open fingers still either side of the stem,
+until they are 5 cm above the spoon's top (`SPOON_CLEARANCE`), then on up
+while the gripper is levelled and turned back, ending where it used to with
+the camera on top. By the time the camera has swung 6 cm out to the side it
+is 19 cm above the table, over the cups and the shaker. If the executor
+cannot do it in one, it does the old moves one by one. Not tried on the
+robot.
+
+1. `colcon build --packages-select path_planning && source install/setup.bash`
+2. Spoon and shaker, `custom_recipe:="{red: 0}"`, hand on the e-stop. Watch
+   the fingers leave the spoon before the gripper starts to turn; if they
+   catch the spoon's top, raise `SPOON_CLEARANCE`.
+3. `going in steps` after it means the executor refused the single move:
+   send the run folder.
 
 ## Open issues
 
