@@ -13,7 +13,9 @@ bool direct
 # Top speed (rad/s) and hardest speeding up (rad/s^2) of any joint during a
 # direct move. 0 (the default) means the executor's own max_joint_speed and
 # max_joint_accel. Anything over its joint_speed_limit or joint_accel_limit
-# is cut down to that.
+# is cut down to that. A short move that is not direct (a straight line of
+# the wrist) runs max_joint_speed over the executor's own times as fast as
+# it usually does: twice the speed asked for, twice as fast.
 float64 max_joint_speed
 float64 max_joint_accel
 # Poses to pass through on the way, in order, without stopping. Only for a

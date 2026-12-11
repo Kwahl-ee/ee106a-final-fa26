@@ -194,8 +194,8 @@ class ArmExecutor(Node):
         self.ik_max_base_off = self.get_parameter('ik_max_base_off').value
         self.declare_parameter('joint_speed_limit', 2.4)
         self.joint_speed_limit = self.get_parameter('joint_speed_limit').value
-        # was 6.0: raised for the stirring, the only move that asks for more
-        self.declare_parameter('joint_accel_limit', 9.0)
+        # was 6.0, then 9.0: raised for the stirring, the only move that asks for more
+        self.declare_parameter('joint_accel_limit', 36.0)
         self.joint_accel_limit = self.get_parameter('joint_accel_limit').value
 
         self.active_goal = None  # the GoToPose goal being run, so it can be cancelled
@@ -247,7 +247,9 @@ class ArmExecutor(Node):
         With `direct`, go in a straight line in joint space if nothing is in
         the way of one, and only otherwise plan as usual. `speed` (rad/s) and
         `accel` (rad/s^2) are the most any joint does in a direct move; 0
-        means max_joint_speed and max_joint_accel. `via` is a list of
+        means max_joint_speed and max_joint_accel. A straight line of the
+        wrist (a short move that is not direct) runs `speed` over
+        max_joint_speed times as fast as it usually does. `via` is a list of
         (x, y, z, qx, qy, qz, qw) poses for a direct move to pass through
         without stopping; with those, the move fails if it cannot be direct.
         On failure, self.fail_reason says why.
@@ -271,8 +273,13 @@ class ArmExecutor(Node):
                     self.joint_state, x, y, z, qx, qy, qz, qw)
                 if traj is not None and fraction >= 0.999:
                     self.get_logger().info('Moving in a straight line')
+                    # a goal that asks for its own top speed runs that much
+                    # faster (or slower) than a straight line usually does
+                    top = min(speed, self.joint_speed_limit) if speed > 0.0 \
+                        else self.max_joint_speed
                     return self._execute_joint_trajectory(slow_down(
-                        traj.joint_trajectory, self.straight_line_speed, self.max_joint_speed))
+                        traj.joint_trajectory,
+                        self.straight_line_speed * top / self.max_joint_speed, top))
                 self.get_logger().info(
                     f'Only {fraction:.0%} of the straight line solved, planning in joint space')
 

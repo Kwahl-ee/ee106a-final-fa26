@@ -115,8 +115,18 @@ LOOK_SEC = 1.0        # hold still this long at each end of the sweep
 # above the next cup's lip: twice what the executor's own max_joint_speed and
 # max_joint_accel were (0.8 and 2.0; now 1.2 and 3.0). Lower both if it is
 # too fast. The executor caps them at its joint_speed_limit and joint_accel_limit.
-CUP_TO_CUP_SPEED = 1.6
-CUP_TO_CUP_ACCEL = 4.0
+CUP_TO_CUP_SPEED = 2.4   # was 1.6
+CUP_TO_CUP_ACCEL = 6.0   # was 4.0
+# Every move made clear of the table runs at twice the executor's usual pace
+# (its max_joint_speed 1.2 rad/s and max_joint_accel 3.0 rad/s^2): to above a
+# place, lifting, tipping and carrying a cup, laying the gripper level,
+# letting go and rising. These are also the most the executor lets a move ask
+# for in speed (joint_speed_limit). Moves that come down onto something (a
+# lip, the spoon's stem, the table, into the shaker) and the sweep keep the
+# usual pace. FAST is what such a Move is given
+FAST_SPEED = 2.4
+FAST_ACCEL = 6.0
+FAST = {'speed': FAST_SPEED, 'accel': FAST_ACCEL}
 # A sphere of this radius round the camera lens is fixed to the wrist in
 # MoveIt's planning scene, so nothing is planned that folds the arm onto the
 # camera or its mount, or puts them through the table. The camera fits in a
@@ -308,11 +318,13 @@ STIR_LIFT = 0.10          # and goes straight up this far after letting the spoo
 STIR_RAISE = 0.015
 # How hard the stirring goes: the most any joint does, in rad/s and rad/s^2.
 # The executor caps them at its joint_speed_limit and joint_accel_limit (2.4
-# and 9.0). The small circles are all bends, so the acceleration sets the
+# and 36.0). The small circles are all bends, so the acceleration sets the
 # pace: the time goes with 1 over its square root. Were 1.0 and 3.0, then
-# 1.3 and 4.0: too slow. Lower MIX_ACCEL if the shaker is dragged about
+# 1.3 and 4.0, then 2.4 and 9.0: twice as fast needs four times the
+# acceleration. 36 is hard on the arm and the shaker: if the arm stops itself
+# (a protective stop) or the shaker is dragged about, lower MIX_ACCEL
 MIX_SPEED = 2.4
-MIX_ACCEL = 9.0
+MIX_ACCEL = 36.0
 
 # ---------------------------------------------------------------------------
 # The spoon standing on the table, on its flat disc with the bowl up. If the
@@ -1278,7 +1290,7 @@ class Planner(Node):
         height = max(REFINE_HEIGHT, SPOON_LENGTH + CAMERA_GUARD_RADIUS + SPOON_CLEARANCE)
         return [self._camera_move(x, y, self.table_z + height, yaw,
                                   f'above the {label or "thing"} at ({x:.2f}, {y:.2f})',
-                                  optional=True, direct=True),
+                                  optional=True, direct=True, **FAST),
                 Refine(x, y, label)]
 
     def _try_backup(self, label):
@@ -1424,7 +1436,7 @@ class Planner(Node):
                  speed=CUP_TO_CUP_SPEED, accel=CUP_TO_CUP_ACCEL),
             *line_moves(above, hold, f'the {side} lip of {name}', yaw=yaw),
             Grip(open=False),
-            *line_moves(hold, lifted, f'lift {name}', yaw=yaw),
+            *line_moves(hold, lifted, f'lift {name}', yaw=yaw, **FAST),
             # tip it, carry it to the shaker, pour, and bring it back upright
             Pour(color, amount, toward=toward, wrist=lifted, yaw=yaw, pivot=pivot,
                  pour_pivot=pour_pivot, bead_height=bead_height, carry_via=carry_via,
@@ -1432,7 +1444,7 @@ class Planner(Node):
             # put it back where it was
             *line_moves(lifted, hold, f'set {name} down', yaw=yaw, group=set_down),
             Grip(open=True),
-            *line_moves(hold, above, f'let go of {name}', yaw=yaw, group=set_down),
+            *line_moves(hold, above, f'let go of {name}', yaw=yaw, group=set_down, **FAST),
         ]
 
     def plan_mix(self, skip=0):
@@ -1532,10 +1544,13 @@ class Planner(Node):
             for i in range(1, count):
                 part = now * Rotation.from_rotvec(turn * i / count)
                 jobs.append(Move(*top, f'above the place beside {where}, turning the tool',
-                                 quat=tuple(float(v) for v in part.as_quat()), direct=True))
+                                 quat=tuple(float(v) for v in part.as_quat()), direct=True,
+                                 **FAST))
         jobs += [
-            Move(*top, f'above the place beside {where}, tool down', quat=down, direct=True),
-            Move(*top, f'{LEVEL_LABEL} beside {where}', quat=quat, direct=True, via=tipping),
+            Move(*top, f'above the place beside {where}, tool down', quat=down, direct=True,
+                 **FAST),
+            Move(*top, f'{LEVEL_LABEL} beside {where}', quat=quat, direct=True, via=tipping,
+                 **FAST),
         ]
         return top, jobs
 
@@ -1616,7 +1631,7 @@ class Planner(Node):
             Move(*middle, 'stir with the spoon', quat=quat, optional=True, direct=True,
                  speed=MIX_SPEED, accel=MIX_ACCEL, via=tuple(circle)),
             Grip(open=True),
-            Move(*done, 'let go of the spoon', quat=quat),
+            Move(*done, 'let go of the spoon', quat=quat, **FAST),
         ]
 
     def stir_at(self, turn=0.0, pitch=0.0):
@@ -1701,7 +1716,7 @@ class Planner(Node):
             Move(*middle, 'stir with the spoon', quat=quat, optional=True, direct=True,
                  speed=MIX_SPEED, accel=MIX_ACCEL, via=tuple(circle)),
             Grip(open=True),
-            Move(*done, 'let go of the spoon', quat=quat),
+            Move(*done, 'let go of the spoon', quat=quat, **FAST),
         ]
 
     def camera_offset(self, quat):
@@ -1832,7 +1847,7 @@ class Planner(Node):
         self._check_path(over, [drop, over], drop_quat, 'Cannot hold it over the shaker',
                          'the way down to the shaker')
         level_again = [Move(*over, 'level the empty gripper', quat=down_at_shaker,
-                            direct=True)] if pitch else []
+                            direct=True, **FAST)] if pitch else []
         # The spoon is turned bowl down on the way to the shaker, in one
         # move: from `lifted` to `over`, both at the height where the turning
         # spoon and the camera clear everything, the tool swings round to
@@ -1853,7 +1868,7 @@ class Planner(Node):
         flip.fallback = (
             Move(*lifted, 'turn the spoon bowl down', quat=down, direct=True, via=turning,
                  speed=SPOON_FLIP_SPEED, accel=SPOON_FLIP_ACCEL),
-            Move(*over, 'carry the spoon over the shaker', quat=drop_quat, direct=True),
+            Move(*over, 'carry the spoon over the shaker', quat=drop_quat, direct=True, **FAST),
         )
         # Away from the shaker in two moves. First straight up, the open
         # fingers still either side of the stem, until they are
@@ -1877,7 +1892,7 @@ class Planner(Node):
                     quat=up_at_shaker, direct=True, via=leaving,
                     speed=SPOON_RETURN_SPEED, accel=SPOON_RETURN_ACCEL)
         away.fallback = (
-            *line_moves(free, over, 'up from the shaker', quat=drop_quat),
+            *line_moves(free, over, 'up from the shaker', quat=drop_quat, **FAST),
             *level_again,
             Move(*over, 'turn the camera back on top', quat=up_at_shaker, direct=True,
                  via=back, speed=SPOON_RETURN_SPEED, accel=SPOON_RETURN_ACCEL),
@@ -1891,7 +1906,7 @@ class Planner(Node):
                         quat=up),
             Move(*hold, 'fingers round the spoon\'s stem', quat=up),
             Grip(open=False),
-            *line_moves(hold, lifted, 'lift the spoon', quat=up),
+            *line_moves(hold, lifted, 'lift the spoon', quat=up, **FAST),
             flip,
             *line_moves(over, drop, 'lower the spoon to the shaker', quat=drop_quat),
             Grip(open=True),
@@ -2351,13 +2366,20 @@ class Planner(Node):
         deg = math.degrees
         # every pose the cup gets to on the way, so a Recover can take it back
         self.pour_trail = [self._tipped(job, job.pivot, 0.0, 'upright')]
-        jobs = [
-            # tip it where it was lifted, then carry it over the shaker like that
-            self._tip(job, job.pivot, 0.0, first, f'tip {cup} {deg(first):.0f} degrees',
-                      group, False),
-            self._carry(job, [job.pivot, *job.carry_via, job.pour_pivot], first,
-                        f'carry {cup} to the shaker', group, False),
-        ]
+        if job.carry_via:
+            # the fallback pour goes over the shaker and down: tipped where it
+            # was lifted first, so the cup's wall is never low over the rim
+            jobs = [
+                self._tip(job, job.pivot, 0.0, first, f'tip {cup} {deg(first):.0f} degrees',
+                          group, False),
+                self._carry(job, [job.pivot, *job.carry_via, job.pour_pivot], first,
+                            f'carry {cup} to the shaker', group, False),
+            ]
+        else:
+            # tipped on the way to the shaker, in one move
+            jobs = [self._tip_carry(job, [job.pivot, job.pour_pivot], 0.0, first,
+                                    f'carry {cup} to the shaker, tipping it '
+                                    f'{deg(first):.0f} degrees', group, False)]
         if tilt > first:
             jobs.append(self._tip(job, job.pour_pivot, first, tilt,
                                   f'tip {cup} {deg(tilt):.0f} degrees', group, False))
@@ -2366,9 +2388,14 @@ class Planner(Node):
         if tilt > first:
             jobs.append(self._tip(job, job.pour_pivot, tilt, first,
                                   f'tip {cup} back to {deg(first):.0f} degrees', group, True))
-        jobs += [self._carry(job, [job.pour_pivot, *reversed(job.carry_via), job.pivot], first,
-                             f'carry {cup} back', group, True),
-                 self._tip(job, job.pivot, first, 0.0, f'{cup} upright', group, True)]
+        if job.carry_via:
+            jobs += [
+                self._carry(job, [job.pour_pivot, *reversed(job.carry_via), job.pivot], first,
+                            f'carry {cup} back', group, True),
+                self._tip(job, job.pivot, first, 0.0, f'{cup} upright', group, True)]
+        else:
+            jobs.append(self._tip_carry(job, [job.pour_pivot, job.pivot], first, 0.0,
+                                        f'carry {cup} back, turning it upright', group, True))
         del self.pour_trail
 
         self.job_queue = jobs + self.job_queue
@@ -2414,9 +2441,46 @@ class Planner(Node):
         move.via = tuple((m.x, m.y, m.z, m.quat)
                          for m in (self._tipped(pour, pivot, a, label) for a in on_the_way))
         move.direct = True
+        move.speed, move.accel = FAST_SPEED, FAST_ACCEL
         move.fallback = self._stops(
             pour, [self._tipped(pour, pivot, a, label)
                    for a in tilt_steps(start, end, POUR_STEP_DEG)], group, poured)
+        return move
+
+    def _tip_carry(self, pour, lips, start, end, label, group, poured):
+        """Return the one Move that carries the cup's lip from lips[0] to lips[1] while tipping it.
+
+        The tilt goes from `start` to `end` in step with the way gone, so the
+        cup turns and travels at once and every joint turns steadily: one
+        move with no corner in it. It passes through poses CARRY_VIA_STEP
+        and POUR_VIA_DEG apart at most. If the executor cannot do that, the
+        tipping and the carry are done one after the other in stops, the
+        tipping where the cup is further from the shaker, and if one of
+        those fails too, Recover.
+        """
+        a, b = lips
+        count = max(1, math.ceil(math.dist(a, b) / CARRY_VIA_STEP),
+                    math.ceil(math.degrees(abs(end - start)) / POUR_VIA_DEG - 1e-9))
+
+        def pose(share, angle=None):
+            lip = tuple(p + (q - p) * share for p, q in zip(a, b))
+            return self._tipped(pour, lip, start + (end - start) * share
+                                if angle is None else angle, label)
+
+        move = self._tipped(pour, b, end, label, group)
+        move.via = tuple((m.x, m.y, m.z, m.quat)
+                         for m in (pose(i / count) for i in range(1, count)))
+        move.direct = True
+        move.speed, move.accel = FAST_SPEED, FAST_ACCEL
+        tips = tilt_steps(start, end, POUR_STEP_DEG)
+        stops = max(1, math.ceil(math.dist(a, b) / LINE_STEP))
+        if abs(end) > abs(start):  # on the way to the shaker: tip first, where it was lifted
+            poses = [pose(0.0, angle) for angle in tips] \
+                + [pose(i / stops, end) for i in range(1, stops + 1)]
+        else:                      # on the way back: carry first, turn upright there
+            poses = [pose(i / stops, start) for i in range(1, stops + 1)] \
+                + [pose(1.0, angle) for angle in tips]
+        move.fallback = self._stops(pour, poses, group, poured)
         return move
 
     def _carry(self, pour, lips, angle, label, group, poured):
@@ -2432,6 +2496,7 @@ class Planner(Node):
         assert math.dist(path[0], (pa.x, pa.y, pa.z)) < 1e-9
         move.via = tuple(path_points(path, CARRY_VIA_STEP)[:-1])
         move.direct = True
+        move.speed, move.accel = FAST_SPEED, FAST_ACCEL
         # if the executor cannot do that, go along the same path in stops
         move.fallback = self._stops(
             pour, [Move(*point, label, yaw=pour.yaw, quat=move.quat)
