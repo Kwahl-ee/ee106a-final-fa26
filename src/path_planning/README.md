@@ -513,8 +513,10 @@ not part of that check.
   (`spoon_side`; the log says `The spoon leans on the shaker's rim N degrees
   round from +x`). The level gripper, camera on top, then comes straight at
   the handle where it rests on the rim (`GRAB_HANDLE_RADIUS` out from the
-  middle), from that side, its middle 3.5 cm above the shaker's top
-  (`GRAB_ABOVE`) so the fingers pass over the lip. It stops with the
+  middle), from that side, its middle 2.5 cm under the shaker's top as
+  the planner has it (`GRAB_ABOVE` -0.025; 3.5 cm above was 6 cm too high
+  on the robot). The shaker is not in MoveIt's scene: watch the fingers at
+  the lip. It stops with the
   fingertips 2 cm past the handle (`STIR_PAST`), closes, carries the handle
   to the middle and stirs as below (`grab_at`). If MoveIt cannot solve
   coming from that side it is turned 30° at a time about the handle, up to

@@ -753,7 +753,9 @@ and the planner asks the vision node for the tape (`/refine_cup` with the
 new goal field `want: "tape"`). The side of the shaker's middle the tape is
 on is the side the spoon leans on (`spoon_side`). The level gripper then
 comes straight at the handle where it rests on the rim, from that side,
-3.5 cm above the shaker's top (`GRAB_ABOVE`), closes with the fingertips 2 cm past
+2.5 cm under the shaker's top as the planner has it (`GRAB_ABOVE` -0.025;
+3.5 cm above it was 6 cm too high on the robot, the leaning spoon's handle
+ends lower), closes with the fingertips 2 cm past
 it, carries it to the middle and stirs (`grab_at`). If MoveIt cannot solve
 coming from that side, the gripper is turned 30° at a time about the handle
 (`GRAB_HEADINGS_DEG`). If the tape is not seen, is within 1.5 cm of the
