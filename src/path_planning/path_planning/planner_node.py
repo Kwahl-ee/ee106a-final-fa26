@@ -247,7 +247,7 @@ DUMP_WHOLE_CUP = True
 # out (wall_out). Was 95: not deep enough on the robot, beads stayed in.
 # Raise it if beads still stay in.
 DUMP_TILT_DEG = 105.0
-DUMP_HOLD_SEC = 1.0  # was 4.0: on the robot the beads are out well before that
+DUMP_HOLD_SEC = 2.0  # was 4.0, then 1.0: a second was not quite enough on the robot
 # The cup is carried tipped at least this many degrees short of the tilt at
 # which the first beads would come out
 SPILL_MARGIN_DEG = 8.0
@@ -301,7 +301,9 @@ FALLBACK_POUR_SIDE = 0.0
 # Set MIX_TURNS to 0 to leave mixing out. Placeholders: try these on the robot!
 # ---------------------------------------------------------------------------
 MIX_TURNS = 8             # was 4
-MIX_RADIUS = 0.02         # of the circle the gripper moves the handle round, in meters
+# of the circle the gripper moves the handle round, in meters. Was 0.02: a
+# little wider. The shaker's mouth is 4.25 cm from its middle to its rim
+MIX_RADIUS = 0.0235
 MIX_POINTS_PER_TURN = 16  # poses per circle that the executor passes through
 # The middle of the level gripper is this far above the shaker's top: 1 cm
 # below it. Was 0.03, then 0.0: too high to catch the handle well on the
