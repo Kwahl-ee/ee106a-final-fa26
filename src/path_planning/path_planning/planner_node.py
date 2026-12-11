@@ -283,13 +283,14 @@ GRAB_ABOVE = -0.025
 # The handle is taken to cross that height this far out from the shaker's
 # middle: it rests on the rim and leans out a little above it
 GRAB_HANDLE_RADIUS = SHAKER_DIAMETER / 2.0
-# The gripper takes the spoon in the shaker level if MoveIt can solve that,
-# else pointing down by each of these (degrees from level), tried in this
-# order at each heading. The spoon leans about 17 degrees in the shaker, so
-# up to that the fingers still close across its handle. Pointing down, the
-# wrist is higher and further back for the same place of the fingertips,
-# which is easier for the arm to reach low down close to the robot
-GRAB_PITCHES_DEG = (0.0, 17.0)
+# The spoon leans outward in the shaker, about this many degrees from
+# upright. The gripper can take its handle from the inside of the shaker
+# outward, pointing the way the spoon leans and down from level by this
+# much: its axis is then square to the handle. Tried pointing straight along
+# the lean and turned by each of GRAB_TILT_HEADINGS_DEG from that. Pointing
+# down, the wrist is higher than the fingertips, over the shaker's mouth
+GRAB_TILT_DEG = 17.0
+GRAB_TILT_HEADINGS_DEG = (0.0, 30.0, -30.0)
 # Tape seen closer than this to the shaker's middle does not say which side
 # the spoon leans on: the mouth is swept as without it
 TAPE_MIN_OFFSET = 0.015
@@ -1417,35 +1418,38 @@ class Planner(Node):
         (spoon_side), straight forward to the handle there, pointing out
         from the robot, then turned by each of SPOON_HEADINGS_DEG (see
         grab_at); then sweeping across the mouth, pointing straight out from
-        the robot and turned by each of SPOON_HEADINGS_DEG (see stir_at). At
-        each heading the gripper is level, then pointing down by each of
-        GRAB_PITCHES_DEG. The
+        the robot and turned by each of SPOON_HEADINGS_DEG (see stir_at). With
+        the tape, right after the first of those: from the inside of the
+        shaker outward, the way the spoon leans and turned by each of
+        GRAB_TILT_HEADINGS_DEG, pointing GRAB_TILT_DEG down. The
         first `skip` are left out (the executor refused them), and the first
         of the rest that MoveIt can solve is returned with its number.
         Raises NoPath if none can be. Nothing moves in here.
         """
-        headings = [(turn, pitch) for turn in SPOON_HEADINGS_DEG for pitch in GRAB_PITCHES_DEG]
-        ways = [(self.grab_at, turn, pitch, 'going forward to the spoon\'s handle where the '
-                 'tape put it') for turn, pitch in headings] if self.spoon_side is not None \
-            else []
-        ways += [(self.stir_at, turn, pitch, 'sweeping across the mouth of the shaker')
-                 for turn, pitch in headings]
+        forward = 'going forward to the spoon\'s handle where the tape put it, the gripper level'
+        outward = (f'taking the spoon\'s handle from the inside of the shaker outward, the '
+                   f'gripper pointing {GRAB_TILT_DEG:.0f} degrees down')
+        ways = []
+        if self.spoon_side is not None:
+            ways.append((self.grab_at, SPOON_HEADINGS_DEG[0], False, forward))
+            ways += [(self.grab_at, turn, True, outward) for turn in GRAB_TILT_HEADINGS_DEG]
+            ways += [(self.grab_at, turn, False, forward) for turn in SPOON_HEADINGS_DEG[1:]]
+        ways += [(self.stir_at, turn, False, 'sweeping across the mouth of the shaker, the '
+                  'gripper level') for turn in SPOON_HEADINGS_DEG]
         first = None
-        for number, (plan, turn, pitch, what) in enumerate(ways):
+        for number, (plan, turn, lean, what) in enumerate(ways):
             if number < skip:
                 continue
+            where = (f'turned {turn:+.0f} degrees from '
+                     + ('the way the spoon leans' if lean else 'pointing straight out from '
+                        'the robot'))
             try:
-                jobs = plan(math.radians(turn), math.radians(pitch))
+                jobs = plan(math.radians(turn), True) if lean else plan(math.radians(turn))
             except NoPath as error:
                 first = first or error
-                self._event('no_path', what=f'{what}, turned {turn:+.0f} degrees, pointing '
-                            f'{pitch:.0f} degrees down', why=str(error))
+                self._event('no_path', what=f'{what}, {where}', why=str(error))
                 continue
-            self.get_logger().info(
-                f'Stirring by {what}, the gripper '
-                + ('pointing straight out from the robot' if not turn else
-                   f'turned {turn:+.0f} degrees from pointing straight out from the robot')
-                + (f', pointing {pitch:.0f} degrees down from level' if pitch else ', level'))
+            self.get_logger().info(f'Stirring by {what}, {where}')
             return number, jobs
         raise NoPath(f'{first or "The executor refused every way of catching the spoon"}, '
                      'and no other way of catching the spoon can be solved')
@@ -1511,7 +1515,7 @@ class Planner(Node):
         ]
         return top, jobs
 
-    def grab_at(self, turn=0.0, pitch=0.0):
+    def grab_at(self, turn=0.0, lean=False):
         """Return the jobs that take the spoon's handle where it leans on the rim, and stir.
 
         For when the tape on the spoon's base said which side of the shaker
@@ -1521,11 +1525,13 @@ class Planner(Node):
         its middle GRAB_ABOVE over the shaker's top, and goes forward along
         its own axis to the handle, pointing away from the robot along the
         line from its base to the handle, turned by `turn` (rad,
-        counterclockwise seen from above) about the handle, and pointing
-        down from level by `pitch` (rad): the handle is where it was, the
-        wrist higher and further back. Open, it stops with the fingertips
-        STIR_PAST past the handle, closes, carries the handle to the middle
-        of the shaker and stirs as stir_at does.
+        counterclockwise seen from above) about the handle. With `lean` it
+        comes from the inside of the shaker outward instead: pointing the
+        way the spoon leans (from the shaker's middle to the handle), turned
+        by `turn`, and down from level by GRAB_TILT_DEG, square to the
+        leaning handle, the wrist over the shaker's mouth. Open, it stops
+        with the fingertips STIR_PAST past the handle, closes, carries the
+        handle to the middle of the shaker and stirs as stir_at does.
 
         Raises NoPath if MoveIt cannot solve the moves. Nothing moves in here.
         """
@@ -1533,8 +1539,10 @@ class Planner(Node):
         side = self.spoon_side
         handle = (shaker.x + GRAB_HANDLE_RADIUS * math.cos(side),
                   shaker.y + GRAB_HANDLE_RADIUS * math.sin(side))
-        # the way the gripper points: out from the robot, toward the handle
-        out = math.atan2(handle[1], handle[0]) + turn
+        # the way the gripper points: out from the robot toward the handle, or
+        # the way the spoon leans, and then down as far as it leans
+        out = (side if lean else math.atan2(handle[1], handle[0])) + turn
+        pitch = math.radians(GRAB_TILT_DEG) if lean else 0.0
         dx, dy = math.cos(out), math.sin(out)
         quat = pitched_quat(level_quat(out, self.camera_mount[1]), pitch)
         # the tool's axis, from wrist_3_link out through the fingers
@@ -1724,8 +1732,10 @@ class Planner(Node):
         the bowl is now down and the camera under the gripper. At that height
         it goes over the shaker, tipped `pitch` the other way so the stem
         hangs straight down, comes down until the bowl's tip is
-        SPOON_DROP_GAP above the shaker's top, lets go, goes back up, levels
-        the gripper and turns the camera back on top with the hand empty.
+        SPOON_DROP_GAP above the shaker's top and lets go. With the hand
+        empty it goes back up in one move: straight up until the fingers are
+        clear of the spoon's top, then on up while the gripper is levelled
+        and the camera turned back on top.
 
         Raises NoPath if MoveIt cannot solve the moves. Nothing moves in here.
         """
@@ -1795,6 +1805,27 @@ class Planner(Node):
                          'the way down to the shaker')
         level_again = [Move(*over, 'level the empty gripper', quat=down_at_shaker,
                             direct=True)] if pitch else []
+        # Away from the shaker in one move: straight up with the open fingers
+        # still either side of the stem until they are SPOON_CLEARANCE above
+        # the spoon's top, then on up while the tool is levelled and turned
+        # back, so the camera is on top again when it gets to `over`. If the
+        # executor cannot do that: up, level, and turn back there, one by one
+        free_z = min(turn_z, max(drop_z, self.table_z + SPOON_LENGTH + SPOON_CLEARANCE))
+        count = max(1, math.ceil((free_z - drop_z) / CARRY_VIA_STEP))
+        leaving = [(drop[0], drop[1], drop_z + (free_z - drop_z) * i / count, drop_quat)
+                   for i in range(1, count + 1)]
+        for i in range(1, steps):
+            share = i / steps
+            leaving.append((drop[0], drop[1], free_z + (turn_z - free_z) * share, pitched_quat(
+                rolled_quat(down_at_shaker, -math.pi * share), pitch * (1.0 - share))))
+        away = Move(*over, 'up from the shaker, turning the camera back on top',
+                    quat=up_at_shaker, direct=True, via=tuple(leaving))
+        away.fallback = (
+            *line_moves(drop, over, 'up from the shaker', quat=drop_quat),
+            *level_again,
+            Move(*over, 'turn the camera back on top', quat=up_at_shaker, direct=True,
+                 via=back),
+        )
 
         return [
             Grip(open=True),
@@ -1810,10 +1841,7 @@ class Planner(Node):
             Move(*over, 'carry the spoon over the shaker', quat=drop_quat, direct=True),
             *line_moves(over, drop, 'lower the spoon to the shaker', quat=drop_quat),
             Grip(open=True),
-            *line_moves(drop, over, 'up from the shaker', quat=drop_quat),
-            *level_again,
-            Move(*over, 'turn the camera back on top', quat=up_at_shaker, direct=True,
-                 via=back),
+            away,
             Wait(SPOON_SETTLE_SEC, 'let the spoon settle in the shaker'),
         ]
 
