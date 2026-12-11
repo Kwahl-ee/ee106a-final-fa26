@@ -412,6 +412,16 @@ SPOON_PITCHES_DEG = (0.0, 10.0, -10.0, 20.0, -20.0)
 # the arm reaching back over its shoulder: the executor refuses those
 # (its ik_max_base_off, keep the two the same), so the planner does too
 IK_MAX_BASE_OFF = 1.2
+# The executor keeps the base joint within PAN_LIMIT_DEG of PAN_FRONT_DEG
+# (its pan_limit_deg and pan_front_deg, keep them the same), so the arm
+# never swings round to the back: the planner passes over a way whose first
+# pose needs the base further round than that. Nor does the shoulder
+# (shoulder_lift, -90 upright) lean further back than LIFT_BACK_LIMIT_DEG
+# (the executor's lift_back_limit_deg)
+PAN_FRONT_DEG = 285.0
+PAN_LIMIT_DEG = 50.0
+LIFT_BACK_LIMIT_DEG = -75.0
+LIFT_JOINT = 'shoulder_lift_joint'
 # The turning spoon, and the camera's guard sphere, stay this far above the
 # tallest thing on the table
 SPOON_CLEARANCE = 0.05
@@ -1986,7 +1996,16 @@ class Planner(Node):
         answer = self.moveit.compute_ik(turned, *point, quat)
         if answer is None or PAN_JOINT not in list(answer.name):
             return answer
-        off = abs(answer.position[list(answer.name).index(PAN_JOINT)] - turned.position[pan])
+        answer_pan = answer.position[list(answer.name).index(PAN_JOINT)]
+        from_front = abs((answer_pan - math.radians(PAN_FRONT_DEG) + math.pi)
+                         % (2.0 * math.pi) - math.pi)
+        if PAN_LIMIT_DEG > 0.0 and from_front > math.radians(PAN_LIMIT_DEG):
+            return None
+        lift = dict(zip(answer.name, answer.position)).get(LIFT_JOINT)
+        if LIFT_BACK_LIMIT_DEG < 0.0 and lift is not None \
+                and lift > math.radians(LIFT_BACK_LIMIT_DEG):
+            return None
+        off = abs(answer_pan - turned.position[pan])
         return answer if off <= IK_MAX_BASE_OFF else None
 
     # -----------------------------------------------------------------------

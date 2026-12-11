@@ -45,6 +45,8 @@ TRAJ_ACTION = '/scaled_joint_trajectory_controller/follow_joint_trajectory'
 ARM_JOINTS = ['shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
               'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint']
 PAN_JOINT = 'shoulder_pan_joint'
+LIFT_JOINT = 'shoulder_lift_joint'
+LIFT_RANGE = 2.4  # rad the shoulder may go forward of lift_back_limit_deg on a planned path
 DIRECT_CHECK_STEP = 0.05  # a direct move is checked for collisions every this many radians
 # Between two poses in a row of a move with via poses no joint should turn
 # more than this (rad). More means the IK jumped to another way of reaching
@@ -54,6 +56,7 @@ DIRECT_CHECK_STEP = 0.05  # a direct move is checked for collisions every this m
 # limits. Was 0.5, which also refused honest moves: tipping the gripper up to
 # level near a wrist singularity turns a wrist joint 0.76 rad in 15 degrees
 VIA_MAX_STEP = 1.0
+PLAN_TRIES = 3  # a planned path that swings the base past pan_limit_deg is planned again
 # Seeds tried, in turn, when the IK answer has the base turned away from the
 # goal: wrist_1 turned this much (rad) either way from the usual seed, which
 # helps the IK find the answer on the arm's usual branch for a tool that
@@ -192,6 +195,25 @@ class ArmExecutor(Node):
         # up to about 0.7 rad, the flipped one by about 2.4 or more.
         self.declare_parameter('ik_max_base_off', 1.2)
         self.ik_max_base_off = self.get_parameter('ik_max_base_off').value
+        # The base joint stays within pan_limit_deg of pan_front_deg, so the
+        # arm works over the table in front of it and never swings round to
+        # the back. pan_front_deg is shoulder_pan with the hand straight out
+        # over the middle of the table (+y of base_link): 270 puts the arm's
+        # own plane along +y, and the hand sits about 15 degrees to one side
+        # of that plane. Whole turns do not count: 285 and -75 are the same.
+        # pan_limit_deg 0 turns the limit off
+        self.declare_parameter('pan_front_deg', 285.0)
+        self.pan_front = math.radians(self.get_parameter('pan_front_deg').value)
+        self.declare_parameter('pan_limit_deg', 50.0)
+        self.pan_limit = math.radians(self.get_parameter('pan_limit_deg').value)
+        # The second joint (shoulder_lift) is -90 with the upper arm straight
+        # up, and nearer 0 as it leans back, away from the table. It goes no
+        # further back than this. -90 would be "never past upright", but a
+        # closer look at a cup near the robot had it at -79 in a run that
+        # worked, and the sweep at -92: -75 lets those through. 0 or more
+        # turns the limit off
+        self.declare_parameter('lift_back_limit_deg', -75.0)
+        self.lift_back = math.radians(self.get_parameter('lift_back_limit_deg').value)
         self.declare_parameter('joint_speed_limit', 2.4)
         self.joint_speed_limit = self.get_parameter('joint_speed_limit').value
         # was 6.0, then 9.0: raised for the stirring, the only move that asks for more
@@ -271,7 +293,12 @@ class ArmExecutor(Node):
             if start is not None and math.dist(start, (x, y, z)) <= self.straight_line_max:
                 traj, fraction = self.ik_planner.plan_straight_line(
                     self.joint_state, x, y, z, qx, qy, qz, qw)
-                if traj is not None and fraction >= 0.999:
+                if traj is not None and fraction >= 0.999 \
+                        and not self._in_front(traj.joint_trajectory):
+                    self.get_logger().warn(
+                        'The straight line would take the arm past pan_limit_deg or '
+                        'lift_back_limit_deg, planning in joint space')
+                elif traj is not None and fraction >= 0.999:
                     self.get_logger().info('Moving in a straight line')
                     # A goal that asks for its own top speed runs that much
                     # faster (or slower) than a straight line usually does. No
@@ -281,8 +308,10 @@ class ArmExecutor(Node):
                         traj.joint_trajectory,
                         self.straight_line_speed * asked / self.max_joint_speed,
                         min(asked, self.joint_speed_limit)))
-                self.get_logger().info(
-                    f'Only {fraction:.0%} of the straight line solved, planning in joint space')
+                else:
+                    self.get_logger().info(
+                        f'Only {fraction:.0%} of the straight line solved, planning in joint '
+                        'space')
 
             self.fail_reason = ''  # why it could not be direct no longer matters
             target = self._facing_ik(x, y, z, qx, qy, qz, qw)
@@ -290,6 +319,40 @@ class ArmExecutor(Node):
                 return self._fail(self.fail_reason
                                   or f'No IK answer for ({x:.3f}, {y:.3f}, {z:.3f})')
             return self._plan_and_execute(target)
+
+    def _pan_off(self, pan):
+        """Return how far (rad, 0 or more) a base joint angle is from straight ahead."""
+        return abs((pan - self.pan_front + math.pi) % (2.0 * math.pi) - math.pi)
+
+    def _front_fault(self, names, positions):
+        """Return why these joint angles are not over the front of the robot, or ''.
+
+        The base joint must be within pan_limit_deg of straight ahead, and
+        the shoulder no further back than lift_back_limit_deg.
+        """
+        joints = dict(zip(names, positions))
+        pan, lift = joints.get(PAN_JOINT), joints.get(LIFT_JOINT)
+        if self.pan_limit > 0.0 and pan is not None \
+                and self._pan_off(pan) > self.pan_limit + 1e-6:
+            return (f'the base would be turned {math.degrees(self._pan_off(pan)):.0f} degrees '
+                    f'from straight ahead, over the {math.degrees(self.pan_limit):.0f} it may '
+                    '(pan_limit_deg)')
+        if self.lift_back < 0.0 and lift is not None and lift > self.lift_back + 1e-6:
+            return (f'the shoulder would lean back to {math.degrees(lift):.0f} degrees, past '
+                    f'the {math.degrees(self.lift_back):.0f} it may (lift_back_limit_deg; -90 '
+                    'is upright)')
+        return ''
+
+    def _in_front(self, joint_traj):
+        """True if the arm stays over the front of the robot all along a JointTrajectory.
+
+        A trajectory that starts outside the limits (the arm was tucked away,
+        say) is let through: it has to be able to come in.
+        """
+        names = list(joint_traj.joint_names)
+        if not joint_traj.points or self._front_fault(names, joint_traj.points[0].positions):
+            return True
+        return not any(self._front_fault(names, point.positions) for point in joint_traj.points)
 
     def _fail(self, reason, warn=False):
         """Log why a move failed, keep it in fail_reason for the goal's result, return None."""
@@ -319,6 +382,12 @@ class ArmExecutor(Node):
                 return self._fail(self.fail_reason or (
                     f'No IK answer at ({x:.3f}, {y:.3f}, {z:.3f}) for a direct move'), warn=True)
             knots.append(angles)
+
+        for knot in knots[1:]:
+            fault = self._front_fault(ARM_JOINTS, knot)
+            if fault:
+                return self._fail(f'On this move {fault}: the arm would swing toward the back',
+                                  warn=True)
 
         if via:
             step = max(segment_lengths(knots))
@@ -361,7 +430,7 @@ class ArmExecutor(Node):
             return self.ik_planner.compute_ik(seed, x, y, z, qx, qy, qz, qw)
         pan, wrist_1 = names.index(PAN_JOINT), names.index('wrist_1_joint')
         facing = seed.position[pan]
-        off = math.nan
+        off, behind = math.nan, ''
         for turn in (0.0, *IK_RETRY_WRIST_TURNS):
             tried = seed
             if turn:
@@ -373,9 +442,17 @@ class ArmExecutor(Node):
             answer = self.ik_planner.compute_ik(tried, x, y, z, qx, qy, qz, qw)
             if answer is None or PAN_JOINT not in answer.name:
                 continue
+            fault = self._front_fault(answer.name, answer.position)
+            if fault:
+                behind = fault
+                continue
             off = abs(answer.position[list(answer.name).index(PAN_JOINT)] - facing)
             if off <= self.ik_max_base_off:
                 return answer
+        if behind and math.isnan(off):
+            return self._fail(
+                f'With the only IK answers for ({x:.3f}, {y:.3f}, {z:.3f}) {behind}. Not '
+                'moving there')
         if not math.isnan(off):
             return self._fail(
                 f'The only IK answers for ({x:.3f}, {y:.3f}, {z:.3f}) have the base turned '
@@ -406,10 +483,31 @@ class ArmExecutor(Node):
         return seed
 
     def _plan_and_execute(self, target_joint_state):
-        traj = self.ik_planner.plan_to_joints(target_joint_state)
-        if traj is None:
-            return self._fail('MoveIt could not plan a path there')
-        return self._execute_joint_trajectory(traj.joint_trajectory)
+        # The planned path keeps the arm over the front too, if it is there
+        # now (an arm tucked away behind has to be able to come in)
+        keep = []
+        state = self.joint_state
+        if state is not None and not self._front_fault(state.name, state.position):
+            now = dict(zip(state.name, state.position))
+            if self.pan_limit > 0.0 and PAN_JOINT in now:
+                pan = now[PAN_JOINT]
+                # the same angle as pan_front, in the turn the joint is in now
+                middle = pan - ((pan - self.pan_front + math.pi) % (2.0 * math.pi) - math.pi)
+                keep.append((PAN_JOINT, middle, self.pan_limit))
+            if self.lift_back < 0.0 and LIFT_JOINT in now:
+                # from the limit forward to lying flat over the table and a bit more
+                keep.append((LIFT_JOINT, self.lift_back - LIFT_RANGE / 2.0, LIFT_RANGE / 2.0))
+        for _ in range(PLAN_TRIES):
+            traj = self.ik_planner.plan_to_joints(target_joint_state, keep)
+            if traj is None:
+                return self._fail('MoveIt could not plan a path there'
+                                  + (' with the arm kept over the front (pan_limit_deg, '
+                                     'lift_back_limit_deg)' if keep else ''))
+            if self._in_front(traj.joint_trajectory):
+                return self._execute_joint_trajectory(traj.joint_trajectory)
+            self.get_logger().warn('That plan swings the arm toward the back, planning again')
+        return self._fail('MoveIt only found paths that swing the arm toward the back, past '
+                          'pan_limit_deg or lift_back_limit_deg. Not moving')
 
     def _execute_joint_trajectory(self, joint_traj):
         if not self.exec_ac.wait_for_server(timeout_sec=5.0):

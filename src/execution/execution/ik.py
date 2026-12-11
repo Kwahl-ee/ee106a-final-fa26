@@ -89,7 +89,14 @@ class IKPlanner(Node):
     # -----------------------------------------------------------
     # Plan motion given a desired joint configuration
     # -----------------------------------------------------------
-    def plan_to_joints(self, target_joint_state):
+    def plan_to_joints(self, target_joint_state, keep=None):
+        """Plan to the joint angles of target_joint_state. Returns the trajectory, or None.
+
+        `keep` is a list of (joint name, middle, tolerance) in radians: each
+        of those joints must stay within the tolerance of its middle all the
+        way, not only at the goal. The arm must be inside those ranges
+        already.
+        """
         req = GetMotionPlan.Request()
         req.motion_plan_request.group_name = 'ur_manipulator'
         req.motion_plan_request.allowed_planning_time = 5.0
@@ -112,6 +119,11 @@ class IKPlanner(Node):
             )
 
         req.motion_plan_request.goal_constraints.append(goal_constraints)
+        for name, middle, tolerance in keep or ():
+            req.motion_plan_request.path_constraints.joint_constraints.append(
+                JointConstraint(joint_name=name, position=float(middle),
+                                tolerance_above=float(tolerance),
+                                tolerance_below=float(tolerance), weight=1.0))
         future = self.plan_client.call_async(req)
         rclpy.spin_until_future_complete(self, future, timeout_sec=CALL_TIMEOUT_SEC)
 
