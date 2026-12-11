@@ -20,12 +20,8 @@ Camera images are passed on to the vision node all the way through 1 to 3.
 The tool points straight down the whole time. Pouring is the only exception.
 
 This node decides where the arm goes. The execution node (arm_executor) does
-all the IK, the MoveIt planning and the moving: we send it one pose at a time and
-it tells us when the arm has arrived, or why it could not. We do no IK here:
-a step that can be done several ways (which lip of a cup, which heading for
-the spoon) tries them in turn, each a chain of moves the executor either
-does or refuses without moving (Move.exact), the next way queued by a Next
-job when one is refused. The vision node does all the looking:
+the IK, the MoveIt planning and the moving: we send it one pose at a time and
+it tells us when the arm has arrived. The vision node does all the looking:
 we only choose where the camera goes and pass its images on.
 
 Like lab 5, the node works through a queue of jobs one at a time.
@@ -102,7 +98,7 @@ SWEEP_MARGIN = 0.03
 # TABLE_CENTER says, is still whole in the images. Each 10 cm up shows about
 # 7 cm more at the front and back of the table and 4 cm more at each end. Things look
 # smaller from higher up, but the sweep only has to find them roughly. If the
-# arm cannot do the sweep that high it is tried 2 cm lower each time.
+# arm cannot reach that high the sweep comes down 2 cm at a time until it can.
 SWEEP_EXTRA_HEIGHT = 0.10
 # The sweep is one straight line of the camera along the table, without
 # stopping: the vision node reads the images as they come. This is the top
@@ -298,9 +294,9 @@ SPOON_LENGTH = 0.225
 # The fingers close on the stem this high above the table. Was 0.08: lower
 # than about 15 cm, a shoulder of the arm ran at the table's edge on the robot
 SPOON_GRIP_HEIGHT = 0.15
-# If the arm cannot lay the gripper level that low (the wrist meets the
-# table), the grip is tried this much higher each time, up to
-# SPOON_GRIP_MAX_HEIGHT: keep that under where the bowl starts
+# If MoveIt cannot lay the gripper level that low (the wrist meets the table),
+# the grip is tried this much higher each time, up to SPOON_GRIP_MAX_HEIGHT:
+# keep that under where the bowl starts
 SPOON_GRIP_STEP = 0.01
 SPOON_GRIP_MAX_HEIGHT = 0.16
 SPOON_SHORT = 0.03        # the level gripper comes in with its fingertips this far short of it
@@ -317,6 +313,10 @@ SPOON_HEADINGS_DEG = (0.0, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0)
 # gripper is tipped the other way when the spoon goes into the shaker so the
 # stem hangs straight down there.
 SPOON_PITCHES_DEG = (0.0, 10.0, -10.0, 20.0, -20.0)
+# An IK answer with the base further than this (rad) from facing the goal is
+# the arm reaching back over its shoulder: the executor refuses those
+# (its ik_max_base_off, keep the two the same), so the planner does too
+IK_MAX_BASE_OFF = 1.2
 # The turning spoon, and the camera's guard sphere, stay this far above the
 # tallest thing on the table
 SPOON_CLEARANCE = 0.05
@@ -346,6 +346,7 @@ EVENTS_QOS = QoSProfile(depth=1000, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                         reliability=ReliabilityPolicy.RELIABLE)
 BASE_FRAME = 'base_link'
 WRIST_FRAME = 'wrist_3_link'
+PAN_JOINT = 'shoulder_pan_joint'
 CAMERA_FRAME = 'camera_color_optical_frame'  # broadcast by bringup.launch.py
 
 CAMERA_IMAGE_TOPIC = '/camera/camera/color/image_raw'   # from the RealSense driver
@@ -387,11 +388,6 @@ class Move:
     # leaves the arm where it was when it fails, as a direct move with via does.
     fallback: tuple = ()
     group: str = ''  # the pour (or set-down) it belongs to: see Recover
-    # True: the executor refuses the move, without moving, rather than plan it
-    # some other way when it cannot be direct or a straight line. For the
-    # moves of a way that has another way after it (see Next)
-    exact: bool = False
-    way: str = ''  # the way of doing a step it is part of: see Next
 
 
 @dataclass
@@ -406,7 +402,6 @@ class Wait:
     seconds: float
     label: str
     group: str = ''  # as for Move
-    way: str = ''    # as for Move
 
 
 @dataclass
@@ -442,7 +437,6 @@ class Grip:
     """Open or close the gripper."""
 
     open: bool
-    way: str = ''  # as for Move
 
 
 @dataclass
@@ -465,7 +459,6 @@ class Pour:
     carry_via: tuple = ()
     hang: float = 0.0  # how far the gripped cup hangs off the gripper (grip_hang)
     fallback: bool = False  # this is the fallback pour (see FALLBACK_POUR_SIDE)
-    way: str = ''  # as for Move
 
 
 @dataclass
@@ -489,36 +482,18 @@ class Recover:
 class SpoonDrop:
     """Put the spoon standing on the table in the shaker, before the pours.
 
-    Expands into the ways of doing it (see spoon_ways), tried in turn. If
-    none can be done the spoon stays on the table and the stirring is left
-    out.
+    Expands into the jobs that do it (plan_spoon_drop). If MoveIt cannot
+    solve them the spoon stays on the table and the stirring is left out.
     """
 
 
 @dataclass
 class Mix:
-    """Stir the shaker. Expands into the ways of catching the spoon in it and stirring."""
-
-
-@dataclass
-class Next:
-    """A move of one way of doing a step was refused: drop that way and start the next.
-
-    Every job of a way carries its `way` tag. The moves made before
-    anything is gripped are exact and fall back to backing out the way they
-    came, then this. It drops what is left of `way` from the queue and
-    queues `jobs`, the next way, named `name`. With no next way, `then`
-    says what is given up (see Planner._none_left).
-    """
-
-    way: str
-    then: str
-    name: str = ''
-    jobs: tuple = ()
+    """Stir the shaker. Expands into the jobs that catch the spoon in it and stir with it."""
 
 
 class NoPath(Exception):
-    """A way of doing a step cannot work, whatever the arm can reach (e.g. a cup on the shaker)."""
+    """MoveIt could not solve the moves for a way of holding a cup."""
 
 
 # ---------------------------------------------------------------------------
@@ -922,7 +897,7 @@ class Planner(Node):
         self.bead_heights = {}  # color -> how deep the beads stand in that cup, m, if known
         self.shaker = None  # Point
         self.spoon = None   # Point: the top of the spoon standing on the table, if it is there
-        self.spoon_on_table = False  # True once putting it in the shaker has failed
+        self.spoon_on_table = False  # True once putting it in the shaker could not be planned
         self.backups = {}   # label -> [(x, y)]: other places the sweep took for it, best first
 
         # Worked out from the camera's intrinsics and its mount, once both are known
@@ -1123,38 +1098,44 @@ class Planner(Node):
             run = max(0.0, half - max(0.0, reach))  # 0: one image takes in the whole table
             return TABLE_CENTER[0] - run, TABLE_CENTER[0] + run
 
-        def sweep_at(extra):
-            # One direct move through points close together on the line, so
-            # the camera stays on it and level, and does not stop.
+        def camera_at(x, label, **kwargs):
+            return self._camera_move(x, y, camera_z, self.sweep_yaw, label, **kwargs)
+
+        # Go SWEEP_EXTRA_HEIGHT higher than that, to see past the edges of
+        # the table, or as much higher as the arm can reach
+        extra = SWEEP_EXTRA_HEIGHT
+        while True:
             camera_z = lowest_z + extra
             x_start, x_end = ends(extra)
+            if extra <= 0.0 or all(
+                    self.moveit.compute_ik(self.joint_state, move.x, move.y, move.z,
+                                           tool_down_quat(move.yaw)) is not None
+                    for move in [camera_at(x, '') for x in (x_start, TABLE_CENTER[0], x_end)]):
+                break
+            extra = max(0.0, extra - 0.02)
+        if extra < SWEEP_EXTRA_HEIGHT:
+            self.get_logger().warn(
+                f'The arm cannot reach {SWEEP_EXTRA_HEIGHT:.2f} m above the lowest sweep, '
+                f'sweeping {extra:.2f} m above it instead')
+        self.get_logger().info(
+            f'Sweeping {x_end - x_start:.2f} m along the table in one move with the camera '
+            f'{camera_z - self.table_z:.2f} m up')
 
-            def camera_at(x, label, **kwargs):
-                return self._camera_move(x, y, camera_z, self.sweep_yaw, label, **kwargs)
+        # One direct move through points close together on the line, so the
+        # camera stays on it and level, and does not stop. If the executor
+        # cannot do that, the same line in stops.
+        last = camera_at(x_end, 'the end of the sweep', direct=True, speed=SWEEP_JOINT_SPEED)
+        count = max(1, math.ceil((x_end - x_start) / SWEEP_VIA_STEP))
+        on_the_way = [camera_at(x_start + (x_end - x_start) * i / count, '')
+                      for i in range(1, count)]
+        last.via = tuple((m.x, m.y, m.z) for m in on_the_way)
+        first = camera_at(x_start, 'the start of the sweep')
+        last.fallback = tuple(
+            self._camera_move(*point, self.sweep_yaw, 'along the sweep')
+            for point in line_points((x_start, y, camera_z), (x_end, y, camera_z)))
 
-            last = camera_at(x_end, 'the end of the sweep', direct=True, speed=SWEEP_JOINT_SPEED)
-            count = max(1, math.ceil((x_end - x_start) / SWEEP_VIA_STEP))
-            last.via = tuple((m.x, m.y, m.z) for m in (
-                camera_at(x_start + (x_end - x_start) * i / count, '') for i in range(1, count)))
-            # Only for the last height: if the executor cannot do that, the
-            # same line in stops. Higher ones go on to the next height instead
-            last.fallback = tuple(
-                self._camera_move(*point, self.sweep_yaw, 'along the sweep')
-                for point in line_points((x_start, y, camera_z), (x_end, y, camera_z)))
-            name = (f'the sweep {x_end - x_start:.2f} m along the table with the camera '
-                    f'{camera_z - self.table_z:.2f} m up')
-            return name, [camera_at(x_start, 'the start of the sweep'), Look(), last, Look(),
-                          Find()]
-
-        # SWEEP_EXTRA_HEIGHT higher than that, to see past the edges of the
-        # table, or if the arm cannot do that 2 cm lower each time
-        extras = [SWEEP_EXTRA_HEIGHT]
-        while extras[-1] > 1e-9:
-            extras.append(max(0.0, extras[-1] - 0.02))
-        name, jobs = self.chain('the sweep', [sweep_at(extra) for extra in extras], 'sweep')
-        self.get_logger().info(f'Trying {name}')
         self.streaming = True
-        self.job_queue += jobs
+        self.job_queue += [first, Look(), last, Look(), Find()]
 
     def queue_refine(self, places):
         """Queue a closer look at each rough (x, y, label), from left to right.
@@ -1246,8 +1227,7 @@ class Planner(Node):
         With `fallback`, the ray is not from the shaker to the cup but
         FALLBACK_POUR_SIDE: the cup is held and tipped along it, and poured
         from that side of the shaker (see FALLBACK_POUR_SIDE).
-        Raises NoPath if the cup stands where the shaker is. Nothing moves in
-        here, and whether the arm can do it is only found out by trying.
+        Raises NoPath if MoveIt cannot solve the moves. Nothing moves in here.
         """
         cup, shaker = self.cups[color], self.shaker
         side = 'far' if far else 'near'
@@ -1271,6 +1251,7 @@ class Planner(Node):
 
         # Turn the tool so the fingers close along the ray
         yaw = finger_yaw(ray_angle)
+        quat = tool_down_quat(yaw)
 
         # heights of wrist_3_link
         grasp_z = self.table_z + CUP_HEIGHT - GRASP_DEPTH + GRIPPER_LENGTH
@@ -1308,6 +1289,26 @@ class Planner(Node):
         if fallback:
             carry_via = ((pour_pivot[0], pour_pivot[1], max(pivot[2], pour_pivot[2])),)
 
+        # Can MoveIt get above the lip, and from there follow straight lines
+        # down and up with the tool vertical all the way?
+        self._check_path(above, [hold, lifted], quat,
+                         f'Cannot reach above the {side} lip of {name}',
+                         f'the straight-line lift of {name} by its {side} lip')
+
+        # Can the arm tip the cup where it was lifted, hold it like that over
+        # the shaker, and tip it there as far as this amount needs?
+        over_shaker = shifted(lifted, pivot, pour_pivot)
+        checks = [(lifted, pivot, pre_tilt(tilt, first)),
+                  (over_shaker, pour_pivot, pre_tilt(tilt, first)),
+                  (over_shaker, pour_pivot, tilt)]
+        checks += [(shifted(lifted, pivot, via), via, pre_tilt(tilt, first)) for via in carry_via]
+        for wrist, about, angle in checks:
+            tipped, tipped_quat = tilted_pose(wrist, yaw, about, toward,
+                                              tool_tilt(angle, hang))
+            if self.moveit.compute_ik(self.joint_state, *tipped, tipped_quat) is None:
+                raise NoPath(f'Cannot tip {name} {math.degrees(angle):.0f} degrees '
+                             f'when holding it by its {side} lip')
+
         return [
             # pick it up
             Grip(open=True),
@@ -1326,16 +1327,31 @@ class Planner(Node):
             *line_moves(hold, above, f'let go of {name}', yaw=yaw, group=set_down),
         ]
 
-    def stir_ways(self):
-        """Return the ways of catching the spoon in the shaker and stirring, best first.
+    def plan_mix(self):
+        """Return the jobs that catch the spoon in the shaker and stir with it.
 
-        Each is (name, jobs): pointing straight out from the robot, then
-        turned by each of SPOON_HEADINGS_DEG in turn (see stir_at). The only
-        rule is that the camera is on top. Raises NoPath if the spoon cannot
-        be caught at all. Nothing moves in here.
+        Pointing straight out from the robot if MoveIt can solve that, else
+        turned by each of SPOON_HEADINGS_DEG in turn (see stir_at): the only
+        rule is that the camera is on top. Raises NoPath, with the reason for
+        pointing straight out, if no heading works. Nothing moves in here.
         """
-        return [(f'the stirring turned {turn:+.0f} degrees from pointing out',
-                 self.stir_at(math.radians(turn))) for turn in SPOON_HEADINGS_DEG]
+        first, errors = None, []
+        for turn in SPOON_HEADINGS_DEG:
+            try:
+                jobs = self.stir_at(math.radians(turn))
+            except NoPath as error:
+                first = first or error
+                errors.append(f'{turn:+.0f} deg: {error}')
+                self._event('no_path', what=f'the stirring turned {turn:+.0f} degrees',
+                            why=str(error))
+                continue
+            if turn:
+                self.get_logger().warn(
+                    f'Stirring with the gripper turned {turn:+.0f} degrees from pointing '
+                    'straight out from the robot, which MoveIt could not do')
+            return jobs
+        self.get_logger().warn(f'No heading works for the stirring ({"; ".join(errors)})')
+        raise NoPath(f'{first}, at every heading')
 
     def stir_at(self, turn=0.0):
         """Return the jobs that catch the spoon in the shaker and stir, the gripper turned `turn`.
@@ -1348,8 +1364,7 @@ class Planner(Node):
         MIX_TURNS circles of MIX_RADIUS in one move. Then it lets go and
         goes straight up.
 
-        Raises NoPath if the spoon does not stand high enough out of the
-        shaker to be caught. Nothing moves in here.
+        Raises NoPath if MoveIt cannot solve the moves. Nothing moves in here.
         """
         shaker = self.shaker
         reach = math.hypot(shaker.x, shaker.y)
@@ -1390,13 +1405,17 @@ class Planner(Node):
                            middle[1] + MIX_RADIUS * math.sin(angle), z))
 
         # The wrist and forearm come in low between the robot and the shaker
-        for color, cup in self.cups.items() if not turn else ():
+        for color, cup in self.cups.items():
             along = cup.x * dx + cup.y * dy
             across = abs(cup.x * dy - cup.y * dx)
             if 0.0 < along < reach and across < 0.15:
                 self.get_logger().warn(
                     f'The {color} cup stands between the robot and the shaker: the arm may '
                     'knock it over when it reaches for the spoon')
+
+        self._check_path(entry, [near, far, middle, *circle, middle, done], quat,
+                         'Cannot lay the gripper level beside the shaker', 'the stirring path',
+                         facing=True)
 
         return [
             Grip(open=True),
@@ -1417,24 +1436,51 @@ class Planner(Node):
         """Return (x, y, z) of the camera lens from wrist_3_link, in base_link, for a tool turn."""
         return tuple(float(v) for v in Rotation.from_quat(quat).apply(self.camera_mount))
 
-    def spoon_ways(self):
-        """Return the ways of taking the spoon off the table and into the shaker, best first.
+    def plan_spoon_drop(self):
+        """Return the jobs that take the spoon standing on the table and drop it in the shaker.
 
-        Each is (name, jobs). Gripping the stem SPOON_GRIP_HEIGHT above the
-        table, then SPOON_GRIP_STEP higher each time up to
-        SPOON_GRIP_MAX_HEIGHT; at each height every heading of
-        SPOON_HEADINGS_DEG and at each heading every tilt of
-        SPOON_PITCHES_DEG (see spoon_drop_at). Nothing moves in here.
+        Gripping the stem SPOON_GRIP_HEIGHT above the table, or if MoveIt
+        cannot solve that, SPOON_GRIP_STEP higher each time up to
+        SPOON_GRIP_MAX_HEIGHT (see spoon_drop_at). Raises NoPath, with the
+        reason at the lowest grip, if no height works. Nothing moves in here.
         """
         heights, height = [], SPOON_GRIP_HEIGHT
         while height <= SPOON_GRIP_MAX_HEIGHT + 1e-9:
             heights.append(height)
             height += SPOON_GRIP_STEP
-        return [(f'the spoon gripped {height * 100:.0f} cm up, turned {turn:+.0f} degrees '
-                 f'from pointing out, tipped {pitch:+.0f}',
-                 self.spoon_drop_at(height, math.radians(turn), math.radians(pitch)))
-                for height in heights for turn in SPOON_HEADINGS_DEG
-                for pitch in SPOON_PITCHES_DEG]
+        first = None
+        for height in heights:
+            errors = []
+            for turn, pitch in [(t, p) for t in SPOON_HEADINGS_DEG for p in SPOON_PITCHES_DEG]:
+                try:
+                    jobs = self.spoon_drop_at(height, math.radians(turn), math.radians(pitch))
+                except NoPath as error:
+                    first = first or error
+                    errors.append(f'{turn:+.0f} deg tipped {pitch:+.0f}: {error}')
+                    self._event('no_path', what=f'the spoon gripped {height * 100:.0f} cm up, '
+                                f'turned {turn:+.0f} degrees, tipped {pitch:+.0f}',
+                                why=str(error))
+                    continue
+                if height > SPOON_GRIP_HEIGHT:
+                    self.get_logger().warn(
+                        f'Gripping the spoon {height * 100:.0f} cm above the table, not '
+                        f'{SPOON_GRIP_HEIGHT * 100:.0f} (SPOON_GRIP_HEIGHT), where MoveIt '
+                        'could not')
+                if turn:
+                    self.get_logger().warn(
+                        f'Coming at the spoon turned {turn:+.0f} degrees from pointing '
+                        'straight out from the robot, which MoveIt could not do')
+                if pitch:
+                    self.get_logger().warn(
+                        f'Gripping the spoon with the gripper tipped {pitch:+.0f} degrees from '
+                        'level (positive: fingers down), which MoveIt could do where level '
+                        'it could not')
+                return jobs
+            self.get_logger().warn(
+                f'Gripping the spoon {height * 100:.0f} cm above the table: no heading '
+                f'or tilt works ({"; ".join(errors)})')
+        raise NoPath(f'{first} with the spoon gripped {SPOON_GRIP_HEIGHT * 100:.0f} to '
+                     f'{heights[-1] * 100:.0f} cm above the table')
 
     def spoon_drop_at(self, grip_height, turn=0.0, pitch=0.0):
         """Return the jobs that drop the spoon in the shaker, gripping it `grip_height` up.
@@ -1453,8 +1499,7 @@ class Planner(Node):
         SPOON_DROP_GAP above the shaker's top, lets go, goes back up, levels
         the gripper and turns the camera back on top with the hand empty.
 
-        Nothing moves in here, and whether the arm can do it is only found
-        out by trying.
+        Raises NoPath if MoveIt cannot solve the moves. Nothing moves in here.
         """
         spoon, shaker = self.spoon, self.shaker
         camera_y = self.camera_mount[1]
@@ -1507,6 +1552,18 @@ class Planner(Node):
         back = tuple((*over, rolled_quat(down_at_shaker, -math.pi * i / steps))
                      for i in range(1, steps))
 
+        self._check_path(entry, [start, hold, lifted], up,
+                         'Cannot lay the gripper level beside the spoon',
+                         'the way in to the spoon and up', facing=True)
+        checks = [(lifted, down, 'turn the spoon over'),
+                  (over, up_at_shaker, 'turn the camera back on top')]
+        if pitch:
+            checks.append((over, down_at_shaker, 'level the empty gripper over the shaker'))
+        for point, quat, what in checks:
+            if self.moveit.compute_ik(self.joint_state, *point, quat) is None:
+                raise NoPath(f'Cannot {what}')
+        self._check_path(over, [drop, over], drop_quat, 'Cannot hold it over the shaker',
+                         'the way down to the shaker')
         level_again = [Move(*over, 'level the empty gripper', quat=down_at_shaker,
                             direct=True)] if pitch else []
 
@@ -1531,41 +1588,57 @@ class Planner(Node):
             Wait(SPOON_SETTLE_SEC, 'let the spoon settle in the shaker'),
         ]
 
-    def chain(self, step, ways, then):
-        """Tag each of `ways` and link them so each starts if the one before is refused.
+    def _check_path(self, start, points, quat, cannot_reach, path, facing=False):
+        """Raise NoPath unless MoveIt can reach `start` and go in straight lines through `points`.
 
-        `ways` is a list of (name, jobs), best first. Each Move before the
-        gripper closes falls back to backing out through the moves before
-        it, then a Next that starts the way after it. In every way but the
-        last those moves are exact (Move.exact): refused at once rather than
-        planned some other way. The last way's may be planned some other way,
-        and a move of it that has a fallback of its own keeps it; if one fails
-        all the same, its Next gives up what `then` names (see _none_left).
-        Returns (name, jobs) of the first way, to queue.
+        The tool keeps the orientation `quat` all the way. `cannot_reach` is
+        the NoPath message if `start` has no IK solution; `path` names the
+        lines in the message if only part of them can be solved. With
+        `facing`, `start` is solved as the executor solves a move's goal (see
+        _facing_ik), and an answer it would refuse is no answer.
         """
-        name, jobs = '', ()
-        for index in reversed(range(len(ways))):
-            way = f'{step} #{index + 1}'
-            following = Next(way, then, name, tuple(jobs))
-            name, jobs = ways[index]
-            for job in jobs:
-                job.way = way  # all of it, for the Next to drop what is left of it
-            last = index == len(ways) - 1
-            free = []  # the moves so far, before anything is gripped
-            for job in jobs:
-                if isinstance(job, Grip) and not job.open:
-                    break
-                if not isinstance(job, Move):
-                    continue
-                # refused, it has not moved: it is where the move before it went
-                back = tuple(Move(m.x, m.y, m.z, f'back out of {m.label}', yaw=m.yaw,
-                                  quat=m.quat, optional=True) for m in reversed(free[:-1]))
-                free.append(job)
-                if last and job.fallback:
-                    continue
-                job.exact = not last
-                job.fallback = back + (following,)
-        return name, list(jobs)
+        if facing:
+            state = self._facing_ik(start, quat)
+        else:
+            state = self.moveit.compute_ik(self.joint_state, *start, quat)
+        if state is None:
+            raise NoPath(cannot_reach)
+        solved = self.moveit.straight_line_fraction(state, points, quat)
+        if solved < 0.999:
+            raise NoPath(f'Only {solved:.0%} of {path} can be solved')
+
+    def _facing_ik(self, point, quat):
+        """Return the IK answer at `point` with the base facing it, or None.
+
+        As the executor does: the IK starts from the current joints with the
+        base turned so the wrist points at `point`, and an answer with the
+        base more than IK_MAX_BASE_OFF from that is the arm reaching back
+        over its shoulder, which the executor would refuse to go to. Without
+        the wrist's place in TF the answer is taken as it is.
+        """
+        seed = self.joint_state
+        names = list(getattr(seed, 'name', []))
+        try:
+            tf = self.tf_buffer.lookup_transform(BASE_FRAME, WRIST_FRAME, Time())
+        except TransformException:
+            tf = None
+        if tf is None or PAN_JOINT not in names:
+            return self.moveit.compute_ik(seed, *point, quat)
+        wrist = tf.transform.translation
+        if math.hypot(wrist.x, wrist.y) < 0.05 or math.hypot(*point[:2]) < 0.05:
+            return self.moveit.compute_ik(seed, *point, quat)
+        turn = math.atan2(point[1], point[0]) - math.atan2(wrist.y, wrist.x)
+        turn = (turn + math.pi) % (2.0 * math.pi) - math.pi
+        pan = names.index(PAN_JOINT)
+        turned = JointState()
+        turned.header = seed.header
+        turned.name = names
+        turned.position = [p + turn if i == pan else p for i, p in enumerate(seed.position)]
+        answer = self.moveit.compute_ik(turned, *point, quat)
+        if answer is None or PAN_JOINT not in list(answer.name):
+            return answer
+        off = abs(answer.position[list(answer.name).index(PAN_JOINT)] - turned.position[pan])
+        return answer if off <= IK_MAX_BASE_OFF else None
 
     # -----------------------------------------------------------------------
     # Working through the job queue
@@ -1606,8 +1679,6 @@ class Planner(Node):
             self._spoon_drop()
         elif isinstance(job, Mix):
             self._mix()
-        elif isinstance(job, Next):
-            self._next(job)
         else:
             self._give_up(f'Do not know how to do {job}')
 
@@ -1659,7 +1730,6 @@ class Planner(Node):
         goal.pose.header.frame_id = BASE_FRAME
         goal.pose.header.stamp = self.get_clock().now().to_msg()
         goal.direct = job.direct
-        goal.exact = job.exact
         goal.max_joint_speed = float(job.speed)
         goal.max_joint_accel = float(job.accel)
         position = goal.pose.pose.position
@@ -1690,17 +1760,10 @@ class Planner(Node):
 
     def _move_failed(self, why):
         job = self.current
-        then = job.fallback and job.fallback[-1]
-        self._event('move_failed', label=job.label, why=why, way=job.way,
-                    then=('next way' if then.jobs else f'none left: {then.then}')
-                    if isinstance(then, Next)
-                    else 'fallback' if job.fallback else 'skip' if job.optional else 'give up')
+        self._event('move_failed', label=job.label, why=why,
+                    then='fallback' if job.fallback else 'skip' if job.optional else 'give up')
         if job.fallback:
-            if isinstance(then, Next):
-                self.get_logger().warn(
-                    f'Could not reach {job.label} ({why}): backing out of {job.way}'
-                    + (', to try the next way' if then.jobs else ', the last way there is'))
-            elif isinstance(job.fallback[0], Recover):
+            if isinstance(job.fallback[0], Recover):
                 self.get_logger().warn(f'Could not reach {job.label} ({why})')
             else:
                 self.get_logger().warn(
@@ -1864,59 +1927,32 @@ class Planner(Node):
     # ---- Ingredient --------------------------------------------------------
     def _start_ingredient(self, job):
         # Holding the far lip is what we want: the cup then pours inward, into
-        # the shaker. If the arm cannot do that, hold the near lip instead,
+        # the shaker. If MoveIt cannot solve that, hold the near lip instead,
         # and if not that either, pour from FALLBACK_POUR_SIDE of the shaker.
         tries = [(False, True), (False, False), (True, True), (True, False)]
         if job.fallback:
             tries = tries[2:]
-        ways = []
+        jobs = []
         for fallback, far in tries:
             what = f"{job.color} by the {'far' if far else 'near'} lip" + (
                 ' from the fallback side' if fallback else '')
             try:
-                ways.append((what, self.plan_ingredient(
-                    job.color, job.amount, far=far, fallback=fallback)))
+                jobs = self.plan_ingredient(job.color, job.amount, far=far, fallback=fallback)
             except NoPath as error:
                 self._event('no_path', what=what, why=str(error))
                 self.get_logger().warn(f'{error}')
-        if not ways:
-            self._none_left(f'leave out {job.color}')
-            return
-        name, jobs = self.chain(pour_group(job.color), ways, f'leave out {job.color}')
-        self.get_logger().info(f'Trying {name}')
-        self.job_queue = jobs + self.job_queue
-        self.execute_jobs()
-
-    # ---- Next --------------------------------------------------------------
-    def _next(self, job):
-        self.job_queue = [j for j in self.job_queue if getattr(j, 'way', '') != job.way]
-        self._event('next_way', failed=job.way, next=job.name, then=job.then)
-        if not job.jobs:
-            self._none_left(job.then)
-            return
-        self.get_logger().warn(f'Trying {job.name} instead')
-        if 'fallback side' in job.name:
-            self.get_logger().warn(
-                f'The cup goes over the shaker to its {math.degrees(FALLBACK_POUR_SIDE):.0f} '
-                'degree side and pours from there')
-        self.job_queue = list(job.jobs) + self.job_queue
-        self.execute_jobs()
-
-    def _none_left(self, then):
-        """No way of doing a step could be done: give up what `then` names, or the run."""
-        if then == 'sweep':
-            self._give_up('The sweep cannot be done at any height')
-            return
-        if then == 'spoon':
-            self.spoon_on_table = True
-            why = ('No way of putting the spoon in the shaker could be done. It stays on the '
-                   'table, and the stirring will be left out')
-        elif then == 'stir':
-            why = 'No way of stirring could be done. Leaving the mixing out'
+                continue
+            if fallback:
+                self.get_logger().warn(
+                    f'Pouring {what}: the cup goes over the shaker to its '
+                    f'{math.degrees(FALLBACK_POUR_SIDE):.0f} degree side and pours from there')
+            break
         else:
-            why = f'No way of pouring {then[len("leave out "):]} could be done. Leaving it out'
-        self._event('no_path', what=then, why=why)
-        self.get_logger().error(why)
+            self._event('no_path', what=job.color, why='no pour can be planned',
+                        then=f'leaving {job.color} out')
+            self.get_logger().error(f'No pour of {job.color} can be planned. Leaving it out')
+
+        self.job_queue = jobs + self.job_queue
         self.execute_jobs()
 
     # ---- Grip --------------------------------------------------------------
@@ -2096,9 +2132,17 @@ class Planner(Node):
 
     # ---- Mix ---------------------------------------------------------------
     def _spoon_drop(self):
-        name, jobs = self.chain('the spoon drop', self.spoon_ways(), 'spoon')
-        self.get_logger().info(f'Putting the spoon from the table in the shaker, bowl first: '
-                               f'trying {name}')
+        try:
+            jobs = self.plan_spoon_drop()
+        except NoPath as error:
+            self.spoon_on_table = True
+            self._event('no_path', what='the spoon drop', why=str(error),
+                        then='pouring the cups, leaving the mixing out')
+            self.get_logger().error(f'{error}. The spoon stays on the table: the cups are '
+                                    'poured and the mixing will be left out')
+            jobs = []
+        else:
+            self.get_logger().info('Putting the spoon from the table in the shaker, bowl first')
         self.job_queue = jobs + self.job_queue
         self.execute_jobs()
 
@@ -2111,16 +2155,14 @@ class Planner(Node):
             self.execute_jobs()
             return
         try:
-            ways = self.stir_ways()
+            jobs = self.plan_mix()
         except NoPath as error:
             self._event('no_path', what='the mixing', why=str(error), then='leaving it out')
             self.get_logger().error(f'{error}. Leaving the mixing out')
-            self.execute_jobs()
-            return
-        name, jobs = self.chain('the stirring', ways, 'stir')
-        self.get_logger().info(
-            f'Stirring: {MIX_TURNS} circles of {MIX_RADIUS * 100:.0f} cm with the spoon, '
-            f'trying {name}')
+            jobs = []
+        else:
+            self.get_logger().info(
+                f'Stirring: {MIX_TURNS} circles of {MIX_RADIUS * 100:.0f} cm with the spoon')
         self.job_queue = jobs + self.job_queue
         self.execute_jobs()
 

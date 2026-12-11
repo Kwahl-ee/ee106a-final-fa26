@@ -68,15 +68,13 @@ def job_fields(job):
     Recover's `back`) only how many jobs it holds: enough to draw it, not
     every orientation. They are counted before anything is copied: each pour
     stop's fallback holds the stops before it, each with its own fallback.
-    A Next's `jobs`, the next way, which holds the ways after it, is counted
-    the same way.
     """
     if not dataclasses.is_dataclass(job) or isinstance(job, type):
         return {}
     fields = {}
     for field in dataclasses.fields(job):
         value = getattr(job, field.name)
-        if field.name in ('fallback', 'back', 'jobs') and isinstance(value, (list, tuple)):
+        if field.name in ('fallback', 'back') and isinstance(value, (list, tuple)):
             fields[field.name] = len(value)
         elif dataclasses.is_dataclass(value):
             fields[field.name] = job_fields(value)

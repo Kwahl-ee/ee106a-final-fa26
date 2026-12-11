@@ -236,7 +236,7 @@ class ArmExecutor(Node):
     # Motion
     # -----------------------------------------------------------
     def move_to_pose(self, x, y, z, qx=0.0, qy=1.0, qz=0.0, qw=0.0, direct=False, speed=0.0,
-                     accel=0.0, via=(), exact=False):
+                     accel=0.0, via=()):
         """Plan and execute a move of wrist_3_link to a pose in base_link.
 
         With `direct`, go in a straight line in joint space if nothing is in
@@ -245,9 +245,7 @@ class ArmExecutor(Node):
         means max_joint_speed and max_joint_accel. `via` is a list of
         (x, y, z, qx, qy, qz, qw) poses for a direct move to pass through
         without stopping; with those, the move fails if it cannot be direct.
-        With `exact` it also fails, instead of being planned another way,
-        when a direct move cannot be direct or a short move's straight line
-        cannot be followed whole. On failure, self.fail_reason says why.
+        On failure, self.fail_reason says why.
         """
         self.fail_reason = ''
         with self.busy:
@@ -260,7 +258,7 @@ class ArmExecutor(Node):
                         f'Moving in one go through {len(via)} poses' if via
                         else 'Moving in a straight line in joint space')
                     return self._execute_joint_trajectory(traj)
-                if via or exact:
+                if via:
                     return False
             start = self._wrist_position()
             if start is not None and math.dist(start, (x, y, z)) <= self.straight_line_max:
@@ -270,8 +268,6 @@ class ArmExecutor(Node):
                     self.get_logger().info('Moving in a straight line')
                     return self._execute_joint_trajectory(slow_down(
                         traj.joint_trajectory, self.straight_line_speed, self.max_joint_speed))
-                if exact:
-                    return self._fail(f'Only {fraction:.0%} of the straight line could be solved')
                 self.get_logger().info(
                     f'Only {fraction:.0%} of the straight line solved, planning in joint space')
 
@@ -502,8 +498,7 @@ class ArmExecutor(Node):
         p = target.pose.position
         if not self.move_to_pose(
                 *flat(target.pose), direct=request.direct, speed=request.max_joint_speed,
-                accel=request.max_joint_accel, via=[flat(pose) for pose in request.via],
-                exact=request.exact):
+                accel=request.max_joint_accel, via=[flat(pose) for pose in request.via]):
             return False, math.nan, self.fail_reason or 'Could not solve or run the move'
 
         distance = self._settle((p.x, p.y, p.z))
