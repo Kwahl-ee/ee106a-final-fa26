@@ -192,6 +192,7 @@ above the table:
 | Bead discs | as before | the bead ranges were not changed |
 | The open shaker | `shaker`, never `spoon` | raise `shaker_dark_v` (120) |
 | Spoon by mixed readings (`shaker_min_share` 0.95) | the find event's `labels` for the spoon mixed (under 95% `shaker`), labeled `spoon`; the shaker's 95% or more `shaker`, labeled `shaker` | the shaker taken for the spoon: lower `shaker_min_share`; the spoon still `shaker`: its readings are steady too, raise it towards 1.0 |
+| Tape on the spoon's base, spoon in the shaker, camera above the shaker, `ros2 action send_goal /refine_cup cup_interfaces/action/RefineCup "{rough: {x: X, y: Y, z: 0.0}, want: tape}"` with the shaker's x and y | `found: true`, `label: tape`, the position on the side the spoon leans; circled in the debug image | not found: tune the range (`hsv_tuner -p name:=tape`, put it in the `hsv_ranges_file` as `tape`), lower `tape_min_area`; something else blue taken for it: lower `tape_search_radius` |
 | No shaker on the table (`shaker_fallback_share` 0.5) | the spoon stays `spoon`, the planner says the shaker was not found | the spoon still `shaker`: raise `shaker_fallback_share`; a real shaker missed: lower it |
 
 To look again later without the robot, save what the node sees with

@@ -142,6 +142,7 @@ from the table size and `camera_info`.
 ```
 # cup_interfaces/action/RefineCup
 geometry_msgs/Point rough
+string want
 ---
 bool found
 string label
@@ -158,6 +159,11 @@ float64 bead_height
 - **When it is sent:** each time the arm has stopped with the camera straight
   above one rough position. The goal is the planner saying "I have arrived".
 - **`rough`:** the position from `FindCups` that the camera is now above.
+- **`want`:** empty for a closer look at whatever stands there. `"tape"`,
+  sent before stirring with the camera above the shaker: look only for the
+  blue tape on the base of the spoon standing in the shaker. The result's
+  `label` is then `tape` and `position` where the tape is, from which the
+  planner tells which side of the shaker the spoon leans on.
 - **Where the camera is:** looking straight down, its lens within about 1 cm
   of directly above `rough`, 0.40 m above the table (`REFINE_HEIGHT`). It can
   be turned any amount about the vertical, so do not assume which way is up

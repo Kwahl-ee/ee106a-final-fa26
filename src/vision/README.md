@@ -202,6 +202,14 @@ an untuned placeholder.
 - `/refine_cup`: collects images for at least 1 s (and 3 images, 5 s at most),
   keeps detections within 8 cm of the rough position, and answers with the
   label (by the same 30% rule) and the median position.
+- `/refine_cup` with `want: "tape"`: looks only for the blue painter's tape
+  on the base of the spoon standing in the shaker. In each image the
+  biggest patch of the tape's color (`DEFAULT_TAPE_RANGE`: H 75-117, S 255,
+  V 138 and up; at least `tape_min_area` pixels) within
+  `tape_search_radius` (12 cm) of the rough position is cast onto the
+  tape's height (`tape_height` above the table). Found if seen in at least
+  half of the images; the answer is the median place, label `tape`. With
+  `debug_image` it is circled. Not tried on the robot.
 
 ## Reference photos and the iPhone
 

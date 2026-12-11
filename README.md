@@ -112,8 +112,11 @@ flowchart LR
    tip it until it is 30° above lying flat, carry it like that to the
    shaker's mouth in one move, tip it the rest of the way to pour, and the
    same back. Each step is a `/bartender/goto_pose` goal.
-6. **Mix.** Lay the open gripper level, sweep it across the top of the
-   shaker to catch the spoon standing in it, close, and stir in circles.
+6. **Mix.** Look straight down into the shaker for the blue tape on the
+   spoon's base, which says which side the spoon leans on. Lay the open
+   gripper level and take the handle over the lip from that side (or, if the
+   tape is not seen, sweep across the top of the shaker to catch it), close,
+   and stir in circles.
 
 ## Interfaces
 
@@ -740,6 +743,48 @@ From the runs of 12-09 and 12-10. Not tried on the robot.
 3. A full recipe: spoon, cups, stir. Watch the cups' lips pass the spoon's
    handle.
 4. In `events.jsonl`, `move_failed` events now carry the reason.
+
+### 31. Spoon found by the tape on its base (vision, planner, cup_interfaces)
+
+Blue painter's tape is on the base of the spoon, a small circle, on top once
+the spoon stands bowl down in the shaker. Before stirring, the camera goes
+straight above the shaker (as for a closer look) with the images on again,
+and the planner asks the vision node for the tape (`/refine_cup` with the
+new goal field `want: "tape"`). The side of the shaker's middle the tape is
+on is the side the spoon leans on (`spoon_side`). The level gripper then
+comes straight at the handle where it rests on the rim, from that side,
+3.5 cm above the shaker's top (`GRAB_ABOVE`), closes with the fingertips 2 cm past
+it, carries it to the middle and stirs (`grab_at`). If MoveIt cannot solve
+coming from that side, the gripper is turned 30° at a time about the handle
+(`GRAB_HEADINGS_DEG`). If the tape is not seen, is within 1.5 cm of the
+middle (`TAPE_MIN_OFFSET`), or no heading can be solved, the mouth is swept
+as before. Not tried on the robot.
+
+The tape's color is H 75-117, S 255, V 138 and up (`DEFAULT_TAPE_RANGE` in
+`detection.py`; a `tape` entry in the `hsv_ranges_file` overrides it).
+`tape_height` (0.21, a guess), `tape_min_area` and `tape_search_radius` are
+in `vision_params.yaml`. `GRAB_HANDLE_RADIUS` is a guess.
+
+Picking the spoon off the table, the gripper now stops with its fingertips
+at the stem (`SPOON_PAST` 0, was 2 cm past it): on the robot it went too far
+and the tips of the fingers did not catch the stem.
+
+1. `colcon build && source install/setup.bash` (the `RefineCup` action has a
+   new field: `cup_interfaces` must be rebuilt).
+2. Spoon and shaker, `custom_recipe:="{red: 0}"`, `debug_image:=true`, hand
+   on the e-stop. After the spoon is dropped in, the camera goes above the
+   shaker; `/vision/debug_image` shows the tape circled and labeled `tape`.
+3. The vision node logs `Tape on the spoon at ...`, the planner `The spoon
+   leans on the shaker's rim N degrees round from +x` and `Taking the
+   spoon's handle over the lip`. Check N against where the spoon really
+   leans (0 is +x, 90 is +y, away from the robot).
+4. `No tape on the spoon seen`: check the range with `ros2 run vision
+   hsv_tuner --ros-args -p name:=tape` and lower `tape_min_area`.
+5. The fingers miss the handle: too far out or in, change
+   `GRAB_HANDLE_RADIUS`; they catch the lip, raise `GRAB_ABOVE`.
+6. Picking the spoon off the table: the stem should sit in the tips of the
+   fingers when they close. Still too deep: make `SPOON_PAST` negative a
+   centimeter at a time; the tips stop short of it: raise it.
 
 ## Open issues
 

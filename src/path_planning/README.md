@@ -15,8 +15,9 @@ moving and the vision node does the looking. A run goes:
    turns it bowl down high above everything and drops it in the shaker.
 5. **Recipe.** Each cup in the recipe is picked up by its lip, tipped, carried
    to the shaker, tipped further to pour and put back.
-6. **Mix.** The gripper catches the spoon's handle sticking out of the
-   shaker and stirs.
+6. **Mix.** The camera looks into the shaker for the tape on the spoon's
+   base, the gripper takes the spoon's handle from the side it leans on (or
+   sweeps across the mouth for it) and stirs.
 
 Camera images are passed to the vision node all through steps 1 to 3.
 
@@ -283,7 +284,7 @@ list and hands it to that job's handler. When the handler is done it calls
 | `Look()` | hold still for a moment at each end of the sweep | `_look` |
 | `Wait(seconds, label)` | hold still for a time | `_wait` |
 | `Find()` | ask the vision node for the rough positions | `_find` |
-| `Refine(x, y, label='')` | tell the vision node the camera is above (x, y), store its answer. `label` is what the sweep took the place for: if the answer is not that, the next best place for it is looked at | `_refine` |
+| `Refine(x, y, label='', want='')` | tell the vision node the camera is above (x, y), store its answer. `label` is what the sweep took the place for: if the answer is not that, the next best place for it is looked at. `want='tape'` asks only for the tape on the spoon in the shaker (`_on_tape`) | `_refine` |
 | `StartRecipe()` | stop passing images on and queue the recipe | `_start_recipe` |
 | `Ingredient(color, amount)` | expands into the jobs for one cup | `_start_ingredient` |
 | `Grip(open=True)` | open or close the gripper | `_grip` |
@@ -505,7 +506,24 @@ not part of that check.
   be solved the spoon stays on the table, the cups are poured and the
   mixing is left out. With no spoon on the table it is taken
   to be in the shaker already.
-- Mixing: a spoon stands in the shaker, leaning on the rim somewhere. The
+- Where the spoon leans: before stirring, the camera goes straight above
+  the shaker with the images on again and the vision node is asked for the
+  blue tape on the spoon's base (`Refine` with `want='tape'`). The direction
+  from the shaker's middle to the tape is the side the spoon leans on
+  (`spoon_side`; the log says `The spoon leans on the shaker's rim N degrees
+  round from +x`). The level gripper, camera on top, then comes straight at
+  the handle where it rests on the rim (`GRAB_HANDLE_RADIUS` out from the
+  middle), from that side, its middle 3.5 cm above the shaker's top
+  (`GRAB_ABOVE`) so the fingers pass over the lip. It stops with the
+  fingertips 2 cm past the handle (`STIR_PAST`), closes, carries the handle
+  to the middle and stirs as below (`grab_at`). If MoveIt cannot solve
+  coming from that side it is turned 30° at a time about the handle, up to
+  coming from the opposite side (`GRAB_HEADINGS_DEG`). If the tape is not
+  seen, is within 1.5 cm of the middle (`TAPE_MIN_OFFSET`), the camera
+  cannot get above the shaker, or no heading can be solved, the mouth is
+  swept as follows.
+- Mixing without the tape: a spoon stands in the shaker, leaning on the rim
+  somewhere. The
   open gripper is laid level, pointing away from the robot, fingers closing
   sideways and the camera on top (the side is taken from the camera's TF;
   if MoveIt cannot solve that heading, or only with the arm reaching back
