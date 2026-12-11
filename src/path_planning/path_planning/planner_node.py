@@ -27,6 +27,7 @@ we only choose where the camera goes and pass its images on.
 Like lab 5, the node works through a queue of jobs one at a time.
 """
 import math
+import sys
 from dataclasses import dataclass
 
 import rclpy
@@ -956,6 +957,7 @@ class Planner(Node):
         self.move_deadline = None  # when the current Move has taken too long
         self.goal_handle = None    # of the last action goal sent, to cancel a stuck move
         self.done = False          # set once we shut down, so late callbacks do nothing
+        self.gave_up = False       # set if the run ended early: main then exits with 1
         self.stopping = False      # set when a stuck move is being cancelled
         self.streaming = False  # True while camera images are passed on to the vision node
 
@@ -1821,6 +1823,7 @@ class Planner(Node):
         if self.done:
             return
         self.done = True
+        self.gave_up = True
         self._event('gave_up', reason=reason)
         self.get_logger().error(f'{reason}, giving up')
         rclpy.try_shutdown()
@@ -2345,6 +2348,10 @@ def main(args=None):
         node.moveit.destroy_node()
         node.destroy_node()
         rclpy.try_shutdown()
+    # The launch file tucks the arm away only after a run that finished: one
+    # that gave up may be holding a cup or have the gripper at the shaker
+    if node.gave_up:
+        sys.exit(1)
 
 
 if __name__ == '__main__':

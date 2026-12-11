@@ -10,6 +10,10 @@ Every run is recorded in ~/bartender_runs/<date>_<time>/ by run_logger
 (record:=false to leave it out). Draw one with
 python3 scripts/plot_run.py ~/bartender_runs/<run>.
 
+When the planner finishes a run, the arm is tucked away with
+`ros2 run ur7e_utils tuck` before everything stops (tuck:=false to leave it
+where it is). Not after a run that gave up: the arm stays where it stopped.
+
 To test the looking without picking anything up:
 
     ros2 launch path_planning bringup.launch.py stop_after:=sweep debug_image:=true
@@ -19,8 +23,8 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import (DeclareLaunchArgument, EmitEvent, IncludeLaunchDescription,
-                            RegisterEventHandler)
+from launch.actions import (DeclareLaunchArgument, EmitEvent, ExecuteProcess,
+                            IncludeLaunchDescription, RegisterEventHandler)
 from launch.conditions import IfCondition
 from launch.event_handlers import OnProcessExit
 from launch.events import Shutdown
@@ -61,6 +65,9 @@ def generate_launch_description():
     runs_folder_arg = DeclareLaunchArgument(
         'runs_folder', default_value='~/bartender_runs',
         description='run_logger makes a folder for each run in here')
+    tuck_arg = DeclareLaunchArgument(
+        'tuck', default_value='true',
+        description='Tuck the arm away (ros2 run ur7e_utils tuck) after a run that finished')
     vision_params_arg = DeclareLaunchArgument(
         'vision_params',
         default_value=os.path.join(
@@ -171,14 +178,24 @@ def generate_launch_description():
         parameters=[{'folder': LaunchConfiguration('runs_folder')}],
     )
 
+    # The course's tuck: sends the arm to its tucked pose through the arm
+    # driver, which enable_comms keeps running outside this launch
+    tuck_process = ExecuteProcess(
+        cmd=['ros2', 'run', 'ur7e_utils', 'tuck'], name='tuck', output='screen')
+
     # -------------------------
     # Global shutdown on any process exit
     # -------------------------
-    shutdown_on_any_exit = RegisterEventHandler(
-        OnProcessExit(
-            on_exit=[EmitEvent(event=Shutdown(reason='A launched process exited'))]
-        )
-    )
+    def on_exit(event, context):
+        # The planner finished its run (exit code 0, not 1 for a run that gave
+        # up): tuck the arm first. Everything stops when the tuck exits, or
+        # at once when anything else does.
+        finished = event.action is planner_node and event.returncode == 0
+        if finished and LaunchConfiguration('tuck').perform(context).lower() in ('true', '1'):
+            return [tuck_process]
+        return [EmitEvent(event=Shutdown(reason='A launched process exited'))]
+
+    shutdown_on_any_exit = RegisterEventHandler(OnProcessExit(on_exit=on_exit))
 
     return LaunchDescription([
         recipe_arg,
@@ -188,6 +205,7 @@ def generate_launch_description():
         debug_image_arg,
         use_latest_tf_arg,
         vision_params_arg,
+        tuck_arg,
         record_arg,
         runs_folder_arg,
 
