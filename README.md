@@ -648,8 +648,8 @@ the cup's shape.
   these angles a tilt cannot measure out part of a cup, as nothing comes
   out until the wall slides and then all of it does. Each cup is tipped to
   105 degrees (`DUMP_TILT_DEG`; 95 was not deep enough on the robot; the
-  wall below the lip then slopes 24 degrees down to it), and held 4 s
-  (`DUMP_HOLD_SEC`). A recipe
+  wall below the lip then slopes 24 degrees down to it), and held 1 s
+  (`DUMP_HOLD_SEC`; 4 s until item 41). A recipe
   amount above 0 now only says which cups to pour.
 - **Grasp height.** With the 12 cm `CUP_HEIGHT` the fingers stopped 2 to 3
   cm above the lip. `GRASP_DEPTH` is now 0.03, which puts the fingertips 9
@@ -659,7 +659,7 @@ Not tried on the robot.
 
 1. `colcon build --packages-select path_planning && source install/setup.bash`
 2. A run: the fingers close about 1 cm under each lip, and the log says
-   `Pouring all of red: ... 105 degrees for 4.0 s`.
+   `Pouring all of red: ... 105 degrees for 1.0 s`.
 3. The cup should empty into the shaker. If beads are left, raise
    `DUMP_HOLD_SEC`; if the arm cannot tip that far, lower `DUMP_TILT_DEG`.
 
@@ -1215,6 +1215,33 @@ at twice the pace that is 7 to 12, and it needs 3 (`min_observations`).
    The run record's `find` event gives how many images each was seen in.
 3. If a thing is missed or mislabeled that was not before, lower
    `SWEEP_JOINT_ACCEL` (3.0 is the old pace).
+
+### 41. Shorter pour hold, cup moves twice as fast again (planner, execution)
+
+Not tried on the robot.
+
+- A tipped cup is held 1 s for the beads to run out (`DUMP_HOLD_SEC`, was
+  4 s).
+- The stirring goes round eight circles (`MIX_TURNS`, was 4), still in one
+  move, now through 128 poses.
+- The moves with a cup in the hand run twice as fast again (`CUP_SPEED`
+  4.8 rad/s, `CUP_ACCEL` 24 rad/s²): lifting it, carrying it to the shaker
+  while tipping, tipping to pour, and the way back. Tipping and carrying
+  are paced by the acceleration, which is four times what it was (6): twice
+  as fast. No joint goes over the executor's 2.4 rad/s (`joint_speed_limit`,
+  kept under what the arm's big joints can do); a straight lift now runs
+  four times as fast as a line usually does, the executor scaling a line by
+  the speed asked for even past that cap. Setting a cup down, and the move
+  from cup to cup (already at the cap), are as they were.
+
+1. `colcon build --packages-select execution path_planning && source
+   install/setup.bash`
+2. One cup, `custom_recipe:="{red: 1}"`, hand on the e-stop. The cup is
+   tipped while it is thrown about four times as hard as before item 39:
+   watch for beads leaving it on the way to the shaker, and for the cup
+   slipping in the fingers on the lift. Lower `CUP_ACCEL` (6 was the last
+   value that ran) or `CUP_SPEED` if they do.
+3. Beads left in the cup after the pour: raise `DUMP_HOLD_SEC`.
 
 ## Open issues
 
