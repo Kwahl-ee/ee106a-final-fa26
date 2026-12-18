@@ -1,0 +1,70 @@
+{
+  "title": "Team",
+  "lead": "Group 2, EECS C106A, Fall 2026. Select a member for their contributions.",
+  "members": [
+    {
+      "id": "member-nathan",
+      "name": "Nathan Jew",
+      "role": "Mechanical Engineering",
+      "photo": { "id": "photo-nathan", "kind": "art", "art": "portrait", "alt": "Portrait placeholder for Nathan Jew", "placeholder": true },
+      "bio": "Senior in Mechanical Engineering focused on robotics and controls, and an undergraduate researcher in UC Berkeley's MSC Lab. Research interests: robotic manipulation and robot learning.",
+      "contributions": [
+        "Planner node: job queue, sweep, closer looks, grasp and pour planning, MoveIt checks and fallbacks.",
+        "Execution node: GoToPose action, direct joint-space moves, IK seeding and joint limits.",
+        "Vision integration, run records and the project READMEs."
+      ],
+      "contributionsDraft": true,
+      "links": [
+        { "id": "nathan-linkedin", "kind": "linkedin", "label": "LinkedIn", "href": "", "placeholder": true },
+        { "id": "nathan-github", "kind": "github", "label": "GitHub", "href": "", "placeholder": true }
+      ]
+    },
+    {
+      "id": "member-elise",
+      "name": "Elise Fan",
+      "role": "Mechanical Engineering, EECS minor",
+      "photo": { "id": "photo-elise", "kind": "art", "art": "portrait", "alt": "Portrait placeholder for Elise Fan", "placeholder": true },
+      "bio": "Senior studying Mechanical Engineering with a minor in EECS, interested in robotics for aerospace and manufacturing, and a member of one of Berkeley's rocketry teams.",
+      "contributions": [
+        "Vision: HSV bead detection, tuning with hsv_tuner, and the first cup detection node.",
+        "First integration of the vision node, pouring and mixing, and launch and TF fixes."
+      ],
+      "contributionsDraft": true,
+      "links": [
+        { "id": "elise-linkedin", "kind": "linkedin", "label": "LinkedIn", "href": "", "placeholder": true },
+        { "id": "elise-github", "kind": "github", "label": "GitHub", "href": "", "placeholder": true }
+      ]
+    },
+    {
+      "id": "member-jonathan",
+      "name": "Jonathan Li",
+      "role": "Computer Science",
+      "photo": { "id": "photo-jonathan", "kind": "art", "art": "portrait", "alt": "Portrait placeholder for Jonathan Li", "placeholder": true },
+      "bio": "Undergraduate in Computer Science interested in AI and robotics, and in how AI can be integrated into robotic systems.",
+      "contributions": [
+        "Project website and report.",
+        "[Add further contributions.]"
+      ],
+      "contributionsDraft": true,
+      "links": [
+        { "id": "jonathan-linkedin", "kind": "linkedin", "label": "LinkedIn", "href": "", "placeholder": true },
+        { "id": "jonathan-github", "kind": "github", "label": "GitHub", "href": "", "placeholder": true }
+      ]
+    },
+    {
+      "id": "member-kevin",
+      "name": "Kevin Yi",
+      "role": "Mechanical Engineering",
+      "photo": { "id": "photo-kevin", "kind": "art", "art": "portrait", "alt": "Portrait placeholder for Kevin Yi", "placeholder": true },
+      "bio": "Undergraduate in Mechanical Engineering interested in mechanical design and manufacturing, and in hands-on exposure to robotics.",
+      "contributions": [
+        "[Add contributions.]"
+      ],
+      "contributionsDraft": true,
+      "links": [
+        { "id": "kevin-linkedin", "kind": "linkedin", "label": "LinkedIn", "href": "", "placeholder": true },
+        { "id": "kevin-github", "kind": "github", "label": "GitHub", "href": "", "placeholder": true }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,295 @@
+{
+  "title": "Appendix",
+  "lead": "Code, documents and data behind the project. Links starting with repo: open the file on GitHub, on the branch set in meta.json.",
+  "groups": [
+    {
+      "id": "apx-code",
+      "letter": "a",
+      "title": "Code, launch files and interfaces",
+      "note": "No URDF was written: the UR7e description and MoveIt configuration come from the course's ur7e packages.",
+      "items": [
+        {
+          "id": "apx-planner",
+          "title": "planner_node.py",
+          "description": "Job queue, sweep, closer looks, grasps, pours, spoon and stir",
+          "kind": "link",
+          "href": "repo:src/path_planning/path_planning/planner_node.py",
+          "meta": "path_planning · Python"
+        },
+        {
+          "id": "apx-moveitcheck",
+          "title": "moveit_check.py",
+          "description": "IK and straight-line feasibility checks, planning scene",
+          "kind": "link",
+          "href": "repo:src/path_planning/path_planning/moveit_check.py",
+          "meta": "path_planning · Python"
+        },
+        {
+          "id": "apx-bringup",
+          "title": "bringup.launch.py",
+          "description": "Camera, MoveIt, camera TF, vision, executor, planner, logger, tuck",
+          "kind": "link",
+          "href": "repo:src/path_planning/launch/bringup.launch.py",
+          "meta": "launch"
+        },
+        {
+          "id": "apx-recipes",
+          "title": "recipes.yaml",
+          "description": "Recipe presets",
+          "kind": "link",
+          "href": "repo:src/path_planning/config/recipes.yaml",
+          "meta": "config"
+        },
+        {
+          "id": "apx-runlogger",
+          "title": "run_logger.py · run_events.py",
+          "description": "Run records for offline replay",
+          "kind": "link",
+          "href": "repo:src/path_planning/path_planning/run_logger.py",
+          "meta": "path_planning · Python"
+        },
+        {
+          "id": "apx-repose",
+          "title": "repose_test.py · repose.launch.py",
+          "description": "Angle-of-repose measurement tool",
+          "kind": "link",
+          "href": "repo:src/path_planning/path_planning/repose_test.py",
+          "meta": "path_planning · Python"
+        },
+        {
+          "id": "apx-executor",
+          "title": "arm_executor.py",
+          "description": "GoToPose server, gripper state, move selection",
+          "kind": "link",
+          "href": "repo:src/execution/execution/arm_executor.py",
+          "meta": "execution · Python"
+        },
+        {
+          "id": "apx-ik",
+          "title": "ik.py · joint_path.py",
+          "description": "MoveIt IK wrapper and smooth joint-space timing",
+          "kind": "link",
+          "href": "repo:src/execution/execution/joint_path.py",
+          "meta": "execution · Python"
+        },
+        {
+          "id": "apx-exlaunch",
+          "title": "arm_executor.launch.py",
+          "description": "Executor with MoveIt and RViz on its own",
+          "kind": "link",
+          "href": "repo:src/execution/launch/arm_executor.launch.py",
+          "meta": "launch"
+        },
+        {
+          "id": "apx-vision",
+          "title": "vision_node.py",
+          "description": "ROS side: image gating, TF, actions, clustering",
+          "kind": "link",
+          "href": "repo:src/vision/vision/vision_node.py",
+          "meta": "vision · Python"
+        },
+        {
+          "id": "apx-detection",
+          "title": "detection.py",
+          "description": "HSV, circle fits, back-projection, RANSAC (no ROS)",
+          "kind": "link",
+          "href": "repo:src/vision/vision/detection.py",
+          "meta": "vision · Python"
+        },
+        {
+          "id": "apx-vparams",
+          "title": "vision_params.yaml",
+          "description": "Every vision setting and HSV range",
+          "kind": "link",
+          "href": "repo:src/vision/vision/vision_params.yaml",
+          "meta": "config"
+        },
+        {
+          "id": "apx-actions",
+          "title": "FindCups · RefineCup · GoToPose",
+          "description": "Custom action definitions",
+          "kind": "link",
+          "href": "repo:src/cup_interfaces/action/RefineCup.action",
+          "meta": "interfaces"
+        },
+        {
+          "id": "apx-scripts",
+          "title": "plot_run.py · check_reference_images.py",
+          "description": "Offline tools: draw a run record, run vision on photos",
+          "kind": "link",
+          "href": "repo:scripts/plot_run.py",
+          "meta": "scripts"
+        }
+      ]
+    },
+    {
+      "id": "apx-datasheets",
+      "letter": "b",
+      "title": "Data sheets",
+      "items": [
+        {
+          "id": "apx-ds-ur7e",
+          "title": "Universal Robots UR7e",
+          "description": "Arm specifications. Confirm the exact product page link.",
+          "kind": "link",
+          "href": "https://www.universal-robots.com/",
+          "meta": "manufacturer"
+        },
+        {
+          "id": "apx-ds-d435i",
+          "title": "Intel RealSense D435i",
+          "description": "Depth camera product page and datasheet",
+          "kind": "link",
+          "href": "https://www.intelrealsense.com/depth-camera-d435i/",
+          "meta": "manufacturer"
+        },
+        {
+          "id": "apx-ds-gripper",
+          "title": "Parallel gripper",
+          "description": "Course gripper: add the model and its datasheet.",
+          "kind": "link",
+          "href": "",
+          "meta": "manufacturer",
+          "placeholder": true
+        }
+      ],
+      "note": "No CAD models: the project uses only stock parts (the UR7e, the course gripper, plastic cups, a cocktail shaker and a bar spoon), so nothing was designed or printed."
+    },
+    {
+      "id": "apx-data",
+      "letter": "c",
+      "title": "Videos, images and data",
+      "items": [
+        {
+          "id": "apx-run-events",
+          "title": "Run record 2026-12-09: events.jsonl",
+          "description": "Every job, move, detection and answer of one run (285 lines)",
+          "kind": "file",
+          "href": "assets/appendix/run-2026-12-09/events.jsonl",
+          "meta": "JSON lines"
+        },
+        {
+          "id": "apx-run-wrist",
+          "title": "Run record 2026-12-09: wrist.csv",
+          "description": "Wrist and camera path and gripper state (1,700 samples)",
+          "kind": "file",
+          "href": "assets/appendix/run-2026-12-09/wrist.csv",
+          "meta": "CSV"
+        },
+        {
+          "id": "apx-img-sweep",
+          "title": "Vision debug: sweep",
+          "kind": "image",
+          "href": "assets/results/vision-sweep-detections.jpg",
+          "meta": "JPG"
+        },
+        {
+          "id": "apx-img-refine",
+          "title": "Vision debug: closer look",
+          "kind": "image",
+          "href": "assets/results/vision-refine-green.jpg",
+          "meta": "JPG"
+        },
+        {
+          "id": "apx-img-arch",
+          "title": "Full node graph",
+          "kind": "image",
+          "href": "assets/design/node-graph.png",
+          "meta": "PNG"
+        },
+        {
+          "id": "apx-img-steps",
+          "title": "Run steps diagram",
+          "kind": "image",
+          "href": "assets/implementation/run-steps.png",
+          "meta": "PNG"
+        },
+        {
+          "id": "apx-ref-photos",
+          "title": "Reference photos of the table",
+          "description": "Photos used to test vision offline",
+          "kind": "link",
+          "href": "repo-tree:reference_images",
+          "meta": "GitHub folder"
+        },
+        {
+          "id": "apx-req-pdf",
+          "title": "Requirements chart (draft)",
+          "kind": "pdf",
+          "href": "assets/documents/requirements-chart-sample.pdf",
+          "meta": "PDF",
+          "placeholder": true
+        },
+        {
+          "id": "apx-slides",
+          "title": "Final presentation slides",
+          "description": "Add a PDF export or a public Google Slides link.",
+          "kind": "pdf",
+          "href": "",
+          "meta": "PDF",
+          "placeholder": true
+        },
+        {
+          "id": "apx-video",
+          "title": "Full demo video",
+          "description": "Add the YouTube link.",
+          "kind": "link",
+          "href": "",
+          "meta": "YouTube",
+          "placeholder": true
+        }
+      ]
+    },
+    {
+      "id": "apx-links",
+      "letter": "d",
+      "title": "Repository and documentation",
+      "items": [
+        {
+          "id": "apx-repo",
+          "title": "GitHub repository",
+          "description": "All code, on the stir-pour-model branch",
+          "kind": "link",
+          "href": "repo-tree:",
+          "meta": "GitHub"
+        },
+        {
+          "id": "apx-readme",
+          "title": "Top-level README",
+          "description": "System overview, interfaces, every change and how it was tested",
+          "kind": "link",
+          "href": "repo:README.md",
+          "meta": "Markdown"
+        },
+        {
+          "id": "apx-readme-planner",
+          "title": "Planner README",
+          "kind": "link",
+          "href": "repo:src/path_planning/README.md",
+          "meta": "Markdown"
+        },
+        {
+          "id": "apx-readme-vision",
+          "title": "Vision README and testing guide",
+          "kind": "link",
+          "href": "repo:src/vision/README.md",
+          "meta": "Markdown"
+        },
+        {
+          "id": "apx-readme-exec",
+          "title": "Execution README",
+          "kind": "link",
+          "href": "repo:src/execution/README.md",
+          "meta": "Markdown"
+        },
+        {
+          "id": "apx-readme-if",
+          "title": "Planner–vision interface",
+          "kind": "link",
+          "href": "repo:src/cup_interfaces/README.md",
+          "meta": "Markdown"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,764 @@
+{
+  "title": "Design",
+  "lead": "Three ROS 2 nodes, one each for sensing, planning and acting, connected by custom actions. The planner drives the run; MoveIt answers every feasibility question before the arm moves.",
+  "answers": [
+    {
+      "id": "design-criteria",
+      "letter": "a",
+      "title": "Criteria",
+      "bullets": [
+        "Find the cups, shaker and spoon wherever they are placed.",
+        "Grasp and carry a full cup without dropping or spilling it.",
+        "Pour into an 8.5 cm shaker mouth without hitting the rim.",
+        "Put every cup back and finish with the drink mixed.",
+        "Never collide with the table or swing the arm round the robot."
+      ]
+    },
+    {
+      "id": "design-chosen",
+      "letter": "b",
+      "title": "Chosen design",
+      "bullets": [
+        "Wrist camera: one sweep finds everything, then a close look refines each position.",
+        "A job-queue planner turns positions into wrist poses, one job at a time.",
+        "An executor that runs smooth joint-space moves and reports arrival within 1 cm.",
+        "Lip grasp on stock cups; mixing with a bar spoon instead of shaking."
+      ]
+    },
+    {
+      "id": "design-tradeoffs",
+      "letter": "c",
+      "title": "Choices and trade-offs",
+      "bullets": [
+        "Lip grasp instead of 3D-printed handles: works with any cup and needs no fixtures, but the soft cup hangs 12° off the gripper and that tilt had to be modeled.",
+        "One continuous sweep instead of stop-and-look: faster, but motion blur forced speed limits on which images are used.",
+        "The planner relays images to vision: vision only works while the planner is looking, which keeps detections clean.",
+        "Check with MoveIt first, then move: slower to plan, but a failed grasp costs no motion and a fallback can be tried.",
+        "Whole-cup dumps instead of metered pours: reliable, but recipe amounts become on/off.",
+        "Stir with a spoon instead of swirling the shaker: no heavy grasp on the steel shaker, but the spoon must be found and caught."
+      ]
+    },
+    {
+      "id": "design-impact",
+      "letter": "d",
+      "title": "Robustness, durability, efficiency",
+      "bullets": [
+        "Robustness: fallbacks at every step (other lip, other heading, pour from the far side, skip the stir) keep one failure from ending the run.",
+        "Safety: the base is kept within ±50° of straight ahead, the shoulder is limited, and a 10 cm sphere around the camera is part of every collision check.",
+        "Efficiency: full runs first took over 7 minutes; speeding up joints in safe regions and reordering cups shortened them.",
+        "Debuggability: every run is recorded (events, wrist path, debug images) so a failure can be replayed offline."
+      ]
+    }
+  ],
+  "architecture": {
+    "title": "Software architecture",
+    "caption": "Columns go from sensing to actuation. Select any block or interface for details.",
+    "fullGraph": {
+      "id": "arch-full-graph",
+      "kind": "image",
+      "src": "assets/design/node-graph.png",
+      "alt": "Full ROS 2 node and topic graph of the system",
+      "caption": "Full node graph: ovals are nodes, boxes are topics, hexagons are actions.",
+      "fit": "contain"
+    },
+    "columns": [
+      {
+        "id": "col-inputs",
+        "title": "Sensors and inputs",
+        "blocks": [
+          {
+            "id": "blk-realsense",
+            "title": "RealSense D435i",
+            "subtitle": "realsense2_camera",
+            "role": "external",
+            "detail": {
+              "title": "RealSense D435i wrist camera",
+              "subtitle": "Driver: realsense2_camera",
+              "summary": "Mounted on the wrist; supplies color images, intrinsics and depth aligned to the color image.",
+              "sections": [
+                {
+                  "id": "rs-topics",
+                  "heading": "Topics used",
+                  "bullets": [
+                    "/camera/camera/color/image_raw: relayed by the planner to vision as /sweep/image_raw.",
+                    "/camera/camera/color/camera_info: intrinsics. The planner sizes the sweep from the field of view; vision turns pixels into rays.",
+                    "/camera/camera/aligned_depth_to_color/image_raw: table height (RANSAC) and telling the standing spoon from the shaker."
+                  ]
+                },
+                {
+                  "id": "rs-mount",
+                  "heading": "Mount",
+                  "paragraphs": [
+                    "A static transform in bringup.launch.py places camera_color_optical_frame 2.5 cm along −x and 13 cm along +y of wrist_3_link (the course's nominal mount, not a hand–eye calibration)."
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "id": "blk-recipe",
+            "title": "Recipe",
+            "subtitle": "recipes.yaml or custom_recipe",
+            "role": "data",
+            "detail": {
+              "title": "Recipe input",
+              "summary": "Amounts from 0 (none) to 1 (whole cup) for each bead color. Color names must match the labels vision reports.",
+              "sections": [
+                {
+                  "id": "recipe-yaml",
+                  "heading": "Example",
+                  "code": "# src/path_planning/config/recipes.yaml\nrecipes:\n  - name: A\n    amount:\n      red: 0.56\n      green: 0.89\n      blue: 0.62\n\n# run it\nros2 launch path_planning bringup.launch.py recipe:=A\nros2 launch path_planning bringup.launch.py custom_recipe:=\"{red: 0.5, blue: 0.25}\""
+                },
+                {
+                  "id": "recipe-now",
+                  "heading": "In the final version",
+                  "paragraphs": [
+                    "Because beads leave the cup all at once (see Conclusion), any amount above 0 currently means \"pour this whole cup\"."
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "id": "blk-cameratf",
+            "title": "Camera transform",
+            "subtitle": "static_transform_publisher",
+            "role": "external",
+            "detail": {
+              "title": "Camera transform",
+              "summary": "Publishes wrist_3_link → camera_color_optical_frame so every image can be placed in base_link.",
+              "sections": [
+                {
+                  "id": "tf-why",
+                  "heading": "Why it matters",
+                  "paragraphs": [
+                    "Vision looks up the camera pose in TF at each image's own timestamp, so detections from a moving camera land in the right place."
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "col-perception",
+        "title": "Perception",
+        "blocks": [
+          {
+            "id": "blk-vision",
+            "title": "vision",
+            "subtitle": "vision_node.py · detection.py",
+            "role": "ours",
+            "detail": {
+              "title": "Vision node",
+              "subtitle": "Package: vision",
+              "summary": "Finds the cups by bead color, the shaker as the bead-less leftover, the spoon by depth, and the table height by RANSAC. Serves /find_cups and /refine_cup.",
+              "sections": [
+                {
+                  "id": "vis-out",
+                  "heading": "What it answers",
+                  "bullets": [
+                    "/find_cups: rough places with labels, best seen first, plus the measured table height.",
+                    "/refine_cup: label, exact position and bead height of the object under the camera; with want: \"tape\", where the tape on the spoon is."
+                  ]
+                }
+              ],
+              "files": [
+                "src/vision/vision/vision_node.py",
+                "src/vision/vision/detection.py",
+                "src/vision/vision/vision_params.yaml"
+              ]
+            }
+          },
+          {
+            "id": "blk-logger",
+            "title": "run_logger",
+            "subtitle": "run records",
+            "role": "ours",
+            "detail": {
+              "title": "Run logger",
+              "summary": "Listens only. Records each run to ~/bartender_runs/<date>_<time>/ for offline replay with scripts/plot_run.py.",
+              "sections": [
+                {
+                  "id": "log-files",
+                  "heading": "What a record holds",
+                  "bullets": [
+                    "events.jsonl: every planner job, every move done or failed and why, what vision saw in each image and each answer.",
+                    "wrist.csv: the wrist and camera path from TF, gripper state and joint angles.",
+                    "images/: the debug images when debug_image:=true."
+                  ]
+                }
+              ],
+              "files": [
+                "src/path_planning/path_planning/run_logger.py",
+                "scripts/plot_run.py"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "col-planning",
+        "title": "Planning",
+        "blocks": [
+          {
+            "id": "blk-planner",
+            "title": "planner",
+            "subtitle": "planner_node.py",
+            "role": "ours",
+            "detail": {
+              "title": "Planner node",
+              "subtitle": "Package: path_planning",
+              "summary": "Drives the run. Never looks at a pixel and never sends a trajectory: it asks vision what is where, checks each motion with MoveIt, and sends the executor one wrist pose at a time.",
+              "sections": [
+                {
+                  "id": "plan-jobs",
+                  "heading": "Jobs",
+                  "paragraphs": [
+                    "Move, Look, Find, Refine, SpoonDrop, Ingredient, Grip, Pour, Mix: worked through one at a time from a queue, the pattern from lab 5."
+                  ]
+                }
+              ],
+              "files": [
+                "src/path_planning/path_planning/planner_node.py",
+                "src/path_planning/path_planning/moveit_check.py"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "col-execution",
+        "title": "Execution",
+        "blocks": [
+          {
+            "id": "blk-executor",
+            "title": "arm_executor",
+            "subtitle": "arm_executor.py · joint_path.py",
+            "role": "ours",
+            "detail": {
+              "title": "Arm executor",
+              "subtitle": "Package: execution",
+              "summary": "Moves wrist_3_link to a requested pose and opens or closes the gripper. Succeeds only when TF shows the wrist within 1 cm of the goal.",
+              "sections": [
+                {
+                  "id": "exe-moves",
+                  "heading": "Three kinds of move",
+                  "bullets": [
+                    "Direct: one smooth joint-space move through optional via poses, collision-checked state by state (ours).",
+                    "Straight wrist line for moves of 25 cm or less (/compute_cartesian_path, lab 3).",
+                    "RRTConnect plan from MoveIt as a last resort (lab 5)."
+                  ]
+                }
+              ],
+              "files": [
+                "src/execution/execution/arm_executor.py",
+                "src/execution/execution/ik.py",
+                "src/execution/execution/joint_path.py"
+              ]
+            }
+          },
+          {
+            "id": "blk-moveit",
+            "title": "MoveIt move_group",
+            "subtitle": "IK · plans · collisions",
+            "role": "external",
+            "detail": {
+              "title": "MoveIt 2 move_group",
+              "summary": "Answers IK, straight-line, planning and collision-check requests for both the planner (feasibility only) and the executor.",
+              "sections": [
+                {
+                  "id": "moveit-services",
+                  "heading": "Services used",
+                  "bullets": [
+                    "/compute_ik: joint solution for a wrist pose.",
+                    "/compute_cartesian_path: straight wrist lines and how much of a line can be followed.",
+                    "/plan_kinematic_path: RRTConnect plans.",
+                    "/check_state_validity: collision checks along a direct move.",
+                    "/apply_planning_scene: adds the table box and the camera guard sphere."
+                  ]
+                },
+                {
+                  "id": "moveit-note",
+                  "heading": "Lesson learned",
+                  "paragraphs": [
+                    "MoveIt services keep only the last 10 requests, so checks are sent one at a time; sent as a burst, the first ones were silently dropped."
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "col-hardware",
+        "title": "Robot and drivers",
+        "blocks": [
+          {
+            "id": "blk-urdriver",
+            "title": "UR7e arm",
+            "subtitle": "ur_robot_driver",
+            "role": "external",
+            "detail": {
+              "title": "UR7e and its driver",
+              "summary": "Six-axis Universal Robots arm, kept connected by ros2 run ur7e_utils enable_comms. Runs trajectories on scaled_joint_trajectory_controller and publishes /joint_states and /tf.",
+              "sections": [
+                {
+                  "id": "ur-limits",
+                  "heading": "Limits we added",
+                  "bullets": [
+                    "Base joint kept within 50° of straight out over the table.",
+                    "Shoulder no further back than −75°.",
+                    "IK answers with the base more than 1.2 rad from facing the goal are refused (they swing the arm round the robot)."
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "id": "blk-gripper",
+            "title": "Parallel gripper",
+            "subtitle": "/toggle_gripper",
+            "role": "external",
+            "detail": {
+              "title": "Parallel gripper",
+              "summary": "The course gripper driver only toggles, so the executor tracks open and closed itself and ignores a repeated command.",
+              "sections": []
+            }
+          }
+        ]
+      }
+    ],
+    "links": [
+      {
+        "id": "lnk-color",
+        "from": 0,
+        "to": 2,
+        "label": "color images",
+        "kind": "topic",
+        "detail": {
+          "title": "/camera/camera/color/image_raw",
+          "subtitle": "sensor_msgs/Image · RealSense → planner",
+          "summary": "The planner receives the raw color stream and passes it on to vision only while it is looking.",
+          "sections": []
+        }
+      },
+      {
+        "id": "lnk-recipe",
+        "from": 0,
+        "to": 2,
+        "label": "recipe",
+        "kind": "data",
+        "detail": {
+          "title": "Recipe",
+          "subtitle": "recipes.yaml or custom_recipe → planner",
+          "summary": "Read once at startup. The planner queues one ingredient job per color with an amount above 0.",
+          "sections": []
+        }
+      },
+      {
+        "id": "lnk-images",
+        "from": 2,
+        "to": 1,
+        "label": "/sweep/image_raw",
+        "kind": "topic",
+        "detail": {
+          "title": "/sweep/image_raw",
+          "subtitle": "sensor_msgs/Image · planner → vision",
+          "summary": "The camera's color images, unchanged, relayed by the planner only while it is looking: the sweep, the closer looks and the look for the spoon's tape. It is how the planner turns vision's eyes on and off.",
+          "sections": []
+        }
+      },
+      {
+        "id": "lnk-depth",
+        "from": 0,
+        "to": 1,
+        "label": "depth · camera_info",
+        "kind": "topic",
+        "detail": {
+          "title": "Depth and camera_info",
+          "summary": "Aligned depth goes straight to vision (table height, spoon vs shaker). camera_info goes to both vision and the planner.",
+          "sections": []
+        }
+      },
+      {
+        "id": "lnk-find",
+        "from": 2,
+        "to": 1,
+        "label": "/find_cups",
+        "kind": "action",
+        "twoWay": true,
+        "detail": {
+          "title": "/find_cups",
+          "subtitle": "cup_interfaces/FindCups · planner → vision",
+          "summary": "\"The sweep is over.\" Result: every place something was seen with its label, best seen first, the table height and whether it was measured.",
+          "sections": [
+            {
+              "id": "find-def",
+              "heading": "Definition",
+              "code": "# goal: empty\n---\ngeometry_msgs/Point[] positions\nstring[] labels\nfloat64 table_z\nbool table_measured\n---\n# no feedback"
+            }
+          ]
+        }
+      },
+      {
+        "id": "lnk-refine",
+        "from": 2,
+        "to": 1,
+        "label": "/refine_cup",
+        "kind": "action",
+        "twoWay": true,
+        "detail": {
+          "title": "/refine_cup",
+          "subtitle": "cup_interfaces/RefineCup · planner → vision",
+          "summary": "\"The camera has stopped above this place.\" Result: what is there, exactly where, and how deep the beads stand.",
+          "sections": [
+            {
+              "id": "refine-def",
+              "heading": "Definition",
+              "code": "geometry_msgs/Point rough\nstring want          # empty, or \"tape\"\n---\nbool found\nstring label         # red, green, blue, shaker, spoon, tape\ngeometry_msgs/Point position\nfloat64 bead_height\n---\n# no feedback"
+            }
+          ]
+        }
+      },
+      {
+        "id": "lnk-events",
+        "from": 2,
+        "to": 1,
+        "label": "/bartender/events",
+        "kind": "topic",
+        "detail": {
+          "title": "/bartender/events",
+          "subtitle": "std_msgs/String (JSON) · planner, vision → run_logger",
+          "summary": "One JSON line per thing that happened, kept by run_logger.",
+          "sections": []
+        }
+      },
+      {
+        "id": "lnk-goto",
+        "from": 2,
+        "to": 3,
+        "label": "/bartender/goto_pose",
+        "kind": "action",
+        "twoWay": true,
+        "detail": {
+          "title": "/bartender/goto_pose",
+          "subtitle": "bartender_interfaces/GoToPose · planner → arm_executor",
+          "summary": "Put wrist_3_link at a PoseStamped. Every arm motion, pouring and stirring included, is one of these goals.",
+          "sections": [
+            {
+              "id": "goto-fields",
+              "heading": "Fields",
+              "bullets": [
+                "pose: target for wrist_3_link in base_link.",
+                "direct: one smooth move in joint space.",
+                "via: poses to pass through without stopping.",
+                "max_joint_speed, max_joint_accel: per-move limits.",
+                "Result: success (within 1 cm), message (why not), distance."
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "lnk-gripper",
+        "from": 2,
+        "to": 3,
+        "label": "open / close gripper",
+        "kind": "service",
+        "detail": {
+          "title": "/bartender/open_gripper, /bartender/close_gripper",
+          "subtitle": "std_srvs/Trigger · planner → arm_executor",
+          "summary": "Open or close the gripper; the executor keeps the state.",
+          "sections": []
+        }
+      },
+      {
+        "id": "lnk-checks",
+        "from": 2,
+        "to": 3,
+        "label": "IK and path checks",
+        "kind": "service",
+        "twoWay": true,
+        "detail": {
+          "title": "Feasibility checks",
+          "subtitle": "planner → MoveIt",
+          "summary": "Before a grasp, tip or stir, the planner asks MoveIt whether every pose has an IK answer and how much of each straight line can be followed. It never executes anything itself.",
+          "sections": []
+        }
+      },
+      {
+        "id": "lnk-traj",
+        "from": 3,
+        "to": 4,
+        "label": "follow_joint_trajectory",
+        "kind": "action",
+        "detail": {
+          "title": "follow_joint_trajectory",
+          "subtitle": "scaled_joint_trajectory_controller",
+          "summary": "Runs the timed joint trajectory on the arm.",
+          "sections": []
+        }
+      },
+      {
+        "id": "lnk-toggle",
+        "from": 3,
+        "to": 4,
+        "label": "/toggle_gripper",
+        "kind": "service",
+        "detail": {
+          "title": "/toggle_gripper",
+          "subtitle": "course gripper driver",
+          "summary": "Flips the gripper.",
+          "sections": []
+        }
+      },
+      {
+        "id": "lnk-state",
+        "from": 4,
+        "to": 1,
+        "label": "/joint_states · /tf",
+        "kind": "tf",
+        "detail": {
+          "title": "/joint_states and /tf",
+          "subtitle": "arm driver → everyone",
+          "summary": "Joint angles seed every IK and plan; TF gives the wrist and camera pose for arrival checks and for placing detections.",
+          "sections": []
+        }
+      }
+    ]
+  },
+  "nodes": [
+    {
+      "id": "node-vision",
+      "name": "Vision node",
+      "pkg": "vision",
+      "art": "vision",
+      "oneLiner": "Finds the objects and returns their positions in the robot's frame.",
+      "detail": {
+        "title": "Vision node",
+        "subtitle": "vision_node.py (ROS) · detection.py (image and geometry, no ROS)",
+        "summary": "Identifies the objects of interest and returns their positions in base_link. HSV finds bead colors, circles are fitted to bead discs, depth separates the spoon from the shaker, and RANSAC measures the table height.",
+        "sections": [
+          {
+            "id": "vn-pipeline",
+            "heading": "Pipeline for each image",
+            "pipeline": [
+              {
+                "id": "vp-1",
+                "title": "Gate the image",
+                "text": "At most 5 per second; camera within 8° of straight down; slow enough (30 cm/s in the sweep, 3 cm/s on a closer look)."
+              },
+              {
+                "id": "vp-2",
+                "title": "Cut to the table",
+                "text": "The biggest table-colored patch and its convex hull. Nothing outside counts."
+              },
+              {
+                "id": "vp-3",
+                "title": "Bead discs",
+                "text": "HSV threshold per color; speckles joined into one disc; discs wider than a cup's rim rejected."
+              },
+              {
+                "id": "vp-4",
+                "title": "Things on the table",
+                "text": "Everything not table-colored, plus sharp-texture pixels for polished metal."
+              },
+              {
+                "id": "vp-5",
+                "title": "Label",
+                "text": "A thing with a bead disc is that cup; mostly cup-colored with no beads is an empty cup; tall in depth is the spoon; the leftover is the shaker."
+              },
+              {
+                "id": "vp-6",
+                "title": "Place",
+                "text": "Cast the disc's middle onto the bead-surface plane to get (x, y) in base_link."
+              },
+              {
+                "id": "vp-7",
+                "title": "Cluster",
+                "text": "Group detections over images; keep one per color, one shaker, one spoon; seen in 3+ images."
+              }
+            ]
+          },
+          {
+            "id": "vn-robust",
+            "heading": "Robustness rules",
+            "bullets": [
+              "Only things inside the table's outline count.",
+              "An object must be seen in 3 or more images.",
+              "One cup per color and one shaker.",
+              "Circles are fitted to the outline with a RANSAC-style fit, so glare or a shadow doesn't shift the center."
+            ]
+          },
+          {
+            "id": "vn-media",
+            "heading": "Debug image from a real run",
+            "media": {
+              "id": "vn-debug",
+              "kind": "image",
+              "src": "assets/results/vision-sweep-detections.jpg",
+              "alt": "Debug image: three cups labeled blue, red and green with positions, the shaker labeled, and the table outline in green",
+              "caption": "Run of 2026-12-09: three cups and the shaker found, with positions in meters.",
+              "fit": "contain"
+            }
+          }
+        ],
+        "files": [
+          "src/vision/vision/vision_node.py",
+          "src/vision/vision/detection.py",
+          "src/vision/vision/vision_params.yaml"
+        ]
+      }
+    },
+    {
+      "id": "node-planning",
+      "name": "Planning node",
+      "pkg": "path_planning",
+      "art": "planning",
+      "oneLiner": "Turns object positions into a queue of checked wrist poses.",
+      "detail": {
+        "title": "Planning node",
+        "subtitle": "planner_node.py · moveit_check.py",
+        "summary": "Queues jobs for the executor and works through them one at a time. Each grasp, tip and spoon path is checked with MoveIt before the arm moves; if one way fails, the next is tried.",
+        "sections": [
+          {
+            "id": "pn-pipeline",
+            "heading": "Job queue for one cup",
+            "pipeline": [
+              {
+                "id": "pp-1",
+                "title": "Ingredient(color)",
+                "text": "Expands into the jobs below once MoveIt says they can be done."
+              },
+              {
+                "id": "pp-2",
+                "title": "Grip(open) → Move above far lip",
+                "text": "Fast move: up to 2.4 rad/s joint speed for the empty gripper."
+              },
+              {
+                "id": "pp-3",
+                "title": "Straight line down → Grip(close)",
+                "text": "Fingertips about 1 cm under the lip."
+              },
+              {
+                "id": "pp-4",
+                "title": "Lift → carry while tipping to 60°",
+                "text": "One move with via poses, tilt in step with distance travelled."
+              },
+              {
+                "id": "pp-5",
+                "title": "Pour",
+                "text": "Tip to 105°, hold 2 s."
+              },
+              {
+                "id": "pp-6",
+                "title": "Back upright above its spot → set down → open",
+                "text": "One move back, then a straight line down."
+              }
+            ]
+          },
+          {
+            "id": "pn-order",
+            "heading": "Cups",
+            "bullets": [
+              "Order: furthest from the shaker first, then the nearest to the last one.",
+              "Grasp at the lip furthest from the shaker, so the cup pours inward.",
+              "Three-stage pour: roughly position and tilt, pour, then return and turn upright."
+            ]
+          },
+          {
+            "id": "pn-spoon",
+            "heading": "Spoon",
+            "bullets": [
+              "Picked level from the table, turned over on the way, dropped into the shaker.",
+              "Before stirring, the camera finds the blue tape on the spoon's base to locate the handle.",
+              "Stir: 8 circles of 2.35 cm radius."
+            ]
+          },
+          {
+            "id": "pn-recovery",
+            "heading": "Recovery",
+            "bullets": [
+              "Pour can't be planned by either lip: set the cup down and pour from the shaker's +x side.",
+              "A pour move fails on the arm: retrace to upright, set down, re-grasp, use the fallback pour.",
+              "Spoon can't be placed: pour anyway, skip the stir.",
+              "Run gives up: do not tuck, since the arm may be holding a cup."
+            ]
+          }
+        ],
+        "files": [
+          "src/path_planning/path_planning/planner_node.py",
+          "src/path_planning/path_planning/moveit_check.py",
+          "src/path_planning/launch/bringup.launch.py"
+        ]
+      }
+    },
+    {
+      "id": "node-execution",
+      "name": "Execution node",
+      "pkg": "execution",
+      "art": "execution",
+      "oneLiner": "Solves IK, builds smooth trajectories and confirms arrival with TF.",
+      "detail": {
+        "title": "Execution node",
+        "subtitle": "arm_executor.py · ik.py · joint_path.py",
+        "summary": "Solves IK with MoveIt, builds a smooth collision-checked joint-space trajectory, sends it to the UR's trajectory controller and confirms arrival within 1 cm using TF.",
+        "sections": [
+          {
+            "id": "en-pipeline",
+            "heading": "One GoToPose goal",
+            "pipeline": [
+              {
+                "id": "ep-1",
+                "title": "IK",
+                "text": "Seeded with the base turned to face the goal; answers that reach back over the shoulder are refused."
+              },
+              {
+                "id": "ep-2",
+                "title": "Choose the move",
+                "text": "direct → joint-space curve; ≤ 25 cm → straight wrist line; else RRTConnect."
+              },
+              {
+                "id": "ep-3",
+                "title": "Check",
+                "text": "Every 0.05 rad of a direct path checked with /check_state_validity, one request at a time."
+              },
+              {
+                "id": "ep-4",
+                "title": "Time it",
+                "text": "Ramp up, cruise, ramp down, within per-move speed and acceleration limits."
+              },
+              {
+                "id": "ep-5",
+                "title": "Run and confirm",
+                "text": "follow_joint_trajectory, then TF must show the wrist within 1 cm."
+              }
+            ]
+          },
+          {
+            "id": "en-front",
+            "heading": "Kept in front of the robot",
+            "bullets": [
+              "Base joint within ±50° of straight ahead.",
+              "Shoulder no further back than −75°.",
+              "This stopped the arm swinging round the back on long moves."
+            ]
+          },
+          {
+            "id": "en-report",
+            "heading": "Reporting",
+            "paragraphs": [
+              "Failures return the reason: no IK answer at a point, something in the way N% along, a joint turning too far between poses, MoveIt could not plan, or the controller's error code."
+            ]
+          }
+        ],
+        "files": [
+          "src/execution/execution/arm_executor.py",
+          "src/execution/execution/ik.py",
+          "src/execution/execution/joint_path.py"
+        ]
+      }
+    }
+  ]
+}

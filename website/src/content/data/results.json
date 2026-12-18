@@ -1,0 +1,113 @@
+{
+  "title": "Results",
+  "lead": "The robot finds every object, follows the recipe, pours each cup into the shaker, returns it, and stirs the drink. The pour amount is the goal it did not meet.",
+  "answers": [
+    {
+      "id": "res-how-well",
+      "letter": "a",
+      "title": "How well it worked",
+      "bullets": [
+        "6 of the 8 goals were met. The two that were not: metered pours (each cup is emptied whole) and the lid reach goal (not attempted).",
+        "Finds the spoon, the shaker, full cups and empty cups, with randomized cup starting positions.",
+        "Puts the spoon in the shaker, pours in all 3 ingredients, stirs, releases the spoon and tucks.",
+        "Rough edges: the spoon is not always grasped cleanly, the stir speed is limited by collisions, and a full run is slow."
+      ]
+    },
+    {
+      "id": "res-tasks",
+      "letter": "b",
+      "title": "Shown here",
+      "paragraphs": [
+        "The gallery has the robot at the lab bench, vision debug frames from a recorded run, and photos of the setup. The run-record plot replays the wrist's path from that run, recorded by run_logger."
+      ]
+    }
+  ],
+  "stats": [
+    { "id": "stat-found", "value": "4 / 4", "label": "objects found and confirmed", "note": "Recorded run, 2026-12-09: three cups and the shaker from 190 detections." },
+    { "id": "stat-goals", "value": "6 / 8", "label": "goals met", "note": "See the requirements chart in the Introduction." },
+    { "id": "stat-tol", "value": "1 cm", "label": "arrival tolerance", "note": "Every move is confirmed against TF." },
+    { "id": "stat-repose", "value": "55° / 41°", "label": "angle of repose", "note": "Large beads / small beads, measured with repose_test." }
+  ],
+  "gallery": [
+    {
+      "id": "gal-demo",
+      "kind": "gif",
+      "src": "assets/intro/robot-demo-lab.gif",
+      "alt": "The UR7e at the lab bench with the cups and shaker",
+      "caption": "The robot at the lab bench (final presentation).",
+      "fit": "cover",
+      "focalY": 60
+    },
+    {
+      "id": "gal-run-video",
+      "kind": "youtube",
+      "youtubeId": "",
+      "art": "video",
+      "alt": "Full run video placeholder",
+      "caption": "Full run, sped up: add the YouTube id or an MP4.",
+      "placeholder": true
+    },
+    {
+      "id": "gal-sweep",
+      "kind": "image",
+      "src": "assets/results/vision-sweep-detections.jpg",
+      "alt": "Vision debug image during the sweep: cups labeled blue, red and green, and the shaker, with positions",
+      "caption": "Sweep: every cup and the shaker labeled, positions in meters.",
+      "fit": "cover"
+    },
+    {
+      "id": "gal-refine",
+      "kind": "image",
+      "src": "assets/results/vision-refine-green.jpg",
+      "alt": "Vision debug image of the closer look above the green cup",
+      "caption": "Hover: the green cup refined to (0.047, 0.422) m.",
+      "fit": "cover"
+    },
+    {
+      "id": "gal-table",
+      "kind": "image",
+      "src": "assets/results/table-setup-top.jpeg",
+      "alt": "Top view of the table with blue, green and red bead cups, the shaker and its strainer lid",
+      "caption": "The setup from above: bead cups, shaker and lid.",
+      "fit": "cover",
+      "focalY": 45
+    },
+    {
+      "id": "gal-spoon-side",
+      "kind": "image",
+      "src": "assets/results/spoon-in-shaker-side.jpeg",
+      "alt": "The bar spoon standing in the steel shaker next to three cups",
+      "caption": "The spoon left in the shaker, ready to be stirred.",
+      "fit": "cover"
+    },
+    {
+      "id": "gal-spoon-standing",
+      "kind": "image",
+      "src": "assets/results/spoon-standing.jpeg",
+      "alt": "The bar spoon standing on its disc on the table",
+      "caption": "The spoon standing on the table before the run.",
+      "fit": "cover"
+    },
+    {
+      "id": "gal-pour",
+      "kind": "art",
+      "art": "cup",
+      "alt": "Placeholder for a pouring photo",
+      "caption": "Pouring close-up: add a photo or clip.",
+      "placeholder": true
+    },
+    {
+      "id": "gal-stir",
+      "kind": "art",
+      "art": "spoon",
+      "alt": "Placeholder for a stirring clip",
+      "caption": "Stirring: add a photo or clip.",
+      "placeholder": true
+    }
+  ],
+  "runRecord": {
+    "title": "Run record, 2026-12-09",
+    "caption": "Wrist path from a recorded run, from above. Colors show the gripper state. From an earlier version: the green cup was left out because the arm could not tip it to 103°.",
+    "data": "assets/appendix/run-2026-12-09/run.json"
+  }
+}

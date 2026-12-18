@@ -1,0 +1,103 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 792 612] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Length 4457 >>
+stream
+0.93 g BT /F2 120 Tf 0.8660 0.5 -0.5 0.8660 190 150 Tm (SAMPLE) Tj ET
+0.05 g BT /F2 18 Tf 40.0 568.0 Td (Requirements and goals) Tj ET
+0.35 g BT /F1 9 Tf 40.0 550.0 Td (Robotic Bartending with the UR7e - EECS C106A \267 Fall 2026 \267 Group 2) Tj ET
+0.45 g BT /F1 8 Tf 40.0 536.0 Td (Draft generated from the project content. Replace with the final chart.) Tj ET
+0.3 g BT /F2 7.5 Tf 44.0 510.0 Td (REQUIREMENT) Tj ET
+0.3 g BT /F2 7.5 Tf 174.0 510.0 Td (TYPE) Tj ET
+0.3 g BT /F2 7.5 Tf 224.0 510.0 Td (TARGET) Tj ET
+0.3 g BT /F2 7.5 Tf 399.0 510.0 Td (HOW WE MEET IT) Tj ET
+0.3 g BT /F2 7.5 Tf 699.0 510.0 Td (STATUS) Tj ET
+0.2 G 0.8 w 40 502 m 752 502 l S
+0.12 g BT /F2 8.5 Tf 44.0 489.0 Td (Identify cups and shaker) Tj ET
+0.12 g BT /F1 8.5 Tf 174.0 489.0 Td (Core) Tj ET
+0.12 g BT /F1 8.5 Tf 224.0 489.0 Td (Find every cup, the shaker and the) Tj ET
+0.12 g BT /F1 8.5 Tf 224.0 478.0 Td (spoon anywhere on the table) Tj ET
+0.12 g BT /F1 8.5 Tf 399.0 489.0 Td (One camera sweep, then a closer look above each object; the shaker) Tj ET
+0.12 g BT /F1 8.5 Tf 399.0 478.0 Td (is the leftover object with no beads) Tj ET
+0.12 g BT /F2 8.5 Tf 699.0 489.0 Td (Met) Tj ET
+0.75 G 0.5 w 40 467 m 752 467 l S
+0.12 g BT /F2 8.5 Tf 44.0 454.0 Td (Detect bead color) Tj ET
+0.12 g BT /F1 8.5 Tf 174.0 454.0 Td (Core) Tj ET
+0.12 g BT /F1 8.5 Tf 224.0 454.0 Td (Red, green and blue cups told apart) Tj ET
+0.12 g BT /F1 8.5 Tf 399.0 454.0 Td (HSV threshold per color and a circle fitted to the bead disc) Tj ET
+0.12 g BT /F2 8.5 Tf 699.0 454.0 Td (Met) Tj ET
+0.75 G 0.5 w 40 443 m 752 443 l S
+0.12 g BT /F2 8.5 Tf 44.0 430.0 Td (Follow a recipe) Tj ET
+0.12 g BT /F1 8.5 Tf 174.0 430.0 Td (Core) Tj ET
+0.12 g BT /F1 8.5 Tf 224.0 430.0 Td (Any recipe from recipes.yaml or the) Tj ET
+0.12 g BT /F1 8.5 Tf 224.0 419.0 Td (command line) Tj ET
+0.12 g BT /F1 8.5 Tf 399.0 430.0 Td (The planner queues one ingredient job per color, furthest cup from) Tj ET
+0.12 g BT /F1 8.5 Tf 399.0 419.0 Td (the shaker first) Tj ET
+0.12 g BT /F2 8.5 Tf 699.0 430.0 Td (Met) Tj ET
+0.75 G 0.5 w 40 408 m 752 408 l S
+0.12 g BT /F2 8.5 Tf 44.0 395.0 Td (Reach cups anywhere) Tj ET
+0.12 g BT /F1 8.5 Tf 174.0 395.0 Td (Core) Tj ET
+0.12 g BT /F1 8.5 Tf 224.0 395.0 Td (Randomized cup starting positions) Tj ET
+0.12 g BT /F1 8.5 Tf 399.0 395.0 Td (Each grasp is checked with MoveIt IK first; if it fails, the other) Tj ET
+0.12 g BT /F1 8.5 Tf 399.0 384.0 Td (lip, then the other side of the shaker, are tried) Tj ET
+0.12 g BT /F2 8.5 Tf 699.0 395.0 Td (Met) Tj ET
+0.75 G 0.5 w 40 373 m 752 373 l S
+0.12 g BT /F2 8.5 Tf 44.0 360.0 Td (Pour prescribed amounts) Tj ET
+0.12 g BT /F1 8.5 Tf 174.0 360.0 Td (Core) Tj ET
+0.12 g BT /F1 8.5 Tf 224.0 360.0 Td (The amount per color given by the) Tj ET
+0.12 g BT /F1 8.5 Tf 224.0 349.0 Td (recipe) Tj ET
+0.12 g BT /F1 8.5 Tf 399.0 360.0 Td (Pour model from bead level and angle of repose; beads slide out all) Tj ET
+0.12 g BT /F1 8.5 Tf 399.0 349.0 Td (at once past about 82\260, so cups are emptied whole) Tj ET
+0.12 g BT /F2 8.5 Tf 699.0 360.0 Td (Not met) Tj ET
+0.75 G 0.5 w 40 338 m 752 338 l S
+0.12 g BT /F2 8.5 Tf 44.0 325.0 Td (Return cup to its start) Tj ET
+0.12 g BT /F1 8.5 Tf 174.0 325.0 Td (Core) Tj ET
+0.12 g BT /F1 8.5 Tf 224.0 325.0 Td (Cup set down where it was picked up) Tj ET
+0.12 g BT /F1 8.5 Tf 399.0 325.0 Td (The carry is reversed and the cup is lowered in a straight line) Tj ET
+0.12 g BT /F2 8.5 Tf 699.0 325.0 Td (Met) Tj ET
+0.75 G 0.5 w 40 314 m 752 314 l S
+0.12 g BT /F2 8.5 Tf 44.0 301.0 Td (Mix the drink) Tj ET
+0.12 g BT /F1 8.5 Tf 174.0 301.0 Td (Reach) Tj ET
+0.12 g BT /F1 8.5 Tf 224.0 301.0 Td (Mix the beads in the shaker) Tj ET
+0.12 g BT /F1 8.5 Tf 399.0 301.0 Td (The spoon goes into the shaker first; after the pours it is found by) Tj ET
+0.12 g BT /F1 8.5 Tf 399.0 290.0 Td (its blue tape and stirred in 8 circles) Tj ET
+0.12 g BT /F2 8.5 Tf 699.0 301.0 Td (Met) Tj ET
+0.75 G 0.5 w 40 279 m 752 279 l S
+0.12 g BT /F2 8.5 Tf 44.0 266.0 Td (Lid on and shake) Tj ET
+0.12 g BT /F1 8.5 Tf 174.0 266.0 Td (Reach) Tj ET
+0.12 g BT /F1 8.5 Tf 224.0 266.0 Td (Put the lid on the shaker and shake it) Tj ET
+0.12 g BT /F1 8.5 Tf 399.0 266.0 Td (Lid placement was written on a separate branch \(swirl-pour-model\)) Tj ET
+0.12 g BT /F1 8.5 Tf 399.0 255.0 Td (but not used in the final stir version) Tj ET
+0.12 g BT /F2 8.5 Tf 699.0 266.0 Td (Not) Tj ET
+0.12 g BT /F2 8.5 Tf 699.0 255.0 Td (attempted) Tj ET
+0.75 G 0.5 w 40 244 m 752 244 l S
+endstream
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000251 00000 n 
+0000000348 00000 n 
+0000000450 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+4959
+%%EOF

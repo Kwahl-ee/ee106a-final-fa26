@@ -1,0 +1,84 @@
+/*
+ * Central theme. Every color, font, radius, width, spacing and timing used by
+ * the site comes from these variables: change them here, nowhere else.
+ */
+:root {
+  /* Surfaces */
+  --bg: #0d1117;
+  --bg-2: #121820;
+  --surface: #19212b;
+  --surface-2: #1f2833;
+  --border: #2a3441;
+  --border-strong: #3a4656;
+
+  /* Text */
+  --text: #f0f3f6;
+  --text-2: #a6b1bf;
+  --text-3: #8d99a8;
+
+  /* Accent */
+  --accent: #64b5f6;
+  --accent-2: #8acbff;
+  --accent-soft: rgba(100, 181, 246, 0.12);
+  --accent-line: rgba(100, 181, 246, 0.45);
+
+  /* Status (requirements chart, tags) */
+  --ok: #7cc49a;
+  --warn: #e3b86b;
+  --bad: #e58a8a;
+  --muted: #8b96a5;
+
+  /* Bead colors, used in diagrams and the run plot */
+  --bead-red: #d9546b;
+  --bead-green: #3fa58a;
+  --bead-blue: #5d7fe0;
+  --steel: #b9c3cf;
+
+  /* Line drawings (components/media/Art.tsx) */
+  --art-line: #a6b1bf;
+  --art-dim: #5d6a7a;
+  --art-grid: rgba(166, 177, 191, 0.07);
+  --art-fill: #232d39;
+
+  /* Type */
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  --fs-xs: 0.8125rem;
+  --fs-sm: 0.875rem;
+  --fs-base: 1rem;
+  --fs-md: 1.0625rem;
+  --fs-lg: 1.1875rem;
+  --fs-xl: 1.75rem;
+  --fs-2xl: 2.25rem;
+  --lh: 1.65;
+
+  /* Shape */
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 6px 18px rgba(0, 0, 0, 0.22);
+  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.5);
+
+  /* Layout */
+  --content-max: 1280px;
+  --gutter: clamp(16px, 3.2vw, 40px);
+  --gap: 24px;
+  --gap-sm: 12px;
+  --gap-lg: 40px;
+  --section-pad: clamp(56px, 8vw, 104px);
+  --header-h: 56px;
+
+  /* Motion */
+  --dur-fast: 150ms;
+  --dur: 200ms;
+  --dur-slow: 250ms;
+  --ease: cubic-bezier(0.2, 0.6, 0.2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur: 0ms;
+    --dur-slow: 0ms;
+  }
+}

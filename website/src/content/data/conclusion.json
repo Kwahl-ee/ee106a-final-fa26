@@ -1,0 +1,46 @@
+{
+  "title": "Conclusion",
+  "lead": "The sense–plan–act pipeline works end to end. The hard problems were perception of shiny or uncolored objects and the physics of pouring beads.",
+  "columns": [
+    {
+      "id": "con-results",
+      "letter": "a",
+      "title": "Against the design criteria",
+      "paragraphs": [
+        "Every core goal except metered pouring was met, as was the reach goal of mixing. The robot finds the objects wherever they are placed, grasps and returns every cup, and finishes with a stirred drink."
+      ],
+      "bullets": [
+        "Perception: reliable for cups and the shaker; the spoon is the least certain object.",
+        "Manipulation: lip grasps and tipped carries work; the spoon grasp is not always clean.",
+        "Pouring: reaches the shaker without hitting the rim, but the amount can't be controlled.",
+        "Safety: joint limits and collision checks stopped the arm swinging round the robot."
+      ]
+    },
+    {
+      "id": "con-difficulties",
+      "letter": "b",
+      "title": "Difficulties",
+      "bullets": [
+        "False circles: colors and patterns off the table looked like cups. Fixed by cutting to the table's outline, a maximum bead-disc size and requiring 3+ sightings.",
+        "The shaker: HSV picked up the gray table and its rim was too thin for depth. Fixed by treating it as the one object with no beads in it.",
+        "The spoon: sometimes taken for a shaker, so the robot tried to pour onto it. Fixed with a depth height test and a size limit, and by trusting the first spoon sighting.",
+        "Bead level from disc size was unreliable from an angle. Fixed by measuring it from directly above, after the sweep.",
+        "Pouring: beads hold until about 82° of tilt, then all leave in under 2 s.",
+        "Speed: full runs first took over 7 minutes. Faster joints in safe regions and better cup ordering shortened them."
+      ]
+    },
+    {
+      "id": "con-improvements",
+      "letter": "c",
+      "title": "Flaws and next steps",
+      "bullets": [
+        "Flaw: pouring is open loop and all-or-nothing; recipe amounts only choose which cups pour.",
+        "Flaw: the camera mount is the course's nominal transform, not a hand–eye calibration, and the table position and size are hand-set.",
+        "Hack: tape on the spoon's base makes it findable inside the shaker.",
+        "Next: meter the pour with a printed spout or jigger, or control it by time or vibration rather than angle.",
+        "Next: track cups continuously so people can move them mid-run.",
+        "Next: complete the cycle with the lid on, shake, serve and reset, ready for the next order."
+      ]
+    }
+  ]
+}

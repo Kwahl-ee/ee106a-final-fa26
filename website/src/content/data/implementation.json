@@ -1,0 +1,294 @@
+{
+  "title": "Implementation",
+  "lead": "Stock lab hardware, about 7,000 lines of Python across three ROS 2 packages, and two custom interface packages, started by one launch file.",
+  "answers": [
+    {
+      "id": "impl-hardware",
+      "letter": "a",
+      "title": "Hardware",
+      "bullets": [
+        "UR7e six-axis arm with the course parallel gripper.",
+        "Intel RealSense D435i on the wrist, 2.5 cm along −x and 13 cm along +y of wrist_3_link.",
+        "No custom parts were built. The proposal's 3D-printed cup handles were replaced by a grasp on the cup's lip, so any stock cup works.",
+        "Blue painter's tape on the spoon's base is the only modification; vision finds it to locate the handle."
+      ]
+    },
+    {
+      "id": "impl-parts",
+      "letter": "b",
+      "title": "Parts",
+      "paragraphs": ["The full list is under Parts list, at the end of this column. Measured: cups 9 cm across the top, 5.5 cm at the bottom, 12 cm tall; shaker mouth 8.5 cm."]
+    },
+    {
+      "id": "impl-software",
+      "letter": "c",
+      "title": "Software",
+      "bullets": [
+        "vision: HSV bead detection, circle fitting, pinhole back-projection, RANSAC table plane, depth-based spoon test.",
+        "path_planning: the job-queue planner, MoveIt feasibility checks, the pour model, run logging, and bringup.launch.py.",
+        "execution: the GoToPose server: IK, direct joint-space trajectories with via poses, straight lines, RRTConnect fallback, gripper state.",
+        "cup_interfaces and bartender_interfaces: the FindCups, RefineCup and GoToPose actions.",
+        "No URDF was written: the UR7e description and MoveIt config come from the course packages."
+      ]
+    },
+    {
+      "id": "impl-system",
+      "letter": "d",
+      "title": "How it works",
+      "paragraphs": [
+        "One command starts the camera, MoveIt, the camera transform and our nodes. The robot then runs the seven steps in the flow chart: sweep, hover, spoon, pick up, pour, stir and reset. Select a step for its diagram and math."
+      ]
+    }
+  ],
+  "parts": [
+    { "id": "part-ur7e", "name": "UR7e arm with parallel gripper", "qty": "1", "role": "Lab robot; all motion and grasping" },
+    { "id": "part-realsense", "name": "Intel RealSense D435i", "qty": "1", "role": "Wrist camera: color, depth, intrinsics" },
+    { "id": "part-cups", "name": "Plastic party cups (9 × 12 cm)", "qty": "3", "role": "One per bead color" },
+    { "id": "part-beads", "name": "Beads: red, green (large), blue (small)", "qty": "3 colors", "role": "The \"ingredients\"" },
+    { "id": "part-shaker", "name": "Stainless cocktail shaker (8.5 cm mouth)", "qty": "1", "role": "Pour target" },
+    { "id": "part-spoon", "name": "Bar spoon with blue tape on its base", "qty": "1", "role": "Stirring tool" }
+  ],
+  "process": {
+    "title": "Run cycle",
+    "caption": "What the robot does in one run. Select a step for its diagram and math.",
+    "overview": {
+      "id": "process-overview",
+      "kind": "image",
+      "src": "assets/implementation/run-steps.png",
+      "alt": "Six top-down sketches: sweep, refine, drop, pick up, pour and stir",
+      "caption": "Run steps from the final presentation.",
+      "fit": "contain"
+    },
+    "steps": [
+      {
+        "id": "step-sweep",
+        "number": 1,
+        "title": "Sweep",
+        "short": "One straight pass, camera down, finds everything.",
+        "detail": {
+          "title": "1 · Sweep",
+          "summary": "The camera moves in one straight line along the table, looking straight down, without stopping. Vision reads the images as they come and measures the table height from depth.",
+          "sections": [
+            {
+              "id": "sw-height",
+              "heading": "Sweep height from the field of view",
+              "paragraphs": ["The pass must take in the whole table across the image's short side, plus a margin, and clear the tallest object (the spoon)."],
+              "formulas": [
+                { "id": "f-fov", "label": "Field of view", "expr": "tan(θ/2) = (H / 2) / f_y" },
+                { "id": "f-dist", "label": "Distance to fit the table", "expr": "d = (W_table + 2·m) / (2·tan(θ/2))", "note": "m = 3 cm margin" },
+                { "id": "f-z", "label": "Camera height", "expr": "z_cam = z_table + max(h_cup, h_shaker, h_spoon) + d + 0.10 m", "note": "In practice the camera is about 0.61 m above the table." }
+              ]
+            },
+            {
+              "id": "sw-motion",
+              "heading": "Motion",
+              "bullets": [
+                "One direct move through points 5 cm apart, so it never stops; no joint over 0.40 rad/s.",
+                "An image is used only if the camera was within 8° of straight down and moving under 30 cm/s.",
+                "If the executor refuses the single move, the line is sent in 20 cm steps."
+              ]
+            },
+            {
+              "id": "sw-table",
+              "heading": "Table height by RANSAC",
+              "formulas": [
+                { "id": "f-ransac", "label": "Plane through 3 random points", "expr": "n = (b − a) × (c − a) / ‖(b − a) × (c − a)‖,   n·p + d₀ = 0" },
+                { "id": "f-inliers", "label": "Keep the plane with most inliers", "expr": "|n·pᵢ + d₀| ≤ 1 cm,  200 iterations, then least squares on inliers" }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "step-hover",
+        "number": 2,
+        "title": "Hover",
+        "short": "Camera above each object to refine its label and position.",
+        "detail": {
+          "title": "2 · Hover (refine)",
+          "summary": "The camera goes straight above each rough position, 0.40 m above the table, and vision returns the label, the exact position and how deep the beads stand.",
+          "sections": [
+            {
+              "id": "hv-ray",
+              "heading": "Pixel to table coordinates",
+              "paragraphs": ["Each pixel defines a ray from the camera, using the camera pose at that image's timestamp. It is intersected with the horizontal plane of the bead surface."],
+              "formulas": [
+                { "id": "f-ray", "label": "Ray direction", "expr": "r = R_cam · [ (u − c_x)/f_x ,  (v − c_y)/f_y ,  1 ]ᵀ" },
+                { "id": "f-hit", "label": "Intersection with z = z₀", "expr": "p = o + t·r,   t = (z₀ − o_z) / r_z" }
+              ]
+            },
+            {
+              "id": "hv-bead",
+              "heading": "Bead height from the disc's size",
+              "paragraphs": ["The cup is a cone, so the width of the bead surface says how full it is."],
+              "formulas": [
+                { "id": "f-cone", "label": "Cup width at height h", "expr": "d(h) = d_bottom + k·h,   k = (d_top − d_bottom) / depth" },
+                { "id": "f-pin", "label": "Pinhole size", "expr": "D_px = f_x · d / Z,   Z(h) = (z_floor + h − o_z) / r_z" },
+                { "id": "f-h", "label": "Solved for h", "expr": "h = (d_bottom − c·a) / (c·b − k),   c = D_px/f_x,  a = (z_floor − o_z)/r_z,  b = 1/r_z" }
+              ]
+            },
+            {
+              "id": "hv-backup",
+              "heading": "If the look fails",
+              "bullets": [
+                "Empty, wrong label or unreachable: the next best place from the sweep is tried (2 backups per object).",
+                "Refused near the robot base: tried again from the object's far side, tool turned half a turn."
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "step-spoon",
+        "number": 3,
+        "title": "Spoon",
+        "short": "Grip the spoon, flip it bowl down, drop it in the shaker.",
+        "detail": {
+          "title": "3 · Spoon into the shaker",
+          "summary": "If the spoon stands on the table it goes into the shaker before any cup is poured. If that can't be planned, the cups are still poured and the stir is skipped.",
+          "sections": [
+            {
+              "id": "sp-steps",
+              "heading": "Moves",
+              "bullets": [
+                "Lay the gripper level and grip the stem about 15 cm up; other headings (±30°, 60°, 90°) and tilts (±10°, 20°) are tried if needed.",
+                "Lift until the flipped spoon and the camera clear everything, rolling bowl-down on the way.",
+                "Lower until the bowl is 3.5 cm inside the shaker, then let go and turn the camera back on top."
+              ]
+            },
+            {
+              "id": "sp-wrist",
+              "heading": "Wrist limit",
+              "formulas": [
+                { "id": "f-wrist", "label": "Unwind wrist_3 first", "expr": "if q₆ + π > 150°:  turn the tool −2π on the way", "note": "wrist_3 only turns one revolution either way; without this the half turn hit its limit." }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "step-pickup",
+        "number": 4,
+        "title": "Pick up",
+        "short": "Grip each cup at the lip opposite the shaker.",
+        "detail": {
+          "title": "4 · Pick up",
+          "summary": "Cups are taken furthest from the shaker first, then nearest to the last. Each is gripped at the lip on the far side of the shaker, so it pours inward.",
+          "sections": [
+            {
+              "id": "pk-geom",
+              "heading": "Grasp geometry",
+              "formulas": [
+                { "id": "f-u", "label": "Shaker-to-cup direction", "expr": "û = (c − s) / ‖c − s‖" },
+                { "id": "f-g", "label": "Far-lip grasp point", "expr": "g = c + (d_lip / 2)·û" },
+                { "id": "f-yaw", "label": "Finger yaw (fingers close along û)", "expr": "ψ = wrap₍₋π/2, π/2₎( atan2(û_y, û_x) + π/2 )" },
+                { "id": "f-gz", "label": "Wrist height at the grasp", "expr": "z_wrist = z_table + h_cup − 0.03 + L_gripper" }
+              ]
+            },
+            {
+              "id": "pk-check",
+              "heading": "Before the arm moves",
+              "bullets": [
+                "MoveIt must solve IK above the lip and follow the straight lines down, up and the tipped carry.",
+                "Otherwise: the near lip, then the fallback pour from the shaker's +x side, then the color is left out."
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "step-pour",
+        "number": 5,
+        "title": "Pour",
+        "short": "Carry tipping to 60°, tip to 105°, return upright.",
+        "detail": {
+          "title": "5 · Pour",
+          "summary": "Three moves: carry to the shaker while tipping, tip further to pour, then go back upright to above where the cup stood.",
+          "sections": [
+            {
+              "id": "po-carry",
+              "heading": "Tipping on the way",
+              "formulas": [
+                { "id": "f-tilt", "label": "Tilt in step with distance", "expr": "θ(s) = 60° · s / L" },
+                { "id": "f-hang", "label": "Gripper tilt vs cup tilt", "expr": "θ_tool = θ_cup − 12°", "note": "The soft cup hangs 12° off the gripper (measured)." },
+                { "id": "f-lip", "label": "Pouring lip", "expr": "3.5 cm inside the rim, 1.5 cm above the shaker top" }
+              ]
+            },
+            {
+              "id": "po-repose",
+              "heading": "Why the cup is emptied whole",
+              "paragraphs": ["The plan was to tip only as far as needed for the recipe's amount, using the beads' angle of repose. Measured angles were 55° for the large beads and 41° for the small ones. But the cup wall leans out 9°, so past about 81° the wall under the lip slopes downhill and all the beads roll out together."],
+              "formulas": [
+                { "id": "f-wall", "label": "Wall slide limit", "expr": "θ_out ≈ 90° − 9° = 81°" },
+                { "id": "f-dump", "label": "Dump", "expr": "θ = 105°,  hold 2 s" }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "step-stir",
+        "number": 6,
+        "title": "Stir",
+        "short": "Find the spoon by its tape, grab the handle, stir 8 circles.",
+        "detail": {
+          "title": "6 · Stir",
+          "summary": "The camera looks into the shaker for the blue tape on the spoon's base. The side of the shaker the tape is on is the side the handle leans on.",
+          "sections": [
+            {
+              "id": "st-handle",
+              "heading": "Where the handle is",
+              "formulas": [
+                { "id": "f-phi", "label": "Lean direction", "expr": "φ = atan2(t_y − s_y, t_x − s_x)" },
+                { "id": "f-handle", "label": "Handle on the rim", "expr": "h = s + R·(cos φ, sin φ),   z = z_shaker_top − 1 cm" }
+              ]
+            },
+            {
+              "id": "st-circle",
+              "heading": "Circles",
+              "formulas": [
+                { "id": "f-circle", "label": "Via poses", "expr": "p_k = c + r·(cos 2πk/16, sin 2πk/16),   r = 2.35 cm,  k = 1…128" },
+                { "id": "f-ramp", "label": "Smooth timing", "expr": "v(u) ∝ 3u² − 2u³ on each ramp,   a_max = 1.5·v / T_ramp" }
+              ],
+              "bullets": ["8 turns of 16 poses each, one continuous move. If the tape is not seen, the gripper sweeps across the mouth to catch the handle."]
+            }
+          ]
+        }
+      },
+      {
+        "id": "step-reset",
+        "number": 7,
+        "title": "Reset",
+        "short": "Release the spoon and tuck the arm.",
+        "detail": {
+          "title": "7 · Reset",
+          "summary": "The gripper lets go of the spoon, rises 10 cm and the launch file runs ur7e_utils tuck.",
+          "sections": [
+            {
+              "id": "rs-abort",
+              "heading": "Aborted runs",
+              "paragraphs": ["A run that gave up is not tucked: the planner exits with code 1 and the arm stays put, since it may still hold a cup over the shaker."]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "hardware": {
+    "title": "Hardware setup",
+    "caption": "Top view of the work cell, drawn to scale. Cup and shaker positions are the ones measured in the 2026-12-09 run; the spoon can stand anywhere.",
+    "image": {
+      "id": "hardware-diagram",
+      "kind": "art",
+      "art": "arm",
+      "alt": "Schematic top view of the robot, table, cups, shaker and spoon",
+      "placeholder": true
+    },
+    "callouts": [
+      { "id": "hw-base", "label": "UR7e base", "text": "Fixed to the bench; base_link is the frame for every position." },
+      { "id": "hw-cam", "label": "Wrist camera", "text": "RealSense D435i, offset 2.5 cm and 13 cm from wrist_3_link." },
+      { "id": "hw-table", "label": "Work area", "text": "70 × 40 cm search area, table top measured at z = −0.175 m." },
+      { "id": "hw-objects", "label": "Objects", "text": "Three bead cups, the shaker and the spoon, anywhere in the area." }
+    ]
+  }
+}

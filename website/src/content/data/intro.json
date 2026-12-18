@@ -1,0 +1,131 @@
+{
+  "title": "Introduction",
+  "lead": "A UR7e arm with a wrist camera that reads a recipe, finds cups of colored beads on a table, pours them into a cocktail shaker and stirs the result.",
+  "answers": [
+    {
+      "id": "intro-goal",
+      "letter": "a",
+      "title": "End goal",
+      "paragraphs": [
+        "Give a UR7e robotic arm the job of a bartender. Cups of single-colored beads (red, green, blue) and a cocktail shaker sit anywhere on a table. Given a recipe, the robot finds every cup and the shaker with its wrist camera, picks each cup up by the lip, pours it into the shaker, puts the cup back where it was, and finally stirs the \"drink\" with a bar spoon."
+      ]
+    },
+    {
+      "id": "intro-why",
+      "letter": "b",
+      "title": "Why it is interesting",
+      "paragraphs": [
+        "Every step depends on the one before it, and every object has a different problem:"
+      ],
+      "bullets": [
+        "Perception: cups look identical from above, so each is identified by the color of the beads inside it. The steel shaker has no color of its own and mirrors the table.",
+        "Geometry: pixel positions must become table coordinates in the robot's base frame, using the camera pose at each image's timestamp and a table height measured with RANSAC.",
+        "Manipulation: a full cup has to be gripped by its thin lip, carried tipped, and poured without the wall hitting the shaker rim.",
+        "Granular flow: beads do not pour like a liquid. They hold still past their angle of repose, then all slide out at once, so the pour amount is hard to control.",
+        "Planning: dozens of motions per run, each checked for reachability and collisions with MoveIt before the arm moves, with a fallback when one fails."
+      ]
+    },
+    {
+      "id": "intro-applications",
+      "letter": "c",
+      "title": "Real-world applications",
+      "bullets": [
+        "Food and beverage automation: drink, coffee and ingredient-dispensing stations.",
+        "Lab automation: finding sample containers by color or label and transferring powders or granular reagents.",
+        "Manufacturing and kitting: locating parts on a work surface and moving bulk material between containers.",
+        "Assistive and service robotics: pouring and stirring in homes or care settings, where objects are never in a fixed place."
+      ]
+    }
+  ],
+  "requirements": {
+    "title": "Requirements and goals",
+    "caption": "Original goals from the proposal and their status at the final presentation.",
+    "sampleLabel": "Draft chart",
+    "pdf": "assets/documents/requirements-chart-sample.pdf",
+    "pdfIsSample": true,
+    "rows": [
+      {
+        "id": "req-identify",
+        "requirement": "Identify cups and shaker",
+        "kind": "Core",
+        "target": "Find every cup, the shaker and the spoon anywhere on the table",
+        "approach": "One camera sweep, then a closer look above each object; the shaker is the leftover object with no beads",
+        "status": "Met"
+      },
+      {
+        "id": "req-color",
+        "requirement": "Detect bead color",
+        "kind": "Core",
+        "target": "Red, green and blue cups told apart",
+        "approach": "HSV threshold per color and a circle fitted to the bead disc",
+        "status": "Met"
+      },
+      {
+        "id": "req-recipe",
+        "requirement": "Follow a recipe",
+        "kind": "Core",
+        "target": "Any recipe from recipes.yaml or the command line",
+        "approach": "The planner queues one ingredient job per color, furthest cup from the shaker first",
+        "status": "Met"
+      },
+      {
+        "id": "req-reach",
+        "requirement": "Reach cups anywhere",
+        "kind": "Core",
+        "target": "Randomized cup starting positions",
+        "approach": "Each grasp is checked with MoveIt IK first; if it fails, the other lip, then the other side of the shaker, are tried",
+        "status": "Met"
+      },
+      {
+        "id": "req-amount",
+        "requirement": "Pour prescribed amounts",
+        "kind": "Core",
+        "target": "The amount per color given by the recipe",
+        "approach": "Pour model from bead level and angle of repose; beads slide out all at once past about 82°, so cups are emptied whole",
+        "status": "Not met"
+      },
+      {
+        "id": "req-return",
+        "requirement": "Return cup to its start",
+        "kind": "Core",
+        "target": "Cup set down where it was picked up",
+        "approach": "The carry is reversed and the cup is lowered in a straight line",
+        "status": "Met"
+      },
+      {
+        "id": "req-mix",
+        "requirement": "Mix the drink",
+        "kind": "Reach",
+        "target": "Mix the beads in the shaker",
+        "approach": "The spoon goes into the shaker first; after the pours it is found by its blue tape and stirred in 8 circles",
+        "status": "Met"
+      },
+      {
+        "id": "req-lid",
+        "requirement": "Lid on and shake",
+        "kind": "Reach",
+        "target": "Put the lid on the shaker and shake it",
+        "approach": "Lid placement was written on a separate branch (swirl-pour-model) but not used in the final stir version",
+        "status": "Not attempted"
+      }
+    ]
+  },
+  "demo": {
+    "id": "intro-demo",
+    "kind": "gif",
+    "src": "assets/intro/robot-demo-lab.gif",
+    "alt": "The UR7e at the lab bench with three blue cups and a steel shaker in front of it",
+    "caption": "The robot at the lab bench (from the final presentation). Replace with the sped-up full-run video.",
+    "focalX": 45,
+    "focalY": 60,
+    "fit": "cover",
+    "draft": true
+  },
+  "facts": [
+    { "id": "fact-robot", "label": "Robot", "value": "UR7e with parallel gripper" },
+    { "id": "fact-sensing", "label": "Sensing", "value": "RealSense D435i on the wrist" },
+    { "id": "fact-software", "label": "Software", "value": "ROS 2 Humble, MoveIt 2, OpenCV" },
+    { "id": "fact-nodes", "label": "Nodes", "value": "vision · planner · arm_executor" },
+    { "id": "fact-ingredients", "label": "Ingredients", "value": "Red, green and blue beads" }
+  ]
+}
